@@ -30,6 +30,8 @@ namespace {
     PextEntry kBishopDiagPext[SQUARE_NB];
     PextEntry kBishopAntiDiagPext[SQUARE_NB];
 
+    // These tables store the attack bitboards.
+    // They are split (Half-pieces) to keep size manageable.
     std::vector<Bitboard> kRookHorizAttacksTable;
     std::vector<Bitboard> kRookVertAttacksTable;
     std::vector<Bitboard> kBishopDiagAttacksTable;
@@ -44,7 +46,7 @@ namespace {
     Bitboard RayAttacks[SQUARE_NB][8];
 
     // Helper: 256-bit PEXT simulation using AVX2 64-bit PEXT
-    // Requires -mbmi2
+    // Requires -mbmi2. Only used during initialization if HasPext is true.
     uint64_t pext_256(const Bitboard& source, const Bitboard& mask) {
         uint64_t result = 0;
         int current_shift = 0;
@@ -52,9 +54,7 @@ namespace {
             #if defined(__BMI2__)
             uint64_t extracted = _pext_u64(source.limbs[i], mask.limbs[i]);
             #else
-            // Fallback if BMI2 not available (very slow, but functional)
-            uint64_t extracted = 0; // Placeholder: Real fallback needed if no BMI2
-            // For now assuming AVX2/BMI2 machine as per request
+            uint64_t extracted = 0; 
             #endif
             result |= (extracted << current_shift);
             current_shift += __builtin_popcountll(mask.limbs[i]);
@@ -62,56 +62,38 @@ namespace {
         return result;
     }
 
+    // Core Ray Casting Logic.
+    // This looks up the precomputed full ray, masks it with occupied squares,
+    // finds the first blocker, and XORs off the part of the ray behind the blocker.
     Bitboard get_ray_attack(int sq, RayDirection dir, const Bitboard& blockers) {
         Bitboard ray = RayAttacks[sq][dir];
         Bitboard b = ray & blockers;
+        
         if (!b.is_zero()) {
             int blocker_idx;
-            bool is_increasing_ray = (dir == D_S || dir == D_E || dir == D_SE || dir == D_SW);
-            // Note on Direction mapping for 16x16:
-            // NORTH = +16, EAST = +1. 
-            // Increasing index = North or East?
-            // A1 is 17. A2 is 33 (+16). B1 is 18 (+1).
-            // So +Index is North/East. -Index is South/West.
-            // Let's verify RayGeneration logic below.
             
-            // Stockfish LSB/MSB logic:
-            // lsb(b) is lowest index.
-            // msb(b) is highest index.
-            // If ray goes to higher indices (N, E), the first blocker is the LSB of the intersection.
-            // If ray goes to lower indices (S, W), the first blocker is the MSB of the intersection.
+            // Determine direction of index increase/decrease for LSB/MSB
+            // North (+16), East (+1), NE (+17), NW (+15) -> Indices Increase -> LSB is first hit
+            // South (-16), West (-1), SE (-15), SW (-17) -> Indices Decrease -> MSB is first hit
             
-            // Standard Directions:
-            // D_N (+16), D_E (+1), D_NE (+17), D_NW (+15) -> Increasing
-            // D_S (-16), D_W (-1), D_SE (-15 wait... S+E = -16+1 = -15), D_SW (-17) -> Decreasing
-            
-            if (dir == D_N || dir == D_E || dir == D_NE || dir == D_NW || dir == D_SE) { 
-                // Wait, SE is -15? No, SE is South+East. -16+1 = -15.
-                // NW is North+West. +16-1 = +15.
-                // Increasing: N, E, NE, NW. 
-                // Decreasing: S, W, SW, SE.
-            }
-            // Let's stick to the generated tables which define the ray content.
-            // We just need to mask off beyond the blocker.
-            
-            // Re-deriving based on logic:
-            // If ray values > sq, it's increasing.
-            if (ray.limbs[3] > square_bb(Square(sq)).limbs[3] || 
-               (ray.limbs[3] == square_bb(Square(sq)).limbs[3] && ray.limbs[0] > square_bb(Square(sq)).limbs[0])) { // rough check
-               // Logic inside TableGenerator handles this precisely.
-            }
-            
-            // Fallback: Using lsb/msb based on known direction constants
-             if (dir == D_N || dir == D_E || dir == D_NE || dir == D_NW) 
-                 blocker_idx = lsb(b);
+            if (dir == D_N || dir == D_E || dir == D_NE || dir == D_NW) 
+                 blocker_idx = lsb(b); // First blocker encountered going up
              else 
-                 blocker_idx = msb(b); // D_S, D_W, D_SE, D_SW
+                 blocker_idx = msb(b); // First blocker encountered going down (D_S, D_W, D_SE, D_SW)
 
+            // XORing with the ray starting from the blocker (exclusive of blocker usually, 
+            // but RayAttacks definitions must be consistent).
+            // Stockfish standard: RayAttacks[sq] excludes sq.
+            // So RayAttacks[blocker_idx] excludes blocker_idx.
+            // ray (from sq) includes blocker_idx. 
+            // RayAttacks[blocker_idx] is the tail.
+            // ray ^ tail removes the tail, keeping the segment from sq to blocker_idx (inclusive).
             return ray & ~RayAttacks[blocker_idx][dir];
         }
         return ray;
     }
 
+    // Used for PEXT table generation
     Bitboard calculate_attacks_for_rays(int sq, Bitboard blockers, RayDirection d1, RayDirection d2) {
         return get_ray_attack(sq, d1, blockers) | get_ray_attack(sq, d2, blockers);
     }
@@ -121,12 +103,20 @@ namespace {
         Bitboard ray1 = RayAttacks[sq][d1];
         Bitboard ray2 = RayAttacks[sq][d2];
         
+        // PEXT masks should exclude the outer edges so we don't index on bits that never block anything behind them?
+        // Actually standard Magic bitboards exclude edges for sliding pieces (except Rook vertical on rank 1/8 etc).
+        // Here we just mask off the very end of the ray bitboard to save table size?
+        // Stockfish strategy: "The first square in the ray is the king attack...".
+        // Let's stick to masking the edge of the board if needed, but for now using the ray is safe.
+        // Optimization: Mask off the LSB/MSB (endpoints) of the rays from the mask 
+        // to reduce bits, as the piece at the edge stops the slider anyway.
+        
         auto mask_edge = [&](Bitboard r, RayDirection d) {
             if (!r.is_zero()) {
                 if (d == D_N || d == D_E || d == D_NE || d == D_NW) 
-                     mask &= ~square_bb(lsb(r)); // Mask off the board edge
+                     mask &= ~square_bb(msb(r)); // Mask the FURTHEST square (end of ray)
                 else 
-                     mask &= ~square_bb(msb(r));
+                     mask &= ~square_bb(lsb(r)); // Mask the FURTHEST square (end of ray)
             }
         };
         mask_edge(ray1, d1);
@@ -134,21 +124,7 @@ namespace {
         return mask;
     }
 
-    // PEXT Table Gen
-    Bitboard pdep_256(uint64_t source, Bitboard mask) {
-        Bitboard result = Bitboard::zero();
-        uint64_t current_source = source;
-        for (int i = 0; i < 4; ++i) {
-            int bits = __builtin_popcountll(mask.limbs[i]);
-            uint64_t chunk = current_source & ((1ULL << bits) - 1);
-            #if defined(__BMI2__)
-            result.limbs[i] = _pdep_u64(chunk, mask.limbs[i]);
-            #endif
-            current_source >>= bits;
-        }
-        return result;
-    }
-
+    // PEXT Table Generation
     void GeneratePextTablesForSquare(int sq, RayDirection d1, RayDirection d2, PextEntry& pext_entry, std::vector<Bitboard>& global_attack_table, uint32_t& current_offset) {
         if (!(LegalSquaresBB & square_bb(Square(sq)))) {
             pext_entry = {Bitboard::zero(), 0};
@@ -194,18 +170,7 @@ void Bitboards::init() {
     LegalSquaresBB = Bitboard::zero();
     
     // 1. Init Legal Squares (14x14 cross on 16x16)
-    // Board is 14x14 centered. Rows 1-14, Cols 1-14.
-    // Dead zones: 3x3 in corners of the 14x14 area.
-    // 16x16 Grid indices:
-    // Dead Ranks: 0 and 15.
-    // Dead Files: 0 and 15.
     // Active area: R[1..14], C[1..14].
-    // Cutouts:
-    // SW Corner: R[1..3] & C[1..3]
-    // NW Corner: R[12..14] & C[1..3]
-    // SE Corner: R[1..3] & C[12..14]
-    // NE Corner: R[12..14] & C[12..14]
-    
     for(int r=1; r<=14; ++r) {
         for(int c=1; c<=14; ++c) {
             bool dead = false;
@@ -230,7 +195,7 @@ void Bitboards::init() {
         }
     }
 
-    // 3. Init Rays (needed for Sliding Attack Generation)
+    // 3. Init Rays (Needed for BOTH Pext gen AND Fallback)
     // D_N (+16), D_E (+1), D_S (-16), D_W (-1)
     // D_NE (+17), D_NW (+15), D_SE (-15), D_SW (-17)
     
@@ -253,7 +218,6 @@ void Bitboards::init() {
                 Square target = make_square(File(tc), Rank(tr));
                 
                 // If we hit a wall (illegal square), the ray stops.
-                // It does not skip over; it dies.
                 if (!LegalSquaresBB.test(target)) break; 
                 
                 RayAttacks[s][d] |= square_bb(target);
@@ -276,52 +240,56 @@ void Bitboards::init() {
             int tc = file_of(Square(s)) + kn_dc[i];
             if (tr>=0 && tr<16 && tc>=0 && tc<16) {
                 Square t = make_square(File(tc), Rank(tr));
-                // Knights can't jump onto walls
                 if(LegalSquaresBB.test(t)) PseudoAttacks[KNIGHT][s] |= square_bb(t);
             }
         }
 
         // King
         for (int d = 0; d < 8; ++d) {
-            // Because RayAttacks now stop at walls, lsb/msb is safe
             Bitboard ray = RayAttacks[s][d];
             if (!ray.is_zero()) {
                 // The first square in the ray is the king attack
-                Square t = (d < 4 || d == 4 || d == 5) ? lsb(ray) : msb(ray); 
+                // NE/NW/N/E (Indices 0,1,4,5) are increasing indices -> LSB
+                Square t = (d < 4 && d != 2 && d != 3) || d == 4 || d == 5 ? lsb(ray) : msb(ray);
+                // Correct indices for RayDirection: 
+                // NE=0 (inc), NW=1 (inc), SE=2 (dec), SW=3 (dec)
+                // N=4 (inc), E=5 (inc), S=6 (dec), W=7 (dec)
                 PseudoAttacks[KING][s] |= square_bb(t);
             }
         }
 
-        // Pawn Attacks (Pre-calc for usage in attackers_to)
+        // Pawn Attacks
         PawnAttacks[RED][s]    = pawn_attacks_bb<RED>(square_bb(Square(s))) & LegalSquaresBB;
         PawnAttacks[BLUE][s]   = pawn_attacks_bb<BLUE>(square_bb(Square(s))) & LegalSquaresBB;
         PawnAttacks[YELLOW][s] = pawn_attacks_bb<YELLOW>(square_bb(Square(s))) & LegalSquaresBB;
         PawnAttacks[GREEN][s]  = pawn_attacks_bb<GREEN>(square_bb(Square(s))) & LegalSquaresBB;
     }
 
-    // 5. Init Magics / PEXT Tables
-    uint32_t current_offset;
-    
-    auto gen_pext = [&](PextEntry entries[], std::vector<Bitboard>& table, RayDirection d1, RayDirection d2) {
-        current_offset = 0;
-        table.clear();
-        table.reserve(150000);
-        for(int s=0; s<SQUARE_NB; ++s) {
-            GeneratePextTablesForSquare(s, d1, d2, entries[s], table, current_offset);
-        }
-    };
+    // 5. Init PEXT Tables (Only if enabled)
+    if constexpr (HasPext) {
+        uint32_t current_offset;
+        
+        auto gen_pext = [&](PextEntry entries[], std::vector<Bitboard>& table, RayDirection d1, RayDirection d2) {
+            current_offset = 0;
+            table.clear();
+            table.reserve(150000);
+            for(int s=0; s<SQUARE_NB; ++s) {
+                GeneratePextTablesForSquare(s, d1, d2, entries[s], table, current_offset);
+            }
+        };
 
-    gen_pext(kRookVertPext, kRookVertAttacksTable, D_N, D_S);
-    g_RookVertAttacksRaw = kRookVertAttacksTable.data();
+        gen_pext(kRookVertPext, kRookVertAttacksTable, D_N, D_S);
+        g_RookVertAttacksRaw = kRookVertAttacksTable.data();
 
-    gen_pext(kRookHorizPext, kRookHorizAttacksTable, D_E, D_W);
-    g_RookHorizAttacksRaw = kRookHorizAttacksTable.data();
+        gen_pext(kRookHorizPext, kRookHorizAttacksTable, D_E, D_W);
+        g_RookHorizAttacksRaw = kRookHorizAttacksTable.data();
 
-    gen_pext(kBishopDiagPext, kBishopDiagAttacksTable, D_NE, D_SW);
-    g_BishopDiagAttacksRaw = kBishopDiagAttacksTable.data();
+        gen_pext(kBishopDiagPext, kBishopDiagAttacksTable, D_NE, D_SW);
+        g_BishopDiagAttacksRaw = kBishopDiagAttacksTable.data();
 
-    gen_pext(kBishopAntiDiagPext, kBishopAntiDiagAttacksTable, D_NW, D_SE);
-    g_BishopAntiDiagAttacksRaw = kBishopAntiDiagAttacksTable.data();
+        gen_pext(kBishopAntiDiagPext, kBishopAntiDiagAttacksTable, D_NW, D_SE);
+        g_BishopAntiDiagAttacksRaw = kBishopAntiDiagAttacksTable.data();
+    }
 
     // 6. Init BetweenBB / LineBB
     for(int s1=0; s1<SQUARE_NB; ++s1) {
@@ -350,17 +318,33 @@ void Bitboards::init() {
 }
 
 Bitboard get_rook_attacks(Square sq, Bitboard blockers) {
-    const PextEntry& h = kRookHorizPext[sq];
-    const PextEntry& v = kRookVertPext[sq];
-    return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h.mask)] |
-           g_RookVertAttacksRaw[v.offset + pext_256(blockers, v.mask)];
+    if constexpr (HasPext) {
+        const PextEntry& h = kRookHorizPext[sq];
+        const PextEntry& v = kRookVertPext[sq];
+        return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h.mask)] |
+               g_RookVertAttacksRaw[v.offset + pext_256(blockers, v.mask)];
+    } else {
+        // Fallback: Simple Ray Casting using bitboards
+        // Horizontal: East + West
+        // Vertical: North + South
+        return get_ray_attack(sq, D_E, blockers) | get_ray_attack(sq, D_W, blockers) |
+               get_ray_attack(sq, D_N, blockers) | get_ray_attack(sq, D_S, blockers);
+    }
 }
 
 Bitboard get_bishop_attacks(Square sq, Bitboard blockers) {
-    const PextEntry& d = kBishopDiagPext[sq];
-    const PextEntry& a = kBishopAntiDiagPext[sq];
-    return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d.mask)] |
-           g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a.mask)];
+    if constexpr (HasPext) {
+        const PextEntry& d = kBishopDiagPext[sq];
+        const PextEntry& a = kBishopAntiDiagPext[sq];
+        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d.mask)] |
+               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a.mask)];
+    } else {
+        // Fallback: Simple Ray Casting using bitboards
+        // Diag: NE + SW
+        // AntiDiag: NW + SE
+        return get_ray_attack(sq, D_NE, blockers) | get_ray_attack(sq, D_SW, blockers) |
+               get_ray_attack(sq, D_NW, blockers) | get_ray_attack(sq, D_SE, blockers);
+    }
 }
 
 } // namespace Stockfish

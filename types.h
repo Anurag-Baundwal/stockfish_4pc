@@ -20,7 +20,21 @@
     #pragma warning(disable: 4800)
 #endif
 
+// Detect PEXT support
+#if defined(USE_PEXT)
+    #include <immintrin.h> 
+    #define pext(b, m) _pext_u64(b, m)
+#else
+    #define pext(b, m) 0
+#endif
+
 namespace Stockfish {
+
+#ifdef USE_PEXT
+constexpr bool HasPext = true;
+#else
+constexpr bool HasPext = false;
+#endif
 
 // ------------------------------------
 //  Basic Types & Constants
@@ -29,9 +43,7 @@ namespace Stockfish {
 // Use the 256-bit integer library for Bitboards
 using Bitboard = my_math::FastUint256;
 
-// For Zobrist hashing, we might need a larger key or composite key later.
-// For now, we keep Key as uint64_t, but likely need to expand to 
-// 128-bit or multiple keys for 4PC to avoid collisions.
+// For Zobrist hashing
 using Key = uint64_t; 
 
 constexpr int MAX_MOVES = 512; // Increased for 4PC (more pieces, more open board)
