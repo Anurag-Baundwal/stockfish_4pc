@@ -1,0 +1,192 @@
+/*
+  Stockfish 4PC - Position Header
+*/
+
+#ifndef POSITION_H_INCLUDED
+#define POSITION_H_INCLUDED
+
+#include <deque>
+#include <memory>
+#include <string>
+#include <array>
+#include <iosfwd>
+
+#include "types.h"
+#include "bitboard.h"
+
+namespace Stockfish {
+
+// StateInfo struct stores information needed to restore a Position object to
+// its previous state when we retract a move.
+struct StateInfo {
+    // --- Copied when making a move ---
+    Key key;
+    Key pawnKey;
+    Key materialKey;
+    Value nonPawnMaterial[COLOR_NB];
+    
+    int castlingRights;
+    int rule50;
+    int pliesFromNull;
+    int repetition;
+
+    // 4PC: Track EP target squares for ALL players.
+    // epSquares[c] is the target square set by color 'c'.
+    Square epSquares[COLOR_NB];
+
+    // --- Not copied when making a move (recomputed) ---
+    StateInfo* previous;
+    
+    // Checkers attacking the *current* side to move
+    Bitboard checkersBB;
+    
+    // Pin info for the current side to move
+    Bitboard blockersForKing[COLOR_NB];
+    Bitboard pinners[COLOR_NB];
+    
+    Piece capturedPiece;
+};
+
+class Position {
+   public:
+    static void init();
+
+    Position() = default;
+    Position(const Position&) = delete;
+    Position& operator=(const Position&) = delete;
+
+    // FEN string input/output
+    Position& set(const std::string& fenStr, StateInfo* si);
+    std::string fen() const;
+
+    // Position representation
+    Bitboard pieces() const;
+    Bitboard pieces(PieceType pt) const;
+    Bitboard pieces(Color c) const;
+    Bitboard pieces(Color c, PieceType pt) const;
+    
+    Piece piece_on(Square s) const;
+    bool empty(Square s) const;
+    
+    template<PieceType Pt> int count(Color c) const;
+    template<PieceType Pt> int count() const;
+    template<PieceType Pt> Square square(Color c) const;
+
+    // Castling
+    bool can_castle(CastlingRights cr) const;
+    bool castling_impeded(CastlingRights cr) const;
+    Square castling_rook_square(CastlingRights cr) const;
+
+    // Checking
+    Bitboard checkers() const;
+    Bitboard blockers_for_king(Color c) const;
+    Bitboard pinners(Color c) const;
+
+    // Attacks
+    Bitboard attackers_to(Square s) const;
+    Bitboard attackers_to(Square s, Bitboard occupied) const;
+    void update_slider_blockers(Color c);
+
+    // Properties of moves
+    bool legal(Move m) const;
+    bool pseudo_legal(const Move m) const;
+    bool gives_check(Move m) const;
+    
+    // Doing and undoing moves
+    void do_move(Move m, StateInfo& newSt);
+    void undo_move(Move m);
+    void do_null_move(StateInfo& newSt);
+    void undo_null_move();
+
+    // Accessing hash keys
+    Key key() const;
+    Key material_key() const;
+    Key pawn_key() const;
+
+    // Other properties
+    Color side_to_move() const;
+    int game_ply() const;
+    int rule50_count() const;
+    bool is_draw(int ply) const;
+    bool has_repeated() const;
+
+    // En Passant helpers
+    Square ep_square(Color c) const;
+    bool is_ep_target(Square sq) const;
+
+    // Helper to print board
+    friend std::ostream& operator<<(std::ostream& os, const Position& pos);
+
+   private:
+    // Initialization helpers
+    void set_castling_right(Color c, Square rfrom);
+    void set_state() const;
+    void compute_keys();
+
+    // Move application helpers
+    void put_piece(Piece pc, Square s);
+    void remove_piece(Square s);
+    void move_piece(Square from, Square to);
+    
+    // Data members
+    std::array<Piece, SQUARE_NB> board;
+    Bitboard byTypeBB[PIECE_TYPE_NB];
+    Bitboard byColorBB[COLOR_NB];
+    
+    int pieceCount[PIECE_NB]; // Indexed by Piece enum
+    
+    // Castling data
+    // Mask of castling rights affected by moving/capturing on a square
+    int castlingRightsMask[SQUARE_NB]; 
+    Square castlingRookSquare[CASTLING_RIGHT_NB];
+    Bitboard castlingPath[CASTLING_RIGHT_NB];
+
+    StateInfo* st;
+    Color sideToMove;
+    int gamePly;
+};
+
+// Inline implementations for speed
+
+inline Color Position::side_to_move() const { return sideToMove; }
+inline Piece Position::piece_on(Square s) const { return board[s]; }
+inline bool Position::empty(Square s) const { return board[s] == NO_PIECE; }
+
+inline Bitboard Position::pieces() const { return byTypeBB[ALL_PIECES]; }
+inline Bitboard Position::pieces(PieceType pt) const { return byTypeBB[pt]; }
+inline Bitboard Position::pieces(Color c) const { return byColorBB[c]; }
+inline Bitboard Position::pieces(Color c, PieceType pt) const { return byColorBB[c] & byTypeBB[pt]; }
+
+template<PieceType Pt> inline int Position::count(Color c) const { return pieceCount[make_piece(c, Pt)]; }
+template<PieceType Pt> inline int Position::count() const { 
+    return count<Pt>(RED) + count<Pt>(BLUE) + count<Pt>(YELLOW) + count<Pt>(GREEN); 
+}
+
+template<PieceType Pt> inline Square Position::square(Color c) const {
+    // Only valid if count is 1 (e.g. King)
+    assert(count<Pt>(c) == 1);
+    return lsb(pieces(c, Pt));
+}
+
+inline Square Position::ep_square(Color c) const { return st->epSquares[c]; }
+
+inline bool Position::can_castle(CastlingRights cr) const { return st->castlingRights & cr; }
+inline bool Position::castling_impeded(CastlingRights cr) const {
+    assert(cr > NO_CASTLING && cr < CASTLING_RIGHT_NB);
+    return (pieces() & castlingPath[cr]).operator bool();
+}
+inline Square Position::castling_rook_square(CastlingRights cr) const { return castlingRookSquare[cr]; }
+
+inline Bitboard Position::checkers() const { return st->checkersBB; }
+inline Bitboard Position::blockers_for_king(Color c) const { return st->blockersForKing[c]; }
+inline Bitboard Position::pinners(Color c) const { return st->pinners[c]; }
+
+inline Key Position::key() const { return st->key; }
+inline Key Position::material_key() const { return st->materialKey; }
+inline Key Position::pawn_key() const { return st->pawnKey; }
+inline int Position::game_ply() const { return gamePly; }
+inline int Position::rule50_count() const { return st->rule50; }
+
+} // namespace Stockfish
+
+#endif // POSITION_H_INCLUDED

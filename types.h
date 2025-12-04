@@ -227,7 +227,7 @@ enum MoveType {
 // 8-15:  From (8 bits)
 // 16-19: Promotion Piece Type (4 bits) - or special flags
 // 20-21: MoveType flags (2 bits)
-// 22-29: Victim/Extra data (Used for 4PC EP victim location)
+// 22-31: Unused/Reserved
 class Move {
    public:
     Move() = default;
@@ -240,22 +240,12 @@ class Move {
         return Move(T + ((pt - KNIGHT) << 16) + (from << 8) + to);
     }
 
-    // Special Make for EP which might need victim location (common in 4PC)
-    static constexpr Move make_ep(Square from, Square to, Square victim) {
-        return Move(EN_PASSANT + (from << 8) + to + (victim << 22));
-    }
-
     constexpr Square from_sq() const { return Square((data >> 8) & 0xFF); }
     constexpr Square to_sq() const   { return Square(data & 0xFF); }
     constexpr MoveType type_of() const { return MoveType(data & (3 << 20)); }
     
     constexpr PieceType promotion_type() const { 
         return PieceType(((data >> 16) & 0xF) + KNIGHT); 
-    }
-
-    // 4PC specific: Extract victim square from upper bits for En Passant
-    constexpr Square ep_victim_sq() const {
-        return Square((data >> 22) & 0xFF);
     }
 
     constexpr bool is_ok() const { return none().data != data && null().data != data; }
@@ -309,6 +299,7 @@ inline Color color_of(Piece pc) { return Color(pc >> 3); }
 
 constexpr bool is_ok(Square s) { 
     // Rough bounds check, real check involves checking if square is dead corner
+    // For fast debug assertions, range check is sufficient.
     return s >= 0 && s < SQUARE_NB; 
 }
 
@@ -316,9 +307,14 @@ constexpr File file_of(Square s) { return File(s & 0xF); }
 constexpr Rank rank_of(Square s) { return Rank(s >> 4); }
 constexpr Square make_square(File f, Rank r) { return Square((r << 4) + f); }
 
-// 4PC specific relative rank logic (Standard Chess has Rank 1 and 8).
-// We'll implement specific relative logic in position.cpp or movegen.cpp
-// as it depends on player orientation (NESW).
+// 4PC Pawn Direction Logic
+constexpr Direction pawn_push(Color c) {
+    // RED (Player 0) moves North (+16)
+    // BLUE (Player 1) moves East (+1)
+    // YELLOW (Player 2) moves South (-16)
+    // GREEN (Player 3) moves West (-1)
+    return c == RED ? NORTH : c == BLUE ? EAST : c == YELLOW ? SOUTH : WEST;
+}
 
 } // namespace Stockfish
 
