@@ -45,6 +45,7 @@ using Bitboard = my_math::FastUint256;
 
 // For Zobrist hashing
 using Key = uint64_t; 
+using Depth = int;
 
 constexpr int MAX_MOVES = 512; // Increased for 4PC (more pieces, more open board)
 constexpr int MAX_PLY   = 246;
@@ -59,10 +60,6 @@ enum Color : int {
     YELLOW,
     GREEN,
     COLOR_NB = 4,
-    
-    // Helpers for iteration
-    WHITE = RED, // Alias for codebase compatibility if needed
-    BLACK = YELLOW
 };
 
 // 4PC Teams
@@ -93,6 +90,9 @@ enum CastlingRights : int {
     YELLOW_CASTLING = YELLOW_OO | YELLOW_OOO,
     GREEN_CASTLING  = GREEN_OO | GREEN_OOO,
 
+    KING_SIDE       = RED_OO | BLUE_OO | YELLOW_OO | GREEN_OO,
+    QUEEN_SIDE      = RED_OOO | BLUE_OOO | YELLOW_OOO | GREEN_OOO,
+
     ANY_CASTLING    = RED_CASTLING | BLUE_CASTLING | YELLOW_CASTLING | GREEN_CASTLING,
     CASTLING_RIGHT_NB = 256 // 8 bits used
 };
@@ -113,6 +113,10 @@ constexpr Value VALUE_NONE      = 32002;
 constexpr Value VALUE_MATE_IN_MAX_PLY  =  VALUE_MATE - 2 * MAX_PLY;
 constexpr Value VALUE_MATED_IN_MAX_PLY = -VALUE_MATE + 2 * MAX_PLY;
 
+constexpr Value VALUE_TB                 = VALUE_MATE_IN_MAX_PLY - 1;
+constexpr Value VALUE_TB_WIN_IN_MAX_PLY  = VALUE_TB - MAX_PLY;
+constexpr Value VALUE_TB_LOSS_IN_MAX_PLY = -VALUE_TB_WIN_IN_MAX_PLY;
+
 // HCE Material Values
 constexpr Value PawnValueMg   = 128,   PawnValueEg   = 213;
 constexpr Value KnightValueMg = 781,   KnightValueEg = 854;
@@ -120,6 +124,7 @@ constexpr Value BishopValueMg = 825,   BishopValueEg = 915;
 constexpr Value RookValueMg   = 1276,  RookValueEg   = 1380;
 constexpr Value QueenValueMg  = 2538,  QueenValueEg  = 2682;
 
+// Score enum enforces type safety when dealing with MiddleGame/EndGame pairs packed into an int
 enum Score : int { SCORE_ZERO };
 
 constexpr Score make_score(int mg, int eg) {
@@ -135,6 +140,15 @@ inline Value mg_value(Score s) {
   union { uint16_t u; int16_t s; } mg = { uint16_t(unsigned(s)) };
   return Value(mg.s);
 }
+
+constexpr Score operator+(Score s1, Score s2) { return Score(int(s1) + int(s2)); }
+constexpr Score operator-(Score s1, Score s2) { return Score(int(s1) - int(s2)); }
+constexpr Score operator*(int i, Score s) { return Score(i * int(s)); }
+constexpr Score operator*(Score s, int i) { return Score(int(s) * i); }
+constexpr Score operator/(Score s, int i) { return Score(int(s) / i); }
+constexpr Score operator-(Score s) { return Score(-int(s)); }
+inline Score& operator+=(Score& s1, Score s2) { return s1 = s1 + s2; }
+inline Score& operator-=(Score& s1, Score s2) { return s1 = s1 - s2; }
 
 // ------------------------------------
 //  Pieces
@@ -170,17 +184,24 @@ constexpr Value PieceValue[PIECE_NB] = {
 // ------------------------------------
 //  Squares & Board Layout
 // ------------------------------------
-// 16x16 Grid. Active board is 14x14 centered.
+// 16x16 Grid. Active board is 14x14 centered. Indices 0-255.
 // Index = Rank * 16 + File.
-
-using Depth = int;
 
 enum Square : int {
     SQ_A1 = 17, SQ_B1, SQ_C1, SQ_D1, SQ_E1, SQ_F1, SQ_G1, SQ_H1, SQ_I1, SQ_J1, SQ_K1, SQ_L1, SQ_M1, SQ_N1,
-    // ... we won't enumerate all 196+border squares manually here, helper functions are used.
-    
-    // Helper markers
-    SQ_A14 = 225, SQ_N14 = 238,
+    SQ_A2 = 33, SQ_B2, SQ_C2, SQ_D2, SQ_E2, SQ_F2, SQ_G2, SQ_H2, SQ_I2, SQ_J2, SQ_K2, SQ_L2, SQ_M2, SQ_N2,
+    SQ_A3 = 49, SQ_B3, SQ_C3, SQ_D3, SQ_E3, SQ_F3, SQ_G3, SQ_H3, SQ_I3, SQ_J3, SQ_K3, SQ_L3, SQ_M3, SQ_N3,
+    SQ_A4 = 65, SQ_B4, SQ_C4, SQ_D4, SQ_E4, SQ_F4, SQ_G4, SQ_H4, SQ_I4, SQ_J4, SQ_K4, SQ_L4, SQ_M4, SQ_N4,
+    SQ_A5 = 81, SQ_B5, SQ_C5, SQ_D5, SQ_E5, SQ_F5, SQ_G5, SQ_H5, SQ_I5, SQ_J5, SQ_K5, SQ_L5, SQ_M5, SQ_N5,
+    SQ_A6 = 97, SQ_B6, SQ_C6, SQ_D6, SQ_E6, SQ_F6, SQ_G6, SQ_H6, SQ_I6, SQ_J6, SQ_K6, SQ_L6, SQ_M6, SQ_N6,
+    SQ_A7 = 113, SQ_B7, SQ_C7, SQ_D7, SQ_E7, SQ_F7, SQ_G7, SQ_H7, SQ_I7, SQ_J7, SQ_K7, SQ_L7, SQ_M7, SQ_N7,
+    SQ_A8 = 129, SQ_B8, SQ_C8, SQ_D8, SQ_E8, SQ_F8, SQ_G8, SQ_H8, SQ_I8, SQ_J8, SQ_K8, SQ_L8, SQ_M8, SQ_N8,
+    SQ_A9 = 145, SQ_B9, SQ_C9, SQ_D9, SQ_E9, SQ_F9, SQ_G9, SQ_H9, SQ_I9, SQ_J9, SQ_K9, SQ_L9, SQ_M9, SQ_N9,
+    SQ_A10 = 161, SQ_B10, SQ_C10, SQ_D10, SQ_E10, SQ_F10, SQ_G10, SQ_H10, SQ_I10, SQ_J10, SQ_K10, SQ_L10, SQ_M10, SQ_N10,
+    SQ_A11 = 177, SQ_B11, SQ_C11, SQ_D11, SQ_E11, SQ_F11, SQ_G11, SQ_H11, SQ_I11, SQ_J11, SQ_K11, SQ_L11, SQ_M11, SQ_N11,
+    SQ_A12 = 193, SQ_B12, SQ_C12, SQ_D12, SQ_E12, SQ_F12, SQ_G12, SQ_H12, SQ_I12, SQ_J12, SQ_K12, SQ_L12, SQ_M12, SQ_N12,
+    SQ_A13 = 209, SQ_B13, SQ_C13, SQ_D13, SQ_E13, SQ_F13, SQ_G13, SQ_H13, SQ_I13, SQ_J13, SQ_K13, SQ_L13, SQ_M13, SQ_N13,
+    SQ_A14 = 225, SQ_B14, SQ_C14, SQ_D14, SQ_E14, SQ_F14, SQ_G14, SQ_H14, SQ_I14, SQ_J14, SQ_K14, SQ_L14, SQ_M14, SQ_N14,
 
     SQ_NONE = 256,
     SQUARE_ZERO = 0,
@@ -275,6 +296,8 @@ ENABLE_INCR_OPERATORS_ON(Square)
 ENABLE_INCR_OPERATORS_ON(File)
 ENABLE_INCR_OPERATORS_ON(Rank)
 
+#undef ENABLE_INCR_OPERATORS_ON
+
 constexpr Direction operator+(Direction d1, Direction d2) { return Direction(int(d1) + int(d2)); }
 constexpr Direction operator*(int i, Direction d) { return Direction(i * int(d)); }
 
@@ -298,9 +321,21 @@ constexpr PieceType type_of(Piece pc) { return PieceType(pc & 7); }
 inline Color color_of(Piece pc) { return Color(pc >> 3); }
 
 constexpr bool is_ok(Square s) { 
-    // Rough bounds check, real check involves checking if square is dead corner
-    // For fast debug assertions, range check is sufficient.
-    return s >= 0 && s < SQUARE_NB; 
+    // 4PC: Must be within 16x16 bounds, within active 14x14 area, AND not in the 3x3 corners.
+    int r = s >> 4;
+    int f = s & 15;
+    
+    // Check strict array bounds (0-15) and Active Board (1-14)
+    if (r < 1 || r > 14 || f < 1 || f > 14) return false;
+
+    // Check 3x3 Dead Corners
+    // SW (1-3, 1-3), NW (12-14, 1-3), SE (1-3, 12-14), NE (12-14, 12-14)
+    bool sw = (r <= 3 && f <= 3);
+    bool nw = (r >= 12 && f <= 3);
+    bool se = (r <= 3 && f >= 12);
+    bool ne = (r >= 12 && f >= 12);
+
+    return !(sw || nw || se || ne);
 }
 
 constexpr File file_of(Square s) { return File(s & 0xF); }
@@ -314,6 +349,26 @@ constexpr Direction pawn_push(Color c) {
     // YELLOW (Player 2) moves South (-16)
     // GREEN (Player 3) moves West (-1)
     return c == RED ? NORTH : c == BLUE ? EAST : c == YELLOW ? SOUTH : WEST;
+}
+
+// 4PC Relative Rank Helper (Crucial for Evaluation)
+constexpr Rank relative_rank(Color c, Square s) {
+    // Returns how far 's' is from the player's back rank (0-based relative)
+    // Red (South): Rank 1 is back. relative = rank - 1.
+    // Yellow (North): Rank 14 is back. relative = 14 - rank.
+    // Blue (West): File 1 is back. relative = file - 1.
+    // Green (East): File 14 is back. relative = 14 - file.
+    if (c == RED) return Rank(rank_of(s) - 1);
+    if (c == YELLOW) return Rank(14 - rank_of(s));
+    if (c == BLUE) return Rank(file_of(s) - 1);
+    return Rank(14 - file_of(s)); 
+}
+
+constexpr Rank relative_rank(Color c, Rank r) {
+    // Only valid for Red/Yellow standard ranks (fallback for templated logic)
+    if (c == RED) return Rank(r - 1);
+    if (c == YELLOW) return Rank(14 - r);
+    return r; 
 }
 
 } // namespace Stockfish
