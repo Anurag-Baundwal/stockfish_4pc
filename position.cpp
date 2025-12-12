@@ -414,7 +414,8 @@ void Position::do_move(Move m, StateInfo& newSt) {
 }
 
 void Position::undo_move(Move m) {
-    sideToMove = st->previous->sideToMove; // Or sideToMove--;
+    // Restore side to move
+    --sideToMove; // Use prefix --
     
     Square from = m.from_sq();
     Square to = m.to_sq();
@@ -481,7 +482,7 @@ void Position::do_null_move(StateInfo& newSt) {
     gamePly++;
 
     st->key ^= Zobrist::side[sideToMove];
-    sideToMove++;
+    ++sideToMove; // Use prefix ++
     st->key ^= Zobrist::side[sideToMove];
     
     st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
@@ -489,7 +490,7 @@ void Position::do_null_move(StateInfo& newSt) {
 
 void Position::undo_null_move() {
     st = st->previous;
-    sideToMove--;
+    --sideToMove; // Use prefix --
     gamePly--;
 }
 

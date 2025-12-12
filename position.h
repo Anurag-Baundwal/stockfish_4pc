@@ -64,6 +64,7 @@ class Position {
     Bitboard pieces(PieceType pt) const;
     Bitboard pieces(Color c) const;
     Bitboard pieces(Color c, PieceType pt) const;
+    Bitboard pieces(Team t) const; 
     
     Piece piece_on(Square s) const;
     bool empty(Square s) const;
@@ -156,6 +157,10 @@ inline Bitboard Position::pieces() const { return byTypeBB[ALL_PIECES]; }
 inline Bitboard Position::pieces(PieceType pt) const { return byTypeBB[pt]; }
 inline Bitboard Position::pieces(Color c) const { return byColorBB[c]; }
 inline Bitboard Position::pieces(Color c, PieceType pt) const { return byColorBB[c] & byTypeBB[pt]; }
+inline Bitboard Position::pieces(Team t) const {
+    if (t == TEAM_RED_YELLOW) return pieces(RED) | pieces(YELLOW);
+    return pieces(BLUE) | pieces(GREEN);
+}
 
 template<PieceType Pt> inline int Position::count(Color c) const { return pieceCount[make_piece(c, Pt)]; }
 template<PieceType Pt> inline int Position::count() const { 

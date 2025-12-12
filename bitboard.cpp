@@ -72,6 +72,30 @@ namespace {
         return result;
     }
 
+    // Helper: 256-bit PDEP simulation using AVX2 64-bit PDEP
+    // Used to generate the attack tables (maps index -> blockers)
+    Bitboard pdep_256(uint64_t source, const Bitboard& mask) {
+        Bitboard result = Bitboard::zero();
+        int current_shift = 0;
+        
+        for (int i = 0; i < 4; ++i) {
+            uint64_t m = mask.limbs[i];
+            int cnt = __builtin_popcountll(m);
+            
+            // We take 'cnt' bits from source starting at current_shift
+            uint64_t src_chunk = (source >> current_shift); 
+            
+            #if defined(__BMI2__)
+            result.limbs[i] = _pdep_u64(src_chunk, m);
+            #else
+            result.limbs[i] = 0; // Fallback would be needed if HasPext=true but no BMI2
+            #endif
+            
+            current_shift += cnt;
+        }
+        return result;
+    }
+
     // Core Ray Casting Logic.
     // This looks up the precomputed full ray, masks it with occupied squares,
     // finds the first blocker, and XORs off the part of the ray behind the blocker.

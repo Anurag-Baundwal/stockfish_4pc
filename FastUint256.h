@@ -133,12 +133,12 @@ struct FastUint256 {
   }
 
   // Sets bit at 'index'.
-  void set_bit(int index) {
+  constexpr void set_bit(int index) {
       limbs[index >> 6] |= (1ULL << (index & 63));
   }
 
   // Clears bit at 'index'. Faster than "b &= b-1" for wide integers.
-  void clear_bit(int index) {
+  constexpr void clear_bit(int index) {
       limbs[index >> 6] &= ~(1ULL << (index & 63));
   }
 
@@ -168,15 +168,15 @@ struct FastUint256 {
     return FastUint256(~limbs[0], ~limbs[1], ~limbs[2], ~limbs[3]);
   }
 
-  FastUint256 &operator&=(const FastUint256 &other) {
+  constexpr FastUint256 &operator&=(const FastUint256 &other) {
     *this = *this & other;
     return *this;
   }
-  FastUint256 &operator|=(const FastUint256 &other) {
+  constexpr FastUint256 &operator|=(const FastUint256 &other) {
     *this = *this | other;
     return *this;
   }
-  FastUint256 &operator^=(const FastUint256 &other) {
+  constexpr FastUint256 &operator^=(const FastUint256 &other) {
     *this = *this ^ other;
     return *this;
   }
