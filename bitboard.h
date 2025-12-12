@@ -25,7 +25,9 @@ namespace Bitboards {
 
 // 16-wide grid specific masks (borders vs active board)
 // Note: Actual legal squares are defined by LegalSquaresBB
-extern Bitboard LegalSquaresBB; 
+extern Bitboard LegalSquaresBB;
+extern Bitboard File0BB;  // First File (A/0) - used for wrapping checks
+extern Bitboard File15BB; // Last File (P/15) - used for wrapping checks
 
 // Lookup tables
 extern uint8_t SquareDistance[SQUARE_NB][SQUARE_NB];
@@ -59,8 +61,6 @@ inline Bitboard operator|(Square s1, Square s2) { return square_bb(s1) | s2; }
 inline bool more_than_one(Bitboard b) { 
     // b & (b - 1) is non-zero if more than one bit is set
     // FastUint256 subtraction and bitwise AND are efficient
-    Bitboard temp = b; 
-    // We don't have b - 1 operator optimized for const refs in FastUint yet that returns temporary easily without copy
     // Let's rely on popcount for correctness now, or explicit sub:
     return b.popcount() > 1; 
 }
@@ -109,6 +109,27 @@ inline Bitboard between_bb(Square s1, Square s2) {
     return BetweenBB[s1][s2];
 }
 
+// Moves a bitboard one step along direction D.
+// 4PC Note: We must mask files to prevent wrapping around the 16x16 grid
+// (e.g. moving East from File 15 to File 0 of next rank).
+template<Direction D>
+constexpr Bitboard shift(Bitboard b) {
+    if constexpr (D == NORTH) return b << 16;
+    if constexpr (D == SOUTH) return b >> 16;
+    if constexpr (D == NORTH + NORTH) return b << 32;
+    if constexpr (D == SOUTH + SOUTH) return b >> 32;
+    
+    if constexpr (D == EAST) return (b & ~File15BB) << 1;
+    if constexpr (D == WEST) return (b & ~File0BB) >> 1;
+    
+    if constexpr (D == NORTH_EAST) return (b & ~File15BB) << 17;
+    if constexpr (D == NORTH_WEST) return (b & ~File0BB) << 15;
+    if constexpr (D == SOUTH_EAST) return (b & ~File15BB) >> 15;
+    if constexpr (D == SOUTH_WEST) return (b & ~File0BB) >> 17;
+    
+    return Bitboard::zero();
+}
+
 // ------------------------------
 //  Attacks
 // ------------------------------
@@ -146,36 +167,24 @@ inline Bitboard attacks_bb(PieceType pt, Square s, Bitboard occupied) {
 template<Color C>
 inline Bitboard pawn_attacks_bb(Bitboard b) {
     // 4PC: Pawn attacks depend on color orientation.
-    // Red (0) moves North (-16). Captures NW (-17), NE (-15).
-    // Blue (1) moves East (+1). Captures NE (-15), SE (+17).
-    // Yellow (2) moves South (+16). Captures SE (+17), SW (+15).
-    // Green (3) moves West (-1). Captures SW (+15), NW (-17).
+    // Red (0) moves North (+16). Captures NW (+15), NE (+17).
+    // Blue (1) moves East (+1). Captures NE (+17), SE (-15).
+    // Yellow (2) moves South (-16). Captures SE (-15), SW (-17).
+    // Green (3) moves West (-1). Captures SW (-17), NW (+15).
     
-    // Note: FastUint256 shifts handle the bit movement, but we must be careful 
-    // about wrapping around board edges. kLegalSquares mask handles this implicitly mostly.
+    // Note: We use the safe 'shift' template which handles edge wrapping logic internally.
     
     if constexpr (C == RED) {
-        // North-West (-17), North-East (-15)
-        // Shifting RIGHT (>> 17, >> 15) because index 0 is top-left? 
-        // Wait, standard mapping: A1=17 (bottom-left). North is +16.
-        // Red is Bottom. Moves North (+16).
-        // Captures: +16-1 (NW +15), +16+1 (NE +17).
-        return (b << 15) | (b << 17);
+        return shift<NORTH_WEST>(b) | shift<NORTH_EAST>(b);
     } 
     else if constexpr (C == BLUE) {
-        // Blue is Left. Moves East (+1).
-        // Captures: +1+16 (NE +17), +1-16 (SE -15).
-        return (b << 17) | (b >> 15);
+        return shift<NORTH_EAST>(b) | shift<SOUTH_EAST>(b);
     }
     else if constexpr (C == YELLOW) {
-        // Yellow is Top. Moves South (-16).
-        // Captures: -16+1 (SE -15), -16-1 (SW -17).
-        return (b >> 15) | (b >> 17);
+        return shift<SOUTH_EAST>(b) | shift<SOUTH_WEST>(b);
     }
     else if constexpr (C == GREEN) {
-        // Green is Right. Moves West (-1).
-        // Captures: -1-16 (SW -17), -1+16 (NW +15).
-        return (b >> 17) | (b << 15);
+        return shift<SOUTH_WEST>(b) | shift<NORTH_WEST>(b);
     }
 }
 

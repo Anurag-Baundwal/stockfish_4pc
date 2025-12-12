@@ -17,6 +17,16 @@ Bitboard BetweenBB[SQUARE_NB][SQUARE_NB];
 Bitboard PseudoAttacks[PIECE_TYPE_NB][SQUARE_NB];
 Bitboard PawnAttacks[COLOR_NB][SQUARE_NB];
 
+// Masks for wrapping logic (File 0 and File 15)
+// Pattern: 1 every 16 bits.
+// F0:  0x0001000100010001 (bits 0, 16, 32...)
+// F15: 0x8000800080008000 (bits 15, 31, 47...)
+static const uint64_t F0_Pat  = 0x0001000100010001ULL;
+static const uint64_t F15_Pat = 0x8000800080008000ULL;
+
+Bitboard File0BB  = Bitboard(F0_Pat, F0_Pat, F0_Pat, F0_Pat);
+Bitboard File15BB = Bitboard(F15_Pat, F15_Pat, F15_Pat, F15_Pat);
+
 namespace {
 
     // Magic/PEXT Data Structures
@@ -102,14 +112,6 @@ namespace {
         Bitboard mask = (RayAttacks[sq][d1] | RayAttacks[sq][d2]);
         Bitboard ray1 = RayAttacks[sq][d1];
         Bitboard ray2 = RayAttacks[sq][d2];
-        
-        // PEXT masks should exclude the outer edges so we don't index on bits that never block anything behind them?
-        // Actually standard Magic bitboards exclude edges for sliding pieces (except Rook vertical on rank 1/8 etc).
-        // Here we just mask off the very end of the ray bitboard to save table size?
-        // Stockfish strategy: "The first square in the ray is the king attack...".
-        // Let's stick to masking the edge of the board if needed, but for now using the ray is safe.
-        // Optimization: Mask off the LSB/MSB (endpoints) of the rays from the mask 
-        // to reduce bits, as the piece at the edge stops the slider anyway.
         
         auto mask_edge = [&](Bitboard r, RayDirection d) {
             if (!r.is_zero()) {
@@ -251,9 +253,6 @@ void Bitboards::init() {
                 // The first square in the ray is the king attack
                 // NE/NW/N/E (Indices 0,1,4,5) are increasing indices -> LSB
                 Square t = (d < 4 && d != 2 && d != 3) || d == 4 || d == 5 ? lsb(ray) : msb(ray);
-                // Correct indices for RayDirection: 
-                // NE=0 (inc), NW=1 (inc), SE=2 (dec), SW=3 (dec)
-                // N=4 (inc), E=5 (inc), S=6 (dec), W=7 (dec)
                 PseudoAttacks[KING][s] |= square_bb(t);
             }
         }
