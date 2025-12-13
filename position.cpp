@@ -7,6 +7,8 @@
 #include <cstring>
 #include <iostream>
 #include <iomanip>
+#include <vector>
+#include <cctype>
 
 #include "misc.h"
 
@@ -29,6 +31,94 @@ namespace {
     // Initializer for bitboards logic
     // Pawn push directions
     constexpr Direction PushDirs[COLOR_NB] = { NORTH, EAST, SOUTH, WEST };
+
+    // Helper: Split string by delimiter (adapted from utils.cc)
+    std::vector<std::string> split(const std::string& s, char delimiter) {
+        std::vector<std::string> tokens;
+        std::string token;
+        std::istringstream tokenStream(s);
+        while (std::getline(tokenStream, token, delimiter)) {
+            tokens.push_back(token);
+        }
+        return tokens;
+    }
+
+    // Helper: Clean and Parse En Passant string
+    // Format: 'c4:d4' or ''
+    // Returns the TARGET square (first part)
+    Square parse_en_passant_square(std::string s) {
+        if (s.empty() || s == "''") return SQ_NONE;
+        
+        // Remove quotes
+        if (s.front() == '\'') s = s.substr(1);
+        if (!s.empty() && s.back() == '\'') s.pop_back();
+        if (s.empty()) return SQ_NONE;
+
+        // Take target part (before colon)
+        std::size_t colon = s.find(':');
+        if (colon != std::string::npos) s = s.substr(0, colon);
+
+        if (s.length() < 2) return SQ_NONE;
+
+        File f = File(s[0] - 'a' + 1); // 'a' -> File 1
+        // Parse row number (1-14). In FEN, row numbers are printed as is.
+        int r_val = 0;
+        try {
+            r_val = std::stoi(s.substr(1));
+        } catch (...) { return SQ_NONE; }
+
+        if (f < FILE_A || f > FILE_N || r_val < 1 || r_val > 14) return SQ_NONE;
+        
+        return make_square(f, Rank(r_val));
+    }
+
+    // Helper to convert a piece to its FEN character representation (e.g. "rP", "bK").
+    std::string PieceToFENChar(Piece p) {
+        if (p == NO_PIECE) return "";
+        
+        PieceType pt = type_of(p);
+        Color col = color_of(p);
+        
+        std::string s;
+        switch(col) {
+            case RED:    s += 'r'; break;
+            case BLUE:   s += 'b'; break;
+            case YELLOW: s += 'y'; break;
+            case GREEN:  s += 'g'; break;
+            default: break;
+        }
+
+        char c = '?';
+        switch(pt) {
+            case PAWN:   c = 'P'; break;
+            case KNIGHT: c = 'N'; break;
+            case BISHOP: c = 'B'; break;
+            case ROOK:   c = 'R'; break;
+            case QUEEN:  c = 'Q'; break;
+            case KING:   c = 'K'; break;
+            default: break;
+        }
+        s += c;
+        return s;
+    }
+
+    // Helper to format an en passant location for the FEN string.
+    // Format: 'target:victim' (e.g. 'c4:c3')
+    std::string LocationToEnpStr(Square sq, Color c) {
+        if (sq == SQ_NONE) return "''";
+        
+        // Victim is one step behind the target relative to the pawn's move direction
+        Square victimSq = sq - pawn_push(c);
+        
+        auto sq_to_str = [](Square s) {
+            std::string res;
+            res += char('a' + file_of(s) - 1);
+            res += std::to_string(rank_of(s));
+            return res;
+        };
+        
+        return "'" + sq_to_str(sq) + ":" + sq_to_str(victimSq) + "'";
+    }
 }
 
 void Position::init() {
@@ -93,8 +183,6 @@ void Position::move_piece(Square from, Square to) {
 // 4PC FEN Example:
 // R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','','','')}
 // Board pieces follow.
-// NOTE: We assume the board layout provided in the board section of the FEN 
-// (rows separated by /, empty squares by numbers or x for dead zones).
 
 Position& Position::set(const std::string& fenStr, StateInfo* si) {
     // Reset position
@@ -121,13 +209,6 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
     // 3. Castling Rights (Kingside)
     std::getline(ss, token, '-');
     {
-        // Simple parser: 1,1,1,1 means all can castle kingside
-        // This is a simplification. Real parser needs to handle "1,0,1,0" etc.
-        // Assuming user handles input sanitation or fixed format.
-        // TODO: Implement robust comma-separated boolean parsing if needed.
-        // For now, enabling all if string contains '1' as placeholder logic
-        // logic should rely on specific implementation details of the interface.
-        // Let's implement basic "1,1,1,1" parsing.
         std::stringstream css(token);
         std::string val;
         int c = 0;
@@ -164,31 +245,156 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
 
     // 6. Halfmove / Rule50
     std::getline(ss, token, '-');
-    st->rule50 = std::stoi(token);
+    try {
+        st->rule50 = std::stoi(token);
+    } catch (...) { st->rule50 = 0; }
 
     // 7. En Passant
-    // Format: {'enPassant':('a3','','','')} or similar.
+    // Format: {'enPassant':('a3','','','')} or just -
     std::getline(ss, token, '-');
-    // Simplified parsing: Look for squares inside the string
-    // Real implementation requires robust parsing of the dictionary string.
-    // For now, assume SQ_NONE unless specifically implemented.
+    if (token.find("enPassant") != std::string::npos) {
+        size_t start = token.find('(');
+        size_t end = token.find(')');
+        if (start != std::string::npos && end != std::string::npos) {
+            std::string content = token.substr(start + 1, end - start - 1);
+            std::stringstream ess(content);
+            std::string ep_token;
+            int c = 0;
+            while(std::getline(ess, ep_token, ',') && c < 4) {
+                st->epSquares[c] = parse_en_passant_square(ep_token);
+                c++;
+            }
+        }
+    }
     
     // 8. Board Pieces
-    // 14 rows.
-    int r = 14; 
-    while (ss >> token) {
-        if(token == "/") continue;
-        // Parse row... 
-        // This is complex for 4PC. Assuming standard 14x14 FEN body.
-        // We'll skip detailed FEN body parsing implementation here to focus on logic,
-        // but normally this loop parses ranks 14 down to 1.
+    // 14 rows separated by '/'
+    // Each row contains comma-separated values
+    // Row 0 in FEN = Rank 14 (Top). Row 13 = Rank 1 (Bottom).
+    
+    int rank = 14; 
+    std::string board_str;
+    while(std::getline(ss, token, '/')) {
+        if (rank < 1) break;
+        
+        std::stringstream rss(token);
+        std::string cell;
+        int file = 1;
+        
+        while(std::getline(rss, cell, ',')) {
+            if (file > 14) break;
+            
+            // remove carriage return if any
+            if (!cell.empty() && cell.back() == '\r') cell.pop_back();
+            if (cell.empty()) continue;
+
+            if (cell == "x") {
+                // Dead square, just skip file
+                file++;
+            } else if (isdigit(cell[0])) {
+                // Empty squares
+                file += std::stoi(cell);
+            } else if (cell.length() == 2) {
+                // Piece: Color char + Piece Type char
+                Color c;
+                switch(cell[0]) {
+                    case 'r': c = RED; break;
+                    case 'b': c = BLUE; break;
+                    case 'y': c = YELLOW; break;
+                    case 'g': c = GREEN; break;
+                    default: c = COLOR_NB; break;
+                }
+                
+                PieceType pt = NO_PIECE_TYPE;
+                switch(cell[1]) {
+                    case 'P': pt = PAWN; break;
+                    case 'N': pt = KNIGHT; break;
+                    case 'B': pt = BISHOP; break;
+                    case 'R': pt = ROOK; break;
+                    case 'Q': pt = QUEEN; break;
+                    case 'K': pt = KING; break;
+                }
+                
+                if (c != COLOR_NB && pt != NO_PIECE_TYPE) {
+                    put_piece(make_piece(c, pt), make_square(File(file), Rank(rank)));
+                }
+                file++;
+            }
+        }
+        rank--;
     }
 
-    // Since we are rebuilding, we assume board[] is populated manually or by a better parser.
-    // Let's re-calculate keys and state.
+    // Initialize Castling Rooks (HCE style: scan backrank)
+    for(int c = 0; c < COLOR_NB; ++c) {
+        Color col = Color(c);
+        if (count<KING>(col) != 1) continue;
+        
+        Square ksq = square<KING>(col);
+        
+        Bitboard rooks = pieces(col, ROOK);
+        
+        Square ks_rook = SQ_NONE; // KingSide
+        Square qs_rook = SQ_NONE; // QueenSide
+        
+        if (col == RED || col == YELLOW) {
+            // Horizontal backrank
+            // KS is > File, QS is < File.
+            while(rooks) {
+                Square rsq = pop_lsb(rooks);
+                if (rank_of(rsq) != rank_of(ksq)) continue; // Must be on same rank
+                
+                if (file_of(rsq) > file_of(ksq)) {
+                    if (ks_rook == SQ_NONE || file_of(rsq) > file_of(ks_rook)) ks_rook = rsq;
+                } else {
+                    if (qs_rook == SQ_NONE || file_of(rsq) < file_of(qs_rook)) qs_rook = rsq;
+                }
+            }
+        } else {
+            // Vertical backrank (Blue/Green)
+            // KS is > Rank, QS is < Rank.
+            while(rooks) {
+                Square rsq = pop_lsb(rooks);
+                if (file_of(rsq) != file_of(ksq)) continue;
+                
+                if (rank_of(rsq) > rank_of(ksq)) {
+                    if (ks_rook == SQ_NONE || rank_of(rsq) > rank_of(ks_rook)) ks_rook = rsq;
+                } else {
+                    if (qs_rook == SQ_NONE || rank_of(rsq) < rank_of(qs_rook)) qs_rook = rsq;
+                }
+            }
+        }
+        
+        if (ks_rook != SQ_NONE) set_castling_right(col, ks_rook);
+        if (qs_rook != SQ_NONE) set_castling_right(col, qs_rook);
+    }
+
     set_state();
     
     return *this;
+}
+
+void Position::set_castling_right(Color c, Square rfrom) {
+    Square ksq = square<KING>(c);
+    
+    // Determine if this rook is KS or QS
+    bool is_ks = false;
+    if (c == RED || c == YELLOW) is_ks = (file_of(rfrom) > file_of(ksq));
+    else is_ks = (rank_of(rfrom) > rank_of(ksq));
+    
+    CastlingRights cr = c == RED ? (is_ks ? RED_OO : RED_OOO) :
+                        c == BLUE ? (is_ks ? BLUE_OO : BLUE_OOO) :
+                        c == YELLOW ? (is_ks ? YELLOW_OO : YELLOW_OOO) :
+                                      (is_ks ? GREEN_OO : GREEN_OOO);
+    
+    // Only enable if FEN allowed it
+    if (st->castlingRights & cr) {
+        castlingRookSquare[cr] = rfrom;
+        castlingPath[cr] = between_bb(ksq, rfrom); 
+        castlingRightsMask[ksq] |= cr;
+        castlingRightsMask[rfrom] |= cr;
+    } else {
+        castlingRookSquare[cr] = SQ_NONE;
+    }
 }
 
 void Position::set_state() const {
@@ -203,9 +409,7 @@ void Position::set_state() const {
         if (pc != NO_PIECE) {
             st->key ^= Zobrist::psq[pc][s];
             if (type_of(pc) == PAWN) st->pawnKey ^= Zobrist::psq[pc][s];
-            
-            // Material Key
-            // Count pieces...
+            st->materialKey ^= Zobrist::psq[pc][s]; 
         }
     }
 
@@ -223,13 +427,10 @@ void Position::set_state() const {
     }
 
     // 5. Checkers
-    // st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-    // Wait, attackers_to returns all attackers. We need to filter enemies.
-    // Note: team_of(sideToMove) returns the team (e.g. Red+Yellow).
-    // Enemies are ~team.
-    // Bitboards::attackers_to logic needs to be robust.
-    // For now, simpler check:
-    // st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(team_of(sideToMove) ^ 1);
+    st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+    
+    // 6. Blockers/Pinners
+    const_cast<Position*>(this)->update_slider_blockers(sideToMove);
 }
 
 // ----------------------------------------------------------------------------
@@ -244,9 +445,6 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied) const {
     Bitboard attacks = Bitboard::zero();
 
     // 1. Pawns (from all colors)
-    // To check if 's' is attacked by a Red pawn, we look if a Red pawn is on a square that attacks 's'.
-    // Stockfish: pawn_attacks_bb<COLOR>(s) gives squares FROM which pawns attack s.
-    // IMPORTANT: pawn_attacks_bb<RED>(s) returns squares where a Red pawn would attack 's'.
     attacks |= (pawn_attacks_bb<RED>(square_bb(s)) & pieces(RED, PAWN));
     attacks |= (pawn_attacks_bb<BLUE>(square_bb(s)) & pieces(BLUE, PAWN));
     attacks |= (pawn_attacks_bb<YELLOW>(square_bb(s)) & pieces(YELLOW, PAWN));
@@ -259,7 +457,6 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied) const {
     attacks |= (attacks_bb<KING>(s, occupied) & pieces(KING));
 
     // 4. Sliders (Rook, Bishop, Queen)
-    // We use the generic lookups
     Bitboard rook_attacks = attacks_bb<ROOK>(s, occupied);
     attacks |= (rook_attacks & pieces(ROOK));
     attacks |= (rook_attacks & pieces(QUEEN));
@@ -271,18 +468,45 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied) const {
     return attacks;
 }
 
+// Helper to calculate pinners/blockers
+void Position::update_slider_blockers(Color c) {
+    Square ksq = square<KING>(c);
+    st->blockersForKing[c] = Bitboard::zero();
+    st->pinners[c] = Bitboard::zero(); 
+
+    Bitboard occupied = pieces();
+    Team enemyTeam = ~team_of(c);
+    
+    // Snipers: Enemy Rooks/Queens + Enemy Bishops/Queens
+    Bitboard snipers = ( (pieces(ROOK) | pieces(QUEEN)) & pieces(enemyTeam) & attacks_bb<ROOK>(ksq, Bitboard::zero()) )
+                     | ( (pieces(BISHOP) | pieces(QUEEN)) & pieces(enemyTeam) & attacks_bb<BISHOP>(ksq, Bitboard::zero()) );
+    
+    while (snipers) {
+        Square sniperSq = pop_lsb(snipers);
+        Bitboard b = between_bb(ksq, sniperSq) & occupied;
+        
+        if (b.is_zero()) {
+            // Direct check
+        } else if (!more_than_one(b)) {
+            // Exactly one piece
+            if (b & pieces(c)) {
+                st->blockersForKing[c] |= b;
+                st->pinners[c].set_bit(sniperSq);
+            }
+        }
+    }
+}
+
 // ----------------------------------------------------------------------------
 //  Move Execution
 // ----------------------------------------------------------------------------
 
 void Position::do_move(Move m, StateInfo& newSt) {
     
-    // Copy state
     std::memcpy(&newSt, st, offsetof(StateInfo, checkersBB));
     newSt.previous = st;
     st = &newSt;
 
-    // Increment Ply
     gamePly++;
     st->rule50++;
     st->pliesFromNull++;
@@ -296,24 +520,22 @@ void Position::do_move(Move m, StateInfo& newSt) {
     MoveType type = m.type_of();
     
     // --- En Passant Reset ---
-    // Clear OUR old EP square because we just moved.
     if (st->epSquares[us] != SQ_NONE) {
         st->key ^= Zobrist::enpassant[st->epSquares[us]];
         st->epSquares[us] = SQ_NONE;
     }
 
     // --- En Passant Set (Double Push) ---
-    // 4PC: Distance > 1 orthogonal step?
-    // Using pawn_push direction to verify geometry.
     if (type_of(pc) == PAWN) {
         Direction up = pawn_push(us);
-        // Check if we moved 2 steps. from + up + up == to.
-        if (to == from + up + up) {
+        if (distance(from, to) == 2 && file_of(from) == file_of(to) && 
+           (from + up + up == to)) 
+        {
             Square skipped = from + up;
             st->epSquares[us] = skipped;
             st->key ^= Zobrist::enpassant[skipped];
         }
-        st->rule50 = 0; // Pawn move resets 50mr
+        st->rule50 = 0;
     }
 
     // --- Capture Handling ---
@@ -322,37 +544,26 @@ void Position::do_move(Move m, StateInfo& newSt) {
     
     if (captured != NO_PIECE) {
         remove_piece(to);
-        st->rule50 = 0; // Capture resets 50mr
+        st->rule50 = 0;
         st->key ^= Zobrist::psq[captured][to];
-        // Update material keys...
     }
 
     // --- Execute Move ---
     if (type == EN_PASSANT) {
-        // En Passant Capture
-        // 1. We moved to 'to'. 'to' must be an EP target of an opponent.
         Square victimSq = SQ_NONE;
-        
-        // Find which opponent owns the EP target at 'to'
-        // This is safe because `legal` or `generate_moves` ensures valid EP targets.
-        // We iterate to find the matching color.
         for(int c = 0; c < COLOR_NB; ++c) {
             if (Color(c) == us) continue;
             if (st->epSquares[c] == to) {
-                // The victim is behind the target relative to the opponent's push
                 victimSq = to - pawn_push(Color(c));
                 break;
             }
         }
-        
         assert(victimSq != SQ_NONE);
         Piece victim = piece_on(victimSq);
         
-        // Remove victim pawn
         remove_piece(victimSq);
         st->key ^= Zobrist::psq[victim][victimSq];
         
-        // Move our pawn
         move_piece(from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
     }
@@ -361,21 +572,21 @@ void Position::do_move(Move m, StateInfo& newSt) {
         move_piece(from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
         
-        // Rook move
-        // Need to identify which rook.
-        // We use the castlingRookSquare table if available, or deduce from 'to'.
-        // In 4PC, Kingside/Queenside logic:
-        // If 'to' is relative right of 'from' -> KS.
-        // Standard Chess960 logic uses rook_castling_square explicitly in Move, 
-        // but here we used `make_castling` which implies standard targets.
-        // We need a helper `get_castling_rook(us, from, to)`.
-        // For brevity, assuming standard 4PC setup logic:
+        bool is_ks = false;
+        if (us == RED || us == YELLOW) is_ks = (file_of(to) > file_of(from));
+        else is_ks = (rank_of(to) > rank_of(from));
         
-        // TODO: Implement exact rook coordinates logic for 4PC castling.
-        // For now, assuming rook is moved by caller or simplified.
-        // STOCKFISH: moves the rook here.
-        // 4PC: KS moves K 2 steps right, Rook jumps.
-        // This requires `castling_rook_square` to be populated correctly in init.
+        CastlingRights cr = us == RED ? (is_ks ? RED_OO : RED_OOO) :
+                            us == BLUE ? (is_ks ? BLUE_OO : BLUE_OOO) :
+                            us == YELLOW ? (is_ks ? YELLOW_OO : YELLOW_OOO) :
+                                           (is_ks ? GREEN_OO : GREEN_OOO);
+                                           
+        Square rfrom = castlingRookSquare[cr];
+        Square rto = Square((from + to) / 2);
+        
+        Piece rook = piece_on(rfrom);
+        move_piece(rfrom, rto);
+        st->key ^= Zobrist::psq[rook][rfrom] ^ Zobrist::psq[rook][rto];
     }
     else if (type == PROMOTION) {
         Piece promo = make_piece(us, m.promotion_type());
@@ -386,7 +597,6 @@ void Position::do_move(Move m, StateInfo& newSt) {
         st->key ^= Zobrist::psq[promo][to];
     }
     else {
-        // Normal
         move_piece(from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
     }
@@ -409,18 +619,17 @@ void Position::do_move(Move m, StateInfo& newSt) {
     st->key ^= Zobrist::side[sideToMove];
 
     // --- Checkers Calculation ---
-    // Calculate checkers for the *new* side to move
     st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+    update_slider_blockers(sideToMove);
 }
 
 void Position::undo_move(Move m) {
-    // Restore side to move
-    --sideToMove; // Use prefix --
+    --sideToMove;
     
     Square from = m.from_sq();
     Square to = m.to_sq();
     MoveType type = m.type_of();
-    Piece pc = piece_on(to); // The piece that moved is now at 'to'
+    Piece pc = piece_on(to); 
 
     if (type == PROMOTION) {
         remove_piece(to);
@@ -428,34 +637,42 @@ void Position::undo_move(Move m) {
         put_piece(pc, from);
     }
     else if (type == EN_PASSANT) {
-        // Restore our pawn
         move_piece(to, from);
         
-        // Restore victim
-        // Recalculate victim sq from PREVIOUS state's EP targets
         Square victimSq = SQ_NONE;
         Piece victim = NO_PIECE;
         
         for(int c = 0; c < COLOR_NB; ++c) {
             if (Color(c) == sideToMove) continue;
-            // Use st->previous because that holds the state BEFORE the move
             if (st->previous->epSquares[c] == to) {
                 victimSq = to - pawn_push(Color(c));
                 victim = make_piece(Color(c), PAWN);
                 break;
             }
         }
-        assert(victimSq != SQ_NONE);
         put_piece(victim, victimSq);
         
-        // Restore captured piece at target? (Double capture)
-        // In 4PC, if we captured a piece ON the target square too:
         if (st->capturedPiece != NO_PIECE) {
             put_piece(st->capturedPiece, to);
         }
     }
+    else if (type == CASTLING) {
+        move_piece(to, from); // King back
+        
+        bool is_ks = false;
+        if (sideToMove == RED || sideToMove == YELLOW) is_ks = (file_of(to) > file_of(from));
+        else is_ks = (rank_of(to) > rank_of(from));
+        
+        CastlingRights cr = sideToMove == RED ? (is_ks ? RED_OO : RED_OOO) :
+                            sideToMove == BLUE ? (is_ks ? BLUE_OO : BLUE_OOO) :
+                            sideToMove == YELLOW ? (is_ks ? YELLOW_OO : YELLOW_OOO) :
+                                           (is_ks ? GREEN_OO : GREEN_OOO);
+                                           
+        Square rfrom = castlingRookSquare[cr]; // Fix: use Position's array
+        Square rto = Square((from + to) / 2);
+        move_piece(rto, rfrom); // Move rook back
+    }
     else {
-        // Normal / Castling (Rook logic omitted for brevity, similar to do_move)
         move_piece(to, from);
         if (st->capturedPiece != NO_PIECE) {
             put_piece(st->capturedPiece, to);
@@ -471,7 +688,6 @@ void Position::do_null_move(StateInfo& newSt) {
     newSt.previous = st;
     st = &newSt;
 
-    // Reset EP for us
     if (st->epSquares[sideToMove] != SQ_NONE) {
         st->key ^= Zobrist::enpassant[st->epSquares[sideToMove]];
         st->epSquares[sideToMove] = SQ_NONE;
@@ -482,15 +698,16 @@ void Position::do_null_move(StateInfo& newSt) {
     gamePly++;
 
     st->key ^= Zobrist::side[sideToMove];
-    ++sideToMove; // Use prefix ++
+    ++sideToMove;
     st->key ^= Zobrist::side[sideToMove];
     
     st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+    update_slider_blockers(sideToMove);
 }
 
 void Position::undo_null_move() {
     st = st->previous;
-    --sideToMove; // Use prefix --
+    --sideToMove;
     gamePly--;
 }
 
@@ -499,64 +716,94 @@ void Position::undo_null_move() {
 // ----------------------------------------------------------------------------
 
 bool Position::gives_check(Move m) const {
-    // Quick check if a move delivers check.
-    // For 4PC, we usually check if it checks the *next* player.
-    // But since this is often used for search pruning, we might want "checks any opponent".
-    // Standard Stockfish: checks the side that moves next.
+    Square from = m.from_sq();
+    Square to = m.to_sq();
+    Piece pc = piece_on(from);
     
-    // Simplified logic: make move on copy or use geometry?
-    // Geometry is complex with discovery from 3 enemies.
-    // Fallback:
-    // This function is tricky in 4PC HCE without robust "blockers_for_king" for all colors.
-    // Stockfish tracks blockers for the *current* side to move.
+    Team enemies = ~team_of(sideToMove);
     
-    // For now, assume false or implement robust ray checks.
-    // Returning false is safe-ish but slow for search (misses extensions).
-    return false; // Placeholder for full geometry impl
+    Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+    Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+    
+    Square k1 = square<KING>(e1);
+    Square k2 = square<KING>(e2);
+    
+    Bitboard occ = pieces();
+    occ.clear_bit(from);
+    occ.set_bit(to);
+    if (m.type_of() == EN_PASSANT) {
+        for(int c=0; c<COLOR_NB; ++c) {
+            if (st->epSquares[c] == to) {
+               occ.clear_bit(to - pawn_push(Color(c)));
+               break; 
+            }
+        }
+    }
+    
+    // 1. Direct Check
+    PieceType pt = (m.type_of() == PROMOTION) ? m.promotion_type() : type_of(pc);
+    if ((attacks_bb(pt, to, occ) & (square_bb(k1) | square_bb(k2))).operator bool()) return true;
+    
+    // 2. Discovered Check
+    auto is_discovery = [&](Square k) {
+        Bitboard snipers = pieces(team_of(sideToMove)) & (pieces(ROOK) | pieces(BISHOP) | pieces(QUEEN));
+        if (!line_bb(k, from).test(from)) return false;
+        if ((attacks_bb<QUEEN>(k, occ) & snipers).operator bool()) return true;
+        return false;
+    };
+    
+    if (is_discovery(k1)) return true;
+    if (is_discovery(k2)) return true;
+    
+    return false;
 }
 
 bool Position::legal(Move m) const {
-    // A move is legal if the King is not in check after the move.
-    // Optimization: pseudo-legal generator handles most.
-    // We just need to verify King safety.
-    
     Color us = sideToMove;
     Square ksq = square<KING>(us);
     Square from = m.from_sq();
     Square to = m.to_sq();
     
-    // 1. If King moves, check destination safety
-    if (type_of(piece_on(from)) == KING) {
-        // Temporarily remove king to check attacks (X-ray)
-        // Check if 'to' is attacked by enemies.
-        // We can use `attackers_to(to, pieces() ^ from)` logic.
-        return !(attackers_to(to, pieces() ^ from) & pieces(~team_of(us))).operator bool();
-    }
-    
-    // 2. En Passant special case
     if (m.type_of() == EN_PASSANT) {
-        // Remove both pawn and victim, place pawn at dest.
-        // Check king safety.
-        // This is expensive but necessary for EP.
-        // ... (Logic similar to do_move temporary apply)
-        return true; // Simplified: Assuming generator handles pins for EP? 
-                     // No, generator is usually pseudo-legal. 
-                     // Need robust check here.
+        Bitboard occ = pieces();
+        occ.clear_bit(from);
+        occ.set_bit(to);
+        for(int c=0; c<COLOR_NB; ++c) {
+            if (st->epSquares[c] == to) {
+               occ.clear_bit(to - pawn_push(Color(c)));
+               break; 
+            }
+        }
+        return !attackers_to(ksq, occ).operator bool();
     }
 
-    // 3. Pinned pieces
-    // If 'from' is pinned, it must move along the ray.
-    // blockers_for_king(us) contains pinned pieces.
-    if ((blockers_for_king(us) & from).operator bool()) {
-        // Check alignment
-        if (! (line_bb(ksq, to) & from).operator bool() ) return false;
+    if (type_of(piece_on(from)) == KING) {
+        if (m.type_of() == CASTLING) {
+            if (checkers().operator bool()) return false;
+            Square mid = Square((from + to) / 2);
+            if (attackers_to(mid).operator bool()) return false;
+            if (attackers_to(to).operator bool()) return false;
+            return true;
+        }
+        return !attackers_to(to, pieces() ^ from).operator bool();
+    }
+
+    if (st->blockersForKing[us].test(from)) {
+        return line_bb(ksq, to).test(from);
+    }
+    
+    if (checkers().operator bool()) {
+        if (more_than_one(checkers())) return false;
+        Square checkerSq = lsb(checkers());
+        if (to == checkerSq) return true; 
+        if (between_bb(ksq, checkerSq).test(to)) return true;
+        return false;
     }
     
     return true;
 }
 
 bool Position::pseudo_legal(const Move m) const {
-    // Basic validation
     Square from = m.from_sq();
     Square to = m.to_sq();
     if (!is_ok(from) || !is_ok(to)) return false;
@@ -564,10 +811,8 @@ bool Position::pseudo_legal(const Move m) const {
     Piece pc = piece_on(from);
     if (pc == NO_PIECE || color_of(pc) != sideToMove) return false;
     
-    // Friendly capture check
     Piece target = piece_on(to);
-    if (target != NO_PIECE && color_of(target) == sideToMove) return false; // Self capture
-    if (target != NO_PIECE && team_of(color_of(target)) == team_of(sideToMove)) return false; // Team capture
+    if (target != NO_PIECE && team_of(color_of(target)) == team_of(sideToMove)) return false; 
     
     return true;
 }
@@ -578,11 +823,16 @@ bool Position::pseudo_legal(const Move m) const {
 
 std::ostream& operator<<(std::ostream& os, const Position& pos) {
     os << "\n +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+\n";
-    for (int r = 13; r >= 0; --r) { // Active board 14x14
-        for (int c = 0; c < 16; ++c) { // Grid 16
-            // Map to internal squares...
-            // Simple visualizer
+    for (int r = 14; r >= 1; --r) { 
+        for (int c = 1; c <= 14; ++c) { 
+            Square s = make_square(File(c), Rank(r));
+            if (!is_ok(s)) os << " | X";
+            else {
+                Piece p = pos.piece_on(s);
+                os << " | " << PieceToFENChar(p);
+            }
         }
+        os << " | " << r << "\n +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+\n";
     }
     os << "Fen: " << pos.fen() << "\n";
     os << "Key: " << std::hex << pos.key() << std::dec << "\n";
@@ -590,9 +840,83 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
 }
 
 std::string Position::fen() const {
-    // Generate FEN string
-    // TODO: Full implementation
-    return "r-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{}";
+    std::stringstream fen;
+
+    // 1. Color
+    switch (sideToMove) {
+        case RED:    fen << 'R'; break;
+        case BLUE:   fen << 'B'; break;
+        case YELLOW: fen << 'Y'; break;
+        case GREEN:  fen << 'G'; break;
+        default:     break;
+    }
+    fen << '-';
+
+    // 2. Dead
+    fen << "0,0,0,0-";
+
+    // 3. CK
+    for (int i = 0; i < 4; ++i) {
+        fen << (st->castlingRights & (1 << (i*2)) ? "1" : "0");
+        if (i < 3) fen << ",";
+    }
+    fen << '-';
+
+    // 4. CQ
+    for (int i = 0; i < 4; ++i) {
+        fen << (st->castlingRights & (1 << (i*2 + 1)) ? "1" : "0");
+        if (i < 3) fen << ",";
+    }
+    fen << '-';
+
+    // 5. Points
+    fen << "0,0,0,0-";
+
+    // 6. Halfmove
+    fen << st->rule50 << "-";
+    
+    // 7. En Passant
+    bool any_enp = false;
+    for(int i = 0; i < 4; ++i) if (st->epSquares[i] != SQ_NONE) any_enp = true;
+    
+    if (any_enp) {
+        fen << "{'enPassant':(";
+        for (int i = 0; i < 4; ++i) {
+            fen << LocationToEnpStr(st->epSquares[i], Color(i));
+            if (i < 3) fen << ",";
+        }
+        fen << ")}-";
+    }
+
+    // 8. Board
+    for (int r = 14; r >= 1; --r) {
+        int empty = 0;
+        for (int c = 1; c <= 14; ++c) {
+            Square s = make_square(File(c), Rank(r));
+            if (!is_ok(s)) {
+                if (empty > 0) { fen << empty << ","; empty = 0; }
+                fen << "x,";
+                continue;
+            }
+            Piece p = piece_on(s);
+            if (p == NO_PIECE) {
+                empty++;
+            } else {
+                if (empty > 0) { fen << empty << ","; empty = 0; }
+                fen << PieceToFENChar(p) << ",";
+            }
+        }
+        if (empty > 0) fen << empty;
+        else {
+            // Clean trailing comma
+            long pos = fen.tellp();
+            fen.seekp(pos - 1);
+        }
+        
+        if (r > 1) fen << "/";
+    }
+
+    return fen.str();
 }
 
 } // namespace Stockfish
