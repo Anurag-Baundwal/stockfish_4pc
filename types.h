@@ -279,7 +279,7 @@ class Move {
     constexpr explicit operator bool() const { return data != 0; }
     constexpr uint32_t raw() const { return data; }
 
-   private:
+   protected:
     uint32_t data;
 };
 

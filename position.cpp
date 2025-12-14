@@ -27,10 +27,24 @@ namespace {
     
     // We use a custom mapping for 4PC internal debugging/FEN if needed, 
     // though the set() function handles the explicit FEN format.
-    
+
     // Initializer for bitboards logic
     // Pawn push directions
     constexpr Direction PushDirs[COLOR_NB] = { NORTH, EAST, SOUTH, WEST };
+
+    // Console Formatting Constants
+    const std::string ANSI_RESET_BB   = "\033[0m";
+    const std::string ANSI_RED_BB     = "\033[31m";
+    const std::string ANSI_GREEN_BB   = "\033[32m";
+    const std::string ANSI_YELLOW_BB  = "\033[33m";
+    const std::string ANSI_BLUE_BB    = "\033[34m";
+    
+    const std::string UNICODE_KING_BB   = "♔";
+    const std::string UNICODE_QUEEN_BB  = "♕";
+    const std::string UNICODE_ROOK_BB   = "♖";
+    const std::string UNICODE_BISHOP_BB = "♗";
+    const std::string UNICODE_KNIGHT_BB = "♘";
+    const std::string UNICODE_PAWN_BB   = "♙";
 
     // Helper: Split string by delimiter (adapted from utils.cc)
     std::vector<std::string> split(const std::string& s, char delimiter) {
@@ -72,6 +86,7 @@ namespace {
         return make_square(f, Rank(r_val));
     }
 
+    // Used for FEN generation (Standard ASCII)
     // Helper to convert a piece to its FEN character representation (e.g. "rP", "bK").
     std::string PieceToFENChar(Piece p) {
         if (p == NO_PIECE) return "";
@@ -100,6 +115,34 @@ namespace {
         }
         s += c;
         return s;
+    }
+
+    // Used for Console Output (Unicode + ANSI)
+    std::string PieceToUnicode(Piece p) {
+        PieceType pt = type_of(p);
+        Color c = color_of(p);
+        
+        std::string color_code;
+        switch(c) {
+            case RED:    color_code = ANSI_RED_BB; break;
+            case BLUE:   color_code = ANSI_BLUE_BB; break;
+            case YELLOW: color_code = ANSI_YELLOW_BB; break;
+            case GREEN:  color_code = ANSI_GREEN_BB; break;
+            default:     color_code = ""; break;
+        }
+        
+        std::string symbol;
+        switch(pt) {
+            case KING:   symbol = UNICODE_KING_BB; break;
+            case QUEEN:  symbol = UNICODE_QUEEN_BB; break;
+            case ROOK:   symbol = UNICODE_ROOK_BB; break;
+            case BISHOP: symbol = UNICODE_BISHOP_BB; break;
+            case KNIGHT: symbol = UNICODE_KNIGHT_BB; break;
+            case PAWN:   symbol = UNICODE_PAWN_BB; break;
+            default:     symbol = "?"; break;
+        }
+        
+        return color_code + symbol + ANSI_RESET_BB;
     }
 
     // Helper to format an en passant location for the FEN string.
@@ -193,23 +236,21 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
     for (int i = 0; i < SQUARE_NB; ++i) board[i] = NO_PIECE;
     for (int i = 0; i < COLOR_NB; ++i) st->epSquares[i] = SQ_NONE;
 
-    std::stringstream ss(fenStr);
-    std::string token;
+    std::vector<std::string> parts = split(fenStr, '-');
+    if (parts.empty()) return *this;
 
     // 1. Color (R, B, Y, G)
-    std::getline(ss, token, '-');
+    std::string token = parts[0];
     if (token == "R") sideToMove = RED;
     else if (token == "B") sideToMove = BLUE;
     else if (token == "Y") sideToMove = YELLOW;
     else if (token == "G") sideToMove = GREEN;
     
     // 2. Dead players (Skip)
-    std::getline(ss, token, '-');
 
     // 3. Castling Rights (Kingside)
-    std::getline(ss, token, '-');
-    {
-        std::stringstream css(token);
+    if (parts.size() > 2) {
+        std::stringstream css(parts[2]);
         std::string val;
         int c = 0;
         while(std::getline(css, val, ',') && c < 4) {
@@ -224,9 +265,8 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
     }
 
     // 4. Castling Rights (Queenside)
-    std::getline(ss, token, '-');
-    {
-        std::stringstream css(token);
+    if (parts.size() > 3) {
+        std::stringstream css(parts[3]);
         std::string val;
         int c = 0;
         while(std::getline(css, val, ',') && c < 4) {
@@ -241,22 +281,35 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
     }
 
     // 5. Points (Skip)
-    std::getline(ss, token, '-');
 
     // 6. Halfmove / Rule50
-    std::getline(ss, token, '-');
-    try {
-        st->rule50 = std::stoi(token);
-    } catch (...) { st->rule50 = 0; }
+    if (parts.size() > 5) {
+        try { st->rule50 = std::stoi(parts[5]); } catch (...) { st->rule50 = 0; }
+    }
+
+    std::string boardStr;
+    std::string epStr;
+    
+    if (parts.size() >= 7) {
+        if (parts.size() == 8) {
+            epStr = parts[6];
+            boardStr = parts[7];
+        } else if (parts.size() == 7) {
+            if (parts[6].find('/') != std::string::npos) {
+                boardStr = parts[6];
+            } else {
+                epStr = parts[6];
+            }
+        }
+    }
 
     // 7. En Passant
     // Format: {'enPassant':('a3','','','')} or just -
-    std::getline(ss, token, '-');
-    if (token.find("enPassant") != std::string::npos) {
-        size_t start = token.find('(');
-        size_t end = token.find(')');
+    if (!epStr.empty() && epStr.find("enPassant") != std::string::npos) {
+        size_t start = epStr.find('(');
+        size_t end = epStr.find(')');
         if (start != std::string::npos && end != std::string::npos) {
-            std::string content = token.substr(start + 1, end - start - 1);
+            std::string content = epStr.substr(start + 1, end - start - 1);
             std::stringstream ess(content);
             std::string ep_token;
             int c = 0;
@@ -271,57 +324,61 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
     // 14 rows separated by '/'
     // Each row contains comma-separated values
     // Row 0 in FEN = Rank 14 (Top). Row 13 = Rank 1 (Bottom).
-    
-    int rank = 14; 
-    std::string board_str;
-    while(std::getline(ss, token, '/')) {
-        if (rank < 1) break;
-        
-        std::stringstream rss(token);
-        std::string cell;
-        int file = 1;
-        
-        while(std::getline(rss, cell, ',')) {
-            if (file > 14) break;
-            
-            // remove carriage return if any
-            if (!cell.empty() && cell.back() == '\r') cell.pop_back();
-            if (cell.empty()) continue;
+    if (!boardStr.empty()) {
+        size_t first = boardStr.find_first_not_of(' ');
+        if (std::string::npos != first) boardStr = boardStr.substr(first);
 
-            if (cell == "x") {
-                // Dead square, just skip file
-                file++;
-            } else if (isdigit(cell[0])) {
-                // Empty squares
-                file += std::stoi(cell);
-            } else if (cell.length() == 2) {
-                // Piece: Color char + Piece Type char
-                Color c;
-                switch(cell[0]) {
-                    case 'r': c = RED; break;
-                    case 'b': c = BLUE; break;
-                    case 'y': c = YELLOW; break;
-                    case 'g': c = GREEN; break;
-                    default: c = COLOR_NB; break;
-                }
+        std::stringstream ss(boardStr);
+        int rank = 14; 
+        while(std::getline(ss, token, '/')) {
+            if (rank < 1) break;
+            
+            std::stringstream rss(token);
+            std::string cell;
+            int file = 1;
+            
+            while(std::getline(rss, cell, ',')) {
+                if (file > 14) break;
                 
-                PieceType pt = NO_PIECE_TYPE;
-                switch(cell[1]) {
-                    case 'P': pt = PAWN; break;
-                    case 'N': pt = KNIGHT; break;
-                    case 'B': pt = BISHOP; break;
-                    case 'R': pt = ROOK; break;
-                    case 'Q': pt = QUEEN; break;
-                    case 'K': pt = KING; break;
+                // remove carriage return if any
+                if (!cell.empty() && cell.back() == '\r') cell.pop_back();
+                if (cell.empty()) continue;
+
+                if (cell == "x") {
+                    // Dead square, just skip file
+                    file++;
+                } else if (isdigit(cell[0])) {
+                    // Empty squares
+                    file += std::stoi(cell);
+                } else if (cell.length() == 2) {
+                    // Piece: Color char + Piece Type char
+                    Color c;
+                    switch(cell[0]) {
+                        case 'r': c = RED; break;
+                        case 'b': c = BLUE; break;
+                        case 'y': c = YELLOW; break;
+                        case 'g': c = GREEN; break;
+                        default: c = COLOR_NB; break;
+                    }
+                    
+                    PieceType pt = NO_PIECE_TYPE;
+                    switch(cell[1]) {
+                        case 'P': pt = PAWN; break;
+                        case 'N': pt = KNIGHT; break;
+                        case 'B': pt = BISHOP; break;
+                        case 'R': pt = ROOK; break;
+                        case 'Q': pt = QUEEN; break;
+                        case 'K': pt = KING; break;
+                    }
+                    
+                    if (c != COLOR_NB && pt != NO_PIECE_TYPE) {
+                        put_piece(make_piece(c, pt), make_square(File(file), Rank(rank)));
+                    }
+                    file++;
                 }
-                
-                if (c != COLOR_NB && pt != NO_PIECE_TYPE) {
-                    put_piece(make_piece(c, pt), make_square(File(file), Rank(rank)));
-                }
-                file++;
             }
+            rank--;
         }
-        rank--;
     }
 
     // Initialize Castling Rooks (HCE style: scan backrank)
@@ -330,7 +387,6 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
         if (count<KING>(col) != 1) continue;
         
         Square ksq = square<KING>(col);
-        
         Bitboard rooks = pieces(col, ROOK);
         
         Square ks_rook = SQ_NONE; // KingSide
@@ -342,7 +398,6 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
             while(rooks) {
                 Square rsq = pop_lsb(rooks);
                 if (rank_of(rsq) != rank_of(ksq)) continue; // Must be on same rank
-                
                 if (file_of(rsq) > file_of(ksq)) {
                     if (ks_rook == SQ_NONE || file_of(rsq) > file_of(ks_rook)) ks_rook = rsq;
                 } else {
@@ -355,7 +410,6 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
             while(rooks) {
                 Square rsq = pop_lsb(rooks);
                 if (file_of(rsq) != file_of(ksq)) continue;
-                
                 if (rank_of(rsq) > rank_of(ksq)) {
                     if (ks_rook == SQ_NONE || rank_of(rsq) > rank_of(ks_rook)) ks_rook = rsq;
                 } else {
@@ -369,7 +423,6 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
     }
 
     set_state();
-    
     return *this;
 }
 
@@ -427,10 +480,13 @@ void Position::set_state() const {
     }
 
     // 5. Checkers
-    st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-    
-    // 6. Blockers/Pinners
-    const_cast<Position*>(this)->update_slider_blockers(sideToMove);
+    // We only calculate checkers/blockers if the king is on the board
+    if (count<KING>(sideToMove) == 1) {
+        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        
+        // 6. Blockers/Pinners
+        const_cast<Position*>(this)->update_slider_blockers(sideToMove);
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -470,6 +526,8 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied) const {
 
 // Helper to calculate pinners/blockers
 void Position::update_slider_blockers(Color c) {
+    if (count<KING>(c) != 1) return;
+    
     Square ksq = square<KING>(c);
     st->blockersForKing[c] = Bitboard::zero();
     st->pinners[c] = Bitboard::zero(); 
@@ -528,12 +586,12 @@ void Position::do_move(Move m, StateInfo& newSt) {
     // --- En Passant Set (Double Push) ---
     if (type_of(pc) == PAWN) {
         Direction up = pawn_push(us);
-        if (distance(from, to) == 2 && file_of(from) == file_of(to) && 
-           (from + up + up == to)) 
-        {
-            Square skipped = from + up;
-            st->epSquares[us] = skipped;
-            st->key ^= Zobrist::enpassant[skipped];
+        if (distance(from, to) == 2 && file_of(from) == file_of(to)) {
+            if (to == from + up + up) {
+                Square skipped = Square(from + up);
+                st->epSquares[us] = skipped;
+                st->key ^= Zobrist::enpassant[skipped];
+            }
         }
         st->rule50 = 0;
     }
@@ -554,7 +612,7 @@ void Position::do_move(Move m, StateInfo& newSt) {
         for(int c = 0; c < COLOR_NB; ++c) {
             if (Color(c) == us) continue;
             if (st->epSquares[c] == to) {
-                victimSq = to - pawn_push(Color(c));
+                victimSq = Square(to - pawn_push(Color(c)));
                 break;
             }
         }
@@ -619,8 +677,12 @@ void Position::do_move(Move m, StateInfo& newSt) {
     st->key ^= Zobrist::side[sideToMove];
 
     // --- Checkers Calculation ---
-    st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-    update_slider_blockers(sideToMove);
+    if (count<KING>(sideToMove) == 1) {
+        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        update_slider_blockers(sideToMove);
+    } else {
+        st->checkersBB = Bitboard::zero();
+    }
 }
 
 void Position::undo_move(Move m) {
@@ -629,11 +691,10 @@ void Position::undo_move(Move m) {
     Square from = m.from_sq();
     Square to = m.to_sq();
     MoveType type = m.type_of();
-    Piece pc = piece_on(to); 
-
+    
     if (type == PROMOTION) {
         remove_piece(to);
-        pc = make_piece(sideToMove, PAWN);
+        Piece pc = make_piece(sideToMove, PAWN);
         put_piece(pc, from);
     }
     else if (type == EN_PASSANT) {
@@ -645,7 +706,7 @@ void Position::undo_move(Move m) {
         for(int c = 0; c < COLOR_NB; ++c) {
             if (Color(c) == sideToMove) continue;
             if (st->previous->epSquares[c] == to) {
-                victimSq = to - pawn_push(Color(c));
+                victimSq = Square(to - pawn_push(Color(c)));
                 victim = make_piece(Color(c), PAWN);
                 break;
             }
@@ -668,7 +729,7 @@ void Position::undo_move(Move m) {
                             sideToMove == YELLOW ? (is_ks ? YELLOW_OO : YELLOW_OOO) :
                                            (is_ks ? GREEN_OO : GREEN_OOO);
                                            
-        Square rfrom = castlingRookSquare[cr]; // Fix: use Position's array
+        Square rfrom = castlingRookSquare[cr]; 
         Square rto = Square((from + to) / 2);
         move_piece(rto, rfrom); // Move rook back
     }
@@ -701,8 +762,12 @@ void Position::do_null_move(StateInfo& newSt) {
     ++sideToMove;
     st->key ^= Zobrist::side[sideToMove];
     
-    st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-    update_slider_blockers(sideToMove);
+    if (count<KING>(sideToMove) == 1) {
+        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        update_slider_blockers(sideToMove);
+    } else {
+        st->checkersBB = Bitboard::zero();
+    }
 }
 
 void Position::undo_null_move() {
@@ -721,20 +786,23 @@ bool Position::gives_check(Move m) const {
     Piece pc = piece_on(from);
     
     Team enemies = ~team_of(sideToMove);
-    
     Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
     Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
     
-    Square k1 = square<KING>(e1);
-    Square k2 = square<KING>(e2);
+    // Check if enemy kings are even on the board
+    Square k1 = (count<KING>(e1) == 1) ? square<KING>(e1) : SQ_NONE;
+    Square k2 = (count<KING>(e2) == 1) ? square<KING>(e2) : SQ_NONE;
     
+    if (k1 == SQ_NONE && k2 == SQ_NONE) return false;
+
     Bitboard occ = pieces();
     occ.clear_bit(from);
     occ.set_bit(to);
+    
     if (m.type_of() == EN_PASSANT) {
         for(int c=0; c<COLOR_NB; ++c) {
             if (st->epSquares[c] == to) {
-               occ.clear_bit(to - pawn_push(Color(c)));
+               occ.clear_bit(Square(to - pawn_push(Color(c))));
                break; 
             }
         }
@@ -742,10 +810,14 @@ bool Position::gives_check(Move m) const {
     
     // 1. Direct Check
     PieceType pt = (m.type_of() == PROMOTION) ? m.promotion_type() : type_of(pc);
-    if ((attacks_bb(pt, to, occ) & (square_bb(k1) | square_bb(k2))).operator bool()) return true;
+    Bitboard att = attacks_bb(pt, to, occ);
+    
+    if (k1 != SQ_NONE && att.test(k1)) return true;
+    if (k2 != SQ_NONE && att.test(k2)) return true;
     
     // 2. Discovered Check
     auto is_discovery = [&](Square k) {
+        if (k == SQ_NONE) return false;
         Bitboard snipers = pieces(team_of(sideToMove)) & (pieces(ROOK) | pieces(BISHOP) | pieces(QUEEN));
         if (!line_bb(k, from).test(from)) return false;
         if ((attacks_bb<QUEEN>(k, occ) & snipers).operator bool()) return true;
@@ -760,6 +832,8 @@ bool Position::gives_check(Move m) const {
 
 bool Position::legal(Move m) const {
     Color us = sideToMove;
+    if (count<KING>(us) != 1) return false; // Should not happen in normal play
+    
     Square ksq = square<KING>(us);
     Square from = m.from_sq();
     Square to = m.to_sq();
@@ -770,7 +844,7 @@ bool Position::legal(Move m) const {
         occ.set_bit(to);
         for(int c=0; c<COLOR_NB; ++c) {
             if (st->epSquares[c] == to) {
-               occ.clear_bit(to - pawn_push(Color(c)));
+               occ.clear_bit(Square(to - pawn_push(Color(c))));
                break; 
             }
         }
@@ -822,17 +896,25 @@ bool Position::pseudo_legal(const Move m) const {
 // ----------------------------------------------------------------------------
 
 std::ostream& operator<<(std::ostream& os, const Position& pos) {
-    os << "\n +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+\n";
-    for (int r = 14; r >= 1; --r) { 
-        for (int c = 1; c <= 14; ++c) { 
+    os << "\n+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+\n";
+    // Iterate from Rank 15 down to 0, and File 0 to 15 (Full 16x16 Grid)
+    for (int r = 15; r >= 0; --r) { 
+        for (int c = 0; c <= 15; ++c) { 
             Square s = make_square(File(c), Rank(r));
-            if (!is_ok(s)) os << " | X";
-            else {
+            
+            if (!is_ok(s)) {
+                os << "|   "; // Blank for dead zones
+            } else {
                 Piece p = pos.piece_on(s);
-                os << " | " << PieceToFENChar(p);
+                if (p == NO_PIECE) {
+                    os << "| . "; // Dot for empty legal square
+                } else {
+                    os << "| " << PieceToUnicode(p) << " ";
+                }
             }
         }
-        os << " | " << r << "\n +---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+\n";
+        // Print Rank number at the end of the row
+        os << "| " << std::setw(2) << r << "\n+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+\n";
     }
     os << "Fen: " << pos.fen() << "\n";
     os << "Key: " << std::hex << pos.key() << std::dec << "\n";
