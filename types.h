@@ -10,6 +10,8 @@
 #include <climits>
 #include <algorithm>
 #include <type_traits>
+#include <iostream>
+#include <string>
 
 #include "FastUint256.h"
 
@@ -369,6 +371,38 @@ constexpr Rank relative_rank(Color c, Rank r) {
     if (c == RED) return Rank(r - 1);
     if (c == YELLOW) return Rank(14 - r);
     return r; 
+}
+
+// ------------------------------------
+//  IO & Printing
+// ------------------------------------
+
+inline std::ostream& operator<<(std::ostream& os, Square s) {
+    if (!is_ok(s) && s != SQ_NONE) return os << "inv";
+    if (s == SQ_NONE) return os << "-";
+    char f = 'a' + file_of(s) - 1;
+    int r = rank_of(s);
+    return os << f << r;
+}
+
+inline std::ostream& operator<<(std::ostream& os, Move m) {
+    if (m == Move::none()) return os << "(none)";
+    if (m == Move::null()) return os << "0000";
+    
+    os << m.from_sq() << m.to_sq();
+    
+    if (m.type_of() == PROMOTION) {
+        char promo = ' ';
+        switch(m.promotion_type()) {
+            case KNIGHT: promo = 'n'; break;
+            case BISHOP: promo = 'b'; break;
+            case ROOK:   promo = 'r'; break;
+            case QUEEN:  promo = 'q'; break;
+            default: break;
+        }
+        if (promo != ' ') os << promo;
+    }
+    return os;
 }
 
 } // namespace Stockfish
