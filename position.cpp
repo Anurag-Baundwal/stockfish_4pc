@@ -848,18 +848,18 @@ bool Position::legal(Move m) const {
                break; 
             }
         }
-        return !attackers_to(ksq, occ).operator bool();
+        return !(attackers_to(ksq, occ) & pieces(~team_of(us))).operator bool();
     }
 
     if (type_of(piece_on(from)) == KING) {
         if (m.type_of() == CASTLING) {
             if (checkers().operator bool()) return false;
             Square mid = Square((from + to) / 2);
-            if (attackers_to(mid).operator bool()) return false;
-            if (attackers_to(to).operator bool()) return false;
+            if ((attackers_to(mid) & pieces(~team_of(us))).operator bool()) return false;
+            if ((attackers_to(to) & pieces(~team_of(us))).operator bool()) return false;
             return true;
         }
-        return !attackers_to(to, pieces() ^ from).operator bool();
+        return !(attackers_to(to, pieces() ^ from) & pieces(~team_of(us))).operator bool();
     }
 
     if (st->blockersForKing[us].test(from)) {
