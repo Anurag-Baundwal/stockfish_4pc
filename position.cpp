@@ -442,7 +442,8 @@ void Position::set_castling_right(Color c, Square rfrom) {
     // Only enable if FEN allowed it
     if (st->castlingRights & cr) {
         castlingRookSquare[cr] = rfrom;
-        castlingPath[cr] = between_bb(ksq, rfrom); 
+        // Fix: Exclude the rook square itself from the path check, otherwise it blocks itself
+        castlingPath[cr] = between_bb(ksq, rfrom) & ~square_bb(rfrom); 
         castlingRightsMask[ksq] |= cr;
         castlingRightsMask[rfrom] |= cr;
     } else {
