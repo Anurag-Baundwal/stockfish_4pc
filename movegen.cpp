@@ -286,27 +286,9 @@ namespace {
 
 template<GenType Type>
 Move* generate(const Position& pos, Move* moveList) {
+    if constexpr (Type == LEGAL) return generate<LEGAL>(pos, moveList);
+
     Color us = pos.side_to_move();
-    
-    // Dispatch
-    if (Type == LEGAL) {
-        // Generate pseudo-legal then filter
-        Move* end = (us == RED)    ? generate_all<RED,    NON_EVASIONS>(pos, moveList) :
-                    (us == BLUE)   ? generate_all<BLUE,   NON_EVASIONS>(pos, moveList) :
-                    (us == YELLOW) ? generate_all<YELLOW, NON_EVASIONS>(pos, moveList) :
-                                     generate_all<GREEN,  NON_EVASIONS>(pos, moveList);
-        
-        // Filter Illegal
-        Move* curr = moveList;
-        Move* valid = moveList;
-        while (curr != end) {
-            if (pos.legal(*curr)) {
-                *valid++ = *curr;
-            }
-            curr++;
-        }
-        return valid;
-    }
     
     // For specific generation types (CAPTURES, QUIETS, etc)
     #define GEN_CASE(C) \
@@ -322,9 +304,54 @@ Move* generate(const Position& pos, Move* moveList) {
     return moveList;
 }
 
+// Specialization for LEGAL
+template<>
+Move* generate<LEGAL>(const Position& pos, Move* moveList) {
+    Color us = pos.side_to_move();
+    Bitboard pinned = pos.blockers_for_king(us) & pos.pieces(us);
+    Square ksq = pos.square<KING>(us);
+    
+    Move* cur = moveList;
+    
+    // 1. Generate Pseudo-Legal Moves (EVASIONS if in check, else NON_EVASIONS)
+    Move* end = pos.checkers() ? 
+                ((us == RED) ? generate_all<RED, EVASIONS>(pos, moveList) :
+                 (us == BLUE) ? generate_all<BLUE, EVASIONS>(pos, moveList) :
+                 (us == YELLOW) ? generate_all<YELLOW, EVASIONS>(pos, moveList) :
+                                  generate_all<GREEN, EVASIONS>(pos, moveList))
+                :
+                ((us == RED) ? generate_all<RED, NON_EVASIONS>(pos, moveList) :
+                 (us == BLUE) ? generate_all<BLUE, NON_EVASIONS>(pos, moveList) :
+                 (us == YELLOW) ? generate_all<YELLOW, NON_EVASIONS>(pos, moveList) :
+                                  generate_all<GREEN, NON_EVASIONS>(pos, moveList));
+
+    // 2. Filter Illegal Moves
+    while (cur != end) {
+        // We only check legality if there is a risk of illegality:
+        // 1. In Check
+        // 2. Pinned piece moving
+        // 3. King moving
+        // 4. En Passant (tricky pin cases)
+        if (pos.checkers() 
+            || (pinned & cur->from_sq()) 
+            || cur->from_sq() == ksq 
+            || cur->type_of() == EN_PASSANT) 
+        {
+            if (!pos.legal(*cur)) {
+                *cur = *(--end); // Overwrite current with last, decrement count
+                continue;        // Re-evaluate the move swapped in
+            }
+        }
+        cur++;
+    }
+    return end;
+}
+
 // Explicit Instantiations
-template Move* generate<LEGAL>(const Position&, Move*);
-// Add others as needed for search later (CAPTURES, QUIETS, NON_EVASIONS)
+template Move* generate<CAPTURES>(const Position&, Move*);
+template Move* generate<QUIETS>(const Position&, Move*);
+template Move* generate<EVASIONS>(const Position&, Move*);
+template Move* generate<NON_EVASIONS>(const Position&, Move*);
 
 template<GenType T>
 MoveList<T>::MoveList(const Position& pos) : last(generate<T>(pos, moveList)) {}
