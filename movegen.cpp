@@ -127,8 +127,17 @@ namespace {
         constexpr Direction Left  = (Us == RED) ? NORTH_WEST : (Us == BLUE) ? NORTH_EAST : (Us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
         constexpr Direction Right = (Us == RED) ? NORTH_EAST : (Us == BLUE) ? SOUTH_EAST : (Us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
 
-        Bitboard capLeft = shift<Left>(usPawns) & enemies;
-        Bitboard capRight = shift<Right>(usPawns) & enemies;
+        // To avoid generating duplicate moves (one as NORMAL capture, one as EP),
+        // we must exclude the EP squares from the 'enemies' set for normal captures.
+        // The En Passant block (4.) will handle them as MoveType::EN_PASSANT.
+        Bitboard epSquaresBB = Bitboard::zero();
+        for(int c=0; c<COLOR_NB; ++c) {
+            if(pos.ep_square(Color(c)) != SQ_NONE) 
+                epSquaresBB.set_bit(pos.ep_square(Color(c)));
+        }
+
+        Bitboard capLeft = shift<Left>(usPawns) & enemies & ~epSquaresBB;
+        Bitboard capRight = shift<Right>(usPawns) & enemies & ~epSquaresBB;
 
         if (Type == EVASIONS) {
             capLeft &= target;
@@ -252,13 +261,14 @@ namespace {
             Bitboard checkers = pos.checkers();
             if (more_than_one(checkers)) {
                 // Double check: King must move.
-                return generate_moves<Us, KING>(pos, moveList, ~pos.pieces(Us));
+                // We must filter out teammate squares for king moves as well
+                return generate_moves<Us, KING>(pos, moveList, ~pos.pieces(team_of(Us)));
             }
             Square checker = lsb(checkers);
             // Target = Checker | Between(King, Checker)
             target = square_bb(checker) | between_bb(pos.square<KING>(Us), checker);
         }
-        else target = ~pos.pieces(Us); // NON_EVASIONS / LEGAL initial set
+        else target = ~pos.pieces(team_of(Us)); // NON_EVASIONS / LEGAL initial set: Exclude all teammates
 
         // Pawns
         moveList = generate_pawn_moves<Us, Type>(pos, moveList, target);
@@ -271,8 +281,8 @@ namespace {
         
         // King
         if (Type == EVASIONS) {
-            // King can move to any square not occupied by friend
-            moveList = generate_moves<Us, KING>(pos, moveList, ~pos.pieces(Us));
+            // King can move to any square not occupied by friend (or teammate)
+            moveList = generate_moves<Us, KING>(pos, moveList, ~pos.pieces(team_of(Us)));
         } else {
             moveList = generate_moves<Us, KING>(pos, moveList, target);
             if (Type != CAPTURES)
@@ -304,16 +314,18 @@ Move* generate(const Position& pos, Move* moveList) {
     return moveList;
 }
 
-// Specialization for LEGAL
+// Specialization for LEGAL.
+// This function generates pseudo-legal moves and filters out those that are not legal.
+// It uses an Assumed Legality approach: most pseudo-legal moves are legal,
+// so we only perform the expensive legality check when necessary.
 template<>
 Move* generate<LEGAL>(const Position& pos, Move* moveList) {
     Color us = pos.side_to_move();
     Bitboard pinned = pos.blockers_for_king(us) & pos.pieces(us);
     Square ksq = pos.square<KING>(us);
     
-    Move* cur = moveList;
-    
-    // 1. Generate Pseudo-Legal Moves (EVASIONS if in check, else NON_EVASIONS)
+    // 1. Generate Pseudo-Legal Moves
+    // If in check, we must generate EVASIONS. Otherwise NON_EVASIONS.
     Move* end = pos.checkers() ? 
                 ((us == RED) ? generate_all<RED, EVASIONS>(pos, moveList) :
                  (us == BLUE) ? generate_all<BLUE, EVASIONS>(pos, moveList) :
@@ -326,9 +338,10 @@ Move* generate<LEGAL>(const Position& pos, Move* moveList) {
                                   generate_all<GREEN, NON_EVASIONS>(pos, moveList));
 
     // 2. Filter Illegal Moves
+    Move* cur = moveList;
     while (cur != end) {
         // We only check legality if there is a risk of illegality:
-        // 1. In Check
+        // 1. In Check (EVASIONS generator produces mostly legal moves, but not guaranteed for EP/King)
         // 2. Pinned piece moving
         // 3. King moving
         // 4. En Passant (tricky pin cases)
@@ -339,7 +352,7 @@ Move* generate<LEGAL>(const Position& pos, Move* moveList) {
         {
             if (!pos.legal(*cur)) {
                 *cur = *(--end); // Overwrite current with last, decrement count
-                continue;        // Re-evaluate the move swapped in
+                continue;        // Check the moved-in entry
             }
         }
         cur++;
