@@ -150,8 +150,8 @@ namespace {
     std::string LocationToEnpStr(Square sq, Color c) {
         if (sq == SQ_NONE) return "''";
         
-        // Victim is one step behind the target relative to the pawn's move direction
-        Square victimSq = sq - pawn_push(c);
+        // Victim is one step ahead of the target relative to the pawn's move direction
+        Square victimSq = Square(sq + pawn_push(c));
         
         auto sq_to_str = [](Square s) {
             std::string res;
@@ -442,7 +442,6 @@ void Position::set_castling_right(Color c, Square rfrom) {
     // Only enable if FEN allowed it
     if (st->castlingRights & cr) {
         castlingRookSquare[cr] = rfrom;
-        // Fix: Exclude the rook square itself from the path check, otherwise it blocks itself
         castlingPath[cr] = between_bb(ksq, rfrom) & ~square_bb(rfrom); 
         castlingRightsMask[ksq] |= cr;
         castlingRightsMask[rfrom] |= cr;
@@ -578,10 +577,23 @@ void Position::do_move(Move m, StateInfo& newSt) {
     Piece pc = piece_on(from);
     MoveType type = m.type_of();
     
-    // --- En Passant Reset ---
+    // --- En Passant Reset for current player ---
     if (st->epSquares[us] != SQ_NONE) {
         st->key ^= Zobrist::enpassant[st->epSquares[us]];
         st->epSquares[us] = SQ_NONE;
+    }
+
+    // --- En Passant Victim Invalidation ---
+    // If ANY piece moves to or from an active EP victim square (e.g., pawn is captured by a 3rd player
+    // or through an En Passant execution), we must invalidate that EP opportunity.
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (st->epSquares[c] != SQ_NONE) {
+            Square vSq = Square(st->epSquares[c] + pawn_push(Color(c)));
+            if (to == vSq || from == vSq || (type == EN_PASSANT && to == st->epSquares[c])) {
+                st->key ^= Zobrist::enpassant[st->epSquares[c]];
+                st->epSquares[c] = SQ_NONE;
+            }
+        }
     }
 
     // --- En Passant Set (Double Push) ---
@@ -612,8 +624,10 @@ void Position::do_move(Move m, StateInfo& newSt) {
         Square victimSq = SQ_NONE;
         for(int c = 0; c < COLOR_NB; ++c) {
             if (Color(c) == us) continue;
-            if (st->epSquares[c] == to) {
-                victimSq = Square(to - pawn_push(Color(c)));
+            // The original st->epSquares was already preserved before the invalidation loop,
+            // but the loop above already cleared it. We rely on previous StateInfo to find the victim!
+            if (st->previous->epSquares[c] == to) {
+                victimSq = Square(to + pawn_push(Color(c)));
                 break;
             }
         }
@@ -697,6 +711,10 @@ void Position::undo_move(Move m) {
         remove_piece(to);
         Piece pc = make_piece(sideToMove, PAWN);
         put_piece(pc, from);
+
+        if (st->capturedPiece != NO_PIECE) {
+            put_piece(st->capturedPiece, to);
+        }
     }
     else if (type == EN_PASSANT) {
         move_piece(to, from);
@@ -707,7 +725,7 @@ void Position::undo_move(Move m) {
         for(int c = 0; c < COLOR_NB; ++c) {
             if (Color(c) == sideToMove) continue;
             if (st->previous->epSquares[c] == to) {
-                victimSq = Square(to - pawn_push(Color(c)));
+                victimSq = Square(to + pawn_push(Color(c)));
                 victim = make_piece(Color(c), PAWN);
                 break;
             }
@@ -800,10 +818,12 @@ bool Position::gives_check(Move m) const {
     occ.clear_bit(from);
     occ.set_bit(to);
     
+    Square victimSq = SQ_NONE;
     if (m.type_of() == EN_PASSANT) {
         for(int c=0; c<COLOR_NB; ++c) {
             if (st->epSquares[c] == to) {
-               occ.clear_bit(Square(to - pawn_push(Color(c))));
+               victimSq = Square(to + pawn_push(Color(c))); // FIXED: + sign
+               occ.clear_bit(victimSq);
                break; 
             }
         }
@@ -820,7 +840,13 @@ bool Position::gives_check(Move m) const {
     auto is_discovery = [&](Square k) {
         if (k == SQ_NONE) return false;
         Bitboard snipers = pieces(team_of(sideToMove)) & (pieces(ROOK) | pieces(BISHOP) | pieces(QUEEN));
-        if (!line_bb(k, from).test(from)) return false;
+        
+        bool from_aligned = !line_bb(k, from).is_zero();
+        bool victim_aligned = (victimSq != SQ_NONE) && !line_bb(k, victimSq).is_zero();
+        
+        // If neither the moved piece nor the EP victim were inline with the king, no discovery.
+        if (!from_aligned && !victim_aligned) return false;
+        
         if ((attacks_bb<QUEEN>(k, occ) & snipers).operator bool()) return true;
         return false;
     };
@@ -845,7 +871,7 @@ bool Position::legal(Move m) const {
         occ.set_bit(to);
         for(int c=0; c<COLOR_NB; ++c) {
             if (st->epSquares[c] == to) {
-               occ.clear_bit(Square(to - pawn_push(Color(c))));
+               occ.clear_bit(Square(to + pawn_push(Color(c))));
                break; 
             }
         }

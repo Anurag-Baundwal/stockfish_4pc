@@ -332,7 +332,7 @@ void Bitboards::init() {
                     int od = opp_map[d];
                     
                     LineBB[s1][s2] = RayAttacks[s1][d] | RayAttacks[s1][od] | square_bb(Square(s1));
-                    BetweenBB[s1][s2] = (RayAttacks[s1][d] & RayAttacks[s2][od]) | square_bb(Square(s2));
+                    BetweenBB[s1][s2] = RayAttacks[s1][d] & RayAttacks[s2][od];
                     break;
                 }
             }

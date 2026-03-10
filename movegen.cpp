@@ -177,6 +177,8 @@ namespace {
                 Square epSq = pos.ep_square(Color(c));
                 if (epSq == SQ_NONE) continue;
                 
+                if (pos.pieces(team_of(Us)).test(epSq)) continue; 
+                
                 Square from1 = Square(epSq - Left);
                 Square from2 = Square(epSq - Right);
                 
