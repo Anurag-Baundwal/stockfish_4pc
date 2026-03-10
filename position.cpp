@@ -599,12 +599,10 @@ void Position::do_move(Move m, StateInfo& newSt) {
     // --- En Passant Set (Double Push) ---
     if (type_of(pc) == PAWN) {
         Direction up = pawn_push(us);
-        if (distance(from, to) == 2 && file_of(from) == file_of(to)) {
-            if (to == from + up + up) {
-                Square skipped = Square(from + up);
-                st->epSquares[us] = skipped;
-                st->key ^= Zobrist::enpassant[skipped];
-            }
+        if (to == Square(from + up + up)) {
+            Square skipped = Square(from + up);
+            st->epSquares[us] = skipped;
+            st->key ^= Zobrist::enpassant[skipped];
         }
         st->rule50 = 0;
     }
