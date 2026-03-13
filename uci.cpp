@@ -57,9 +57,12 @@ void loop(int argc, char* argv[]) {
                 uint64_t nodes = Benchmark::perft(current_fen, depth);
                 auto end = std::chrono::steady_clock::now();
                 std::chrono::duration<double> diff = end - start;
+                double seconds = diff.count();
+                uint64_t nps = (seconds > 0) ? static_cast<uint64_t>(nodes / seconds) : 0; // Avoid division by zero
                 
                 sync_cout << "\nNodes searched: " << nodes 
-                          << "\nTime: " << diff.count() << "s\n" 
+                          << "\nTime taken: " << seconds << "s"
+                          << "\nNodes per second (NPS): " << nps 
                           << sync_endl;
             }
         } else if (token == "d") {
