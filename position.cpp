@@ -501,10 +501,10 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied) const {
     Bitboard attacks = Bitboard::zero();
 
     // 1. Pawns (from all colors)
-    attacks |= (pawn_attacks_bb<RED>(square_bb(s)) & pieces(RED, PAWN));
-    attacks |= (pawn_attacks_bb<BLUE>(square_bb(s)) & pieces(BLUE, PAWN));
-    attacks |= (pawn_attacks_bb<YELLOW>(square_bb(s)) & pieces(YELLOW, PAWN));
-    attacks |= (pawn_attacks_bb<GREEN>(square_bb(s)) & pieces(GREEN, PAWN));
+    attacks |= (pawn_attacks_bb<YELLOW>(square_bb(s)) & pieces(RED, PAWN));
+    attacks |= (pawn_attacks_bb<GREEN>(square_bb(s))  & pieces(BLUE, PAWN));
+    attacks |= (pawn_attacks_bb<RED>(square_bb(s))    & pieces(YELLOW, PAWN));
+    attacks |= (pawn_attacks_bb<BLUE>(square_bb(s))   & pieces(GREEN, PAWN));
 
     // 2. Knights
     attacks |= (attacks_bb<KNIGHT>(s, occupied) & pieces(KNIGHT));
