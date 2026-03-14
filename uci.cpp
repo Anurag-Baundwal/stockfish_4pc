@@ -1,77 +1,118 @@
+/*
+  Stockfish 4PC - UCI Implementation
+*/
+
 #include "uci.h"
-#include "perft.h"
-#include "misc.h"
-#include "position.h"
+
+#include <chrono>
 #include <iostream>
 #include <sstream>
-#include <chrono>
+#include <string>
+#include <vector>
 
-namespace Stockfish::UCI {
+#include "misc.h"
+#include "movegen.h"
+#include "types.h"
 
-void loop(int argc, char* argv[]) {
-    Position pos;
-    StateInfo st;
+namespace Stockfish {
+
+UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {}
+
+std::string UCIEngine::move(Move m) {
+    if (m == Move::none()) return "(none)";
+    if (m == Move::null()) return "0000";
+
+    std::ostringstream ss;
+    ss << m.from_sq() << m.to_sq();
+
+    if (m.type_of() == PROMOTION)
+        ss << " pnbrqk"[m.promotion_type()];
+
+    return ss.str();
+}
+
+Move UCIEngine::to_move(const Position& pos, const std::string& str) {
+    for (const auto& m : MoveList<LEGAL>(pos))
+        if (str == move(m))
+            return m;
+    return Move::none();
+}
+
+void UCIEngine::position(std::istringstream& is) {
+    std::string token, fen;
+
+    is >> token;
+
+    if (token == "startpos") {
+        fen = engine.fen();
+        is >> token; // Consume the "moves" token, if any
+    }
+    else if (token == "fen") {
+        while (is >> token && token != "moves")
+            fen += token + " ";
+    }
+    else {
+        return;
+    }
+
+    std::vector<std::string> moves;
+    if (token == "moves")
+        while (is >> token)
+            moves.push_back(token);
+
+    engine.set_position(fen, moves);
+}
+
+void UCIEngine::go(std::istringstream& is) {
+    std::string token;
+    is >> token;
+
+    if (token == "perft") {
+        int depth = 1;
+        is >> depth;
+
+        auto start  = std::chrono::steady_clock::now();
+        uint64_t nodes = engine.perft(depth);
+        auto end    = std::chrono::steady_clock::now();
+
+        std::chrono::duration<double> diff = end - start;
+        double   seconds = diff.count();
+        uint64_t nps     = (seconds > 0) ? static_cast<uint64_t>(nodes / seconds) : 0;
+
+        sync_cout << "\nNodes searched: "         << nodes
+                  << "\nTime taken: "             << seconds << "s"
+                  << "\nNodes per second (NPS): " << nps
+                  << sync_endl;
+    }
+    else {
+        sync_cout << "info string 'go " << token << "' not yet implemented" << sync_endl;
+    }
+}
+
+void UCIEngine::loop() {
     std::string cmd, token;
 
-    // A default 4PC FEN for fallback
-    std::string current_fen = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','','','')}-"
-                              "14/14/14/14/14/14/14/14/14/14/14/14/4,rP,9/4,rK,9"; 
-    pos.set(current_fen, &st);
-
-    // Command line arguments for one-shot execution
     for (int i = 1; i < argc; ++i)
         cmd += std::string(argv[i]) + " ";
 
     do {
-        if (argc == 1 && !std::getline(std::cin, cmd)) // Wait for input
+        if (argc == 1 && !std::getline(std::cin, cmd))
             cmd = "quit";
 
         std::istringstream is(cmd);
         token.clear();
         is >> std::skipws >> token;
 
-        if (token == "quit" || token == "stop") {
-            break;
-        } else if (token == "uci") {
-            sync_cout << "id name Stockfish 4PC\nuciok" << sync_endl;
-        } else if (token == "isready") {
-            sync_cout << "readyok" << sync_endl;
-        } else if (token == "position") {
-            is >> token;
-            if (token == "fen") {
-                std::string fen;
-                while (is >> token && token != "moves") {
-                    fen += token + " ";
-                }
-                current_fen = fen;
-                pos.set(current_fen, &st);
-            }
-            // In the future: Add move parsing loop here (is >> token for "moves")
-        } else if (token == "go") {
-            is >> token;
-            if (token == "perft") {
-                int depth;
-                is >> depth;
-                
-                auto start = std::chrono::steady_clock::now();
-                uint64_t nodes = Benchmark::perft(current_fen, depth);
-                auto end = std::chrono::steady_clock::now();
-                std::chrono::duration<double> diff = end - start;
-                double seconds = diff.count();
-                uint64_t nps = (seconds > 0) ? static_cast<uint64_t>(nodes / seconds) : 0; // Avoid division by zero
-                
-                sync_cout << "\nNodes searched: " << nodes 
-                          << "\nTime taken: " << seconds << "s"
-                          << "\nNodes per second (NPS): " << nps 
-                          << sync_endl;
-            }
-        } else if (token == "d") {
-            sync_cout << pos << sync_endl;
-        } else if (!token.empty()) {
+        if      (token == "quit" || token == "stop") { break; }
+        else if (token == "uci")      { sync_cout << "id name Stockfish 4PC\nuciok" << sync_endl; }
+        else if (token == "isready")  { sync_cout << "readyok" << sync_endl; }
+        else if (token == "position") { position(is); }
+        else if (token == "go")       { go(is); }
+        else if (token == "d")        { sync_cout << engine.position() << sync_endl; }
+        else if (!token.empty() && token[0] != '#')
             sync_cout << "Unknown command: '" << cmd << "'" << sync_endl;
-        }
 
-    } while (token != "quit" && argc == 1);
+    } while (token != "quit" && argc == 1); // The command-line arguments are one-shot
 }
 
-} // namespace Stockfish::UCI
+} // namespace Stockfish

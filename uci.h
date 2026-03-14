@@ -1,10 +1,38 @@
+/*
+  Stockfish 4PC - UCI Header
+*/
+
 #ifndef UCI_H_INCLUDED
 #define UCI_H_INCLUDED
 
+#include <sstream>
 #include <string>
 
-namespace Stockfish::UCI {
-    void loop(int argc, char* argv[]);
-}
+#include "engine.h"
+#include "types.h"
+
+namespace Stockfish {
+
+class Position;
+
+class UCIEngine {
+   public:
+    UCIEngine(int argc, char* argv[]);
+
+    void loop();
+
+    static std::string move(Move m);
+    static Move to_move(const Position& pos, const std::string& str);
+
+   private:
+    Engine engine;
+    int    argc;
+    char** argv;
+
+    void position(std::istringstream& is);
+    void go(std::istringstream& is);
+};
+
+} // namespace Stockfish
 
 #endif // UCI_H_INCLUDED
