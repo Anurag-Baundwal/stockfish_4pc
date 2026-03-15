@@ -11,26 +11,26 @@
 
 namespace Stockfish {
 
-constexpr auto Start4PCFEN =
-    "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','','','')}-"
-    "3,yR,yN,yB,yK,yQ,yB,yN,yR,3/"
-    "3,yP,yP,yP,yP,yP,yP,yP,yP,3/"
-    "14/"
+constexpr auto StartFEN =
+    "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-"
+    "x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/"
+    "x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/"
+    "x,x,x,8,x,x,x/"
     "bR,bP,10,gP,gR/"
     "bN,bP,10,gP,gN/"
     "bB,bP,10,gP,gB/"
-    "bK,bP,10,gP,gQ/"
     "bQ,bP,10,gP,gK/"
+    "bK,bP,10,gP,gQ/"
     "bB,bP,10,gP,gB/"
     "bN,bP,10,gP,gN/"
     "bR,bP,10,gP,gR/"
-    "14/"
-    "3,rP,rP,rP,rP,rP,rP,rP,rP,3/"
-    "3,rR,rN,rB,rQ,rK,rB,rN,rR,3";
+    "x,x,x,8,x,x,x/"
+    "x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/"
+    "x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
 
 Engine::Engine() : states(std::make_unique<std::deque<StateInfo>>()) {
     states->emplace_back();
-    pos.set(Start4PCFEN, &states->back());
+    pos.set(StartFEN, &states->back());
 }
 
 void Engine::set_position(const std::string& fen, const std::vector<std::string>& moves) {
