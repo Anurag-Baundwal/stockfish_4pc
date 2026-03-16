@@ -62,7 +62,7 @@ namespace {
         return moveList;
     }
 
-    template<Color Us, GenType Type>
+template<Color Us, GenType Type>
     Move* generate_pawn_moves(const Position& pos, Move* moveList, Bitboard target) {
         
         // Initialize masks once
@@ -128,8 +128,20 @@ namespace {
         constexpr Direction Left  = (Us == RED) ? NORTH_WEST : (Us == BLUE) ? NORTH_EAST : (Us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
         constexpr Direction Right = (Us == RED) ? NORTH_EAST : (Us == BLUE) ? SOUTH_EAST : (Us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
 
-        Bitboard capLeft = shift<Left>(usPawns) & enemies;
-        Bitboard capRight = shift<Right>(usPawns) & enemies;
+        // In 4PC, EP squares can be occupied. We must exclude enemy EP squares 
+        // from normal captures to avoid generating duplicate moves.
+        Bitboard epSquaresBB = Bitboard::zero();
+        for (int c = 0; c < COLOR_NB; ++c) {
+            if (team_of(Color(c)) != team_of(Us)) {
+                Square epSq = pos.ep_square(Color(c));
+                if (epSq != SQ_NONE) {
+                    epSquaresBB.set_bit(epSq);
+                }
+            }
+        }
+
+        Bitboard capLeft = shift<Left>(usPawns) & enemies & ~epSquaresBB;
+        Bitboard capRight = shift<Right>(usPawns) & enemies & ~epSquaresBB;
 
         if (Type == EVASIONS) {
             capLeft &= target;
