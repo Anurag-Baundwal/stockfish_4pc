@@ -83,7 +83,7 @@ namespace {
 
         if (f < FILE_A || f > FILE_N || r_val < 1 || r_val > 14) return SQ_NONE;
         
-        return make_square(f, Rank(r_val));
+        return make_square(File(f), Rank(r_val));
     }
 
     // Used for FEN generation (Standard ASCII)
@@ -497,7 +497,7 @@ Bitboard Position::attackers_to(Square s) const {
     return attackers_to(s, pieces());
 }
 
-Bitboard Position::attackers_to(Square s, Bitboard occupied) const {
+Bitboard Position::attackers_to(Square s, const Bitboard& occupied) const {
     Bitboard attacks = Bitboard::zero();
 
     // 1. Pawns (from all colors)
@@ -524,8 +524,38 @@ Bitboard Position::attackers_to(Square s, Bitboard occupied) const {
     return attacks;
 }
 
+bool Position::attackers_to_exist(Square s, const Bitboard& occupied, Team t) const {
+    // Determine the two colors belonging to this team
+    Color c1 = (t == TEAM_RED_YELLOW) ? RED : BLUE;
+    Color c2 = (t == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+    
+    // Combine pieces of both colors in the team
+    Bitboard teamPieces = pieces(c1) | pieces(c2);
+
+    // 1. Pawns (Check all 4 directions if the team contains the color)
+    if ((pawn_attacks_bb<YELLOW>(square_bb(s)) & pieces(RED, PAWN) & teamPieces)) return true;
+    if ((pawn_attacks_bb<GREEN>(square_bb(s))  & pieces(BLUE, PAWN) & teamPieces)) return true;
+    if ((pawn_attacks_bb<RED>(square_bb(s))    & pieces(YELLOW, PAWN) & teamPieces)) return true;
+    if ((pawn_attacks_bb<BLUE>(square_bb(s))   & pieces(GREEN, PAWN) & teamPieces)) return true;
+
+    // 2. Knights
+    if ((attacks_bb<KNIGHT>(s, occupied) & (pieces(c1, KNIGHT) | pieces(c2, KNIGHT)))) return true;
+
+    // 3. Kings
+    if ((attacks_bb<KING>(s, occupied) & (pieces(c1, KING) | pieces(c2, KING)))) return true;
+
+    // 4. Sliders
+    Bitboard rooks_queens = (pieces(c1, ROOK) | pieces(c2, ROOK) | pieces(c1, QUEEN) | pieces(c2, QUEEN));
+    if (rooks_queens && (attacks_bb<ROOK>(s, occupied) & rooks_queens)) return true;
+
+    Bitboard bishops_queens = (pieces(c1, BISHOP) | pieces(c2, BISHOP) | pieces(c1, QUEEN) | pieces(c2, QUEEN));
+    if (bishops_queens && (attacks_bb<BISHOP>(s, occupied) & bishops_queens)) return true;
+
+    return false;
+}
+
 // Helper to calculate pinners/blockers
-void Position::update_slider_blockers(Color c) {
+void Position::update_slider_blockers(Color c) const {
     if (count<KING>(c) != 1) return;
     
     Square ksq = square<KING>(c);
@@ -820,7 +850,7 @@ bool Position::gives_check(Move m) const {
     if (m.type_of() == EN_PASSANT) {
         for(int c=0; c<COLOR_NB; ++c) {
             if (st->epSquares[c] == to) {
-               victimSq = Square(to + pawn_push(Color(c))); // FIXED: + sign
+               victimSq = Square(to + pawn_push(Color(c)));
                occ.clear_bit(victimSq);
                break; 
             }
@@ -857,7 +887,7 @@ bool Position::gives_check(Move m) const {
 
 bool Position::legal(Move m) const {
     Color us = sideToMove;
-    if (count<KING>(us) != 1) return false; // Should not happen in normal play
+    if (count<KING>(us) != 1) return false;
     
     Square ksq = square<KING>(us);
     Square from = m.from_sq();
@@ -873,18 +903,20 @@ bool Position::legal(Move m) const {
                break; 
             }
         }
-        return !(attackers_to(ksq, occ) & pieces(~team_of(us))).operator bool();
+        return !attackers_to_exist(ksq, occ, ~team_of(us));
     }
 
     if (type_of(piece_on(from)) == KING) {
         if (m.type_of() == CASTLING) {
             if (checkers().operator bool()) return false;
             Square mid = Square((from + to) / 2);
-            if ((attackers_to(mid) & pieces(~team_of(us))).operator bool()) return false;
-            if ((attackers_to(to) & pieces(~team_of(us))).operator bool()) return false;
+            if (attackers_to_exist(mid, pieces(), ~team_of(us))) return false;
+            if (attackers_to_exist(to, pieces(), ~team_of(us))) return false;
             return true;
         }
-        return !(attackers_to(to, pieces() ^ from) & pieces(~team_of(us))).operator bool();
+        Bitboard occ = pieces();
+        occ.clear_bit(from);
+        return !attackers_to_exist(to, occ, ~team_of(us));
     }
 
     if (st->blockersForKing[us].test(from)) {

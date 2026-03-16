@@ -15,7 +15,7 @@ namespace Stockfish {
 namespace Bitboards {
 
     void init();
-    std::string pretty(Bitboard b);
+    std::string pretty(const Bitboard& b);
 
 } // namespace Bitboards
 
@@ -46,19 +46,19 @@ constexpr Bitboard square_bb(Square s) {
     return b;
 }
 
-inline Bitboard  operator&(Bitboard b, Square s) { return b & square_bb(s); }
-inline Bitboard  operator|(Bitboard b, Square s) { return b | square_bb(s); }
-inline Bitboard  operator^(Bitboard b, Square s) { return b ^ square_bb(s); }
+inline Bitboard  operator&(const Bitboard& b, Square s) { return b & square_bb(s); }
+inline Bitboard  operator|(const Bitboard& b, Square s) { return b | square_bb(s); }
+inline Bitboard  operator^(const Bitboard& b, Square s) { return b ^ square_bb(s); }
 inline Bitboard& operator|=(Bitboard& b, Square s) { return b |= square_bb(s); }
 inline Bitboard& operator^=(Bitboard& b, Square s) { return b ^= square_bb(s); }
 
-inline Bitboard operator&(Square s, Bitboard b) { return b & s; }
-inline Bitboard operator|(Square s, Bitboard b) { return b | s; }
-inline Bitboard operator^(Square s, Bitboard b) { return b ^ s; }
+inline Bitboard operator&(Square s, const Bitboard& b) { return b & s; }
+inline Bitboard operator|(Square s, const Bitboard& b) { return b | s; }
+inline Bitboard operator^(Square s, const Bitboard& b) { return b ^ s; }
 
 inline Bitboard operator|(Square s1, Square s2) { return square_bb(s1) | s2; }
 
-inline bool more_than_one(Bitboard b) { 
+inline bool more_than_one(const Bitboard& b) { 
     // b & (b - 1) is non-zero if more than one bit is set
     // FastUint256 subtraction and bitwise AND are efficient
     // Let's rely on popcount for correctness now, or explicit sub:
@@ -69,19 +69,19 @@ inline bool more_than_one(Bitboard b) {
 //  Bit Manipulation Wrappers
 // ------------------------------
 
-inline int popcount(Bitboard b) { return b.popcount(); }
+inline int popcount(const Bitboard& b) { return b.popcount(); }
 
-inline Square lsb(Bitboard b) {
+inline Square lsb(const Bitboard& b) {
     assert(b);
     return Square(b.ctz());
 }
 
-inline Square msb(Bitboard b) {
+inline Square msb(const Bitboard& b) {
     assert(b);
     return Square(255 - b.clz()); // 256-bit specific
 }
 
-inline Bitboard least_significant_square_bb(Bitboard b) {
+inline Bitboard least_significant_square_bb(const Bitboard& b) {
     assert(b);
     return square_bb(lsb(b));
 }
@@ -113,7 +113,7 @@ inline Bitboard between_bb(Square s1, Square s2) {
 // 4PC Note: We must mask files to prevent wrapping around the 16x16 grid
 // (e.g. moving East from File 15 to File 0 of next rank).
 template<Direction D>
-constexpr Bitboard shift(Bitboard b) {
+constexpr Bitboard shift(const Bitboard& b) {
     if constexpr (D == NORTH) return b << 16;
     if constexpr (D == SOUTH) return b >> 16;
     if constexpr (D == NORTH + NORTH) return b << 32;
@@ -135,11 +135,11 @@ constexpr Bitboard shift(Bitboard b) {
 // ------------------------------
 
 // Forward declaration of the magics/pext lookup
-Bitboard get_rook_attacks(Square sq, Bitboard blockers);
-Bitboard get_bishop_attacks(Square sq, Bitboard blockers);
+Bitboard get_rook_attacks(Square sq, const Bitboard& blockers);
+Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers);
 
 template<PieceType Pt>
-inline Bitboard attacks_bb(Square s, Bitboard occupied) {
+inline Bitboard attacks_bb(Square s, const Bitboard& occupied) {
     assert((Pt != PAWN) && (is_ok(s)));
 
     switch (Pt)
@@ -152,7 +152,7 @@ inline Bitboard attacks_bb(Square s, Bitboard occupied) {
 }
 
 // Non-template wrapper
-inline Bitboard attacks_bb(PieceType pt, Square s, Bitboard occupied) {
+inline Bitboard attacks_bb(PieceType pt, Square s, const Bitboard& occupied) {
     assert((pt != PAWN) && (is_ok(s)));
     switch (pt)
     {
@@ -165,7 +165,7 @@ inline Bitboard attacks_bb(PieceType pt, Square s, Bitboard occupied) {
 
 // Pawn attacks are direction/color specific
 template<Color C>
-inline Bitboard pawn_attacks_bb(Bitboard b) {
+inline Bitboard pawn_attacks_bb(const Bitboard& b) {
     // 4PC: Pawn attacks depend on color orientation.
     // Red (0) moves North (+16). Captures NW (+15), NE (+17).
     // Blue (1) moves East (+1). Captures NE (+17), SE (-15).

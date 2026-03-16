@@ -128,7 +128,7 @@ namespace {
     }
 
     // Used for PEXT table generation
-    Bitboard calculate_attacks_for_rays(int sq, Bitboard blockers, RayDirection d1, RayDirection d2) {
+    Bitboard calculate_attacks_for_rays(int sq, const Bitboard& blockers, RayDirection d1, RayDirection d2) {
         return get_ray_attack(sq, d1, blockers) | get_ray_attack(sq, d2, blockers);
     }
     
@@ -137,7 +137,7 @@ namespace {
         Bitboard ray1 = RayAttacks[sq][d1];
         Bitboard ray2 = RayAttacks[sq][d2];
         
-        auto mask_edge = [&](Bitboard r, RayDirection d) {
+        auto mask_edge = [&](const Bitboard& r, RayDirection d) {
             if (!r.is_zero()) {
                 if (d == D_N || d == D_E || d == D_NE || d == D_NW) 
                      mask &= ~square_bb(msb(r)); // Mask the FURTHEST square (end of ray)
@@ -169,7 +169,7 @@ namespace {
             Bitboard blockers = pdep_256(i, mask);
             global_attack_table[initial_size + i] = calculate_attacks_for_rays(sq, blockers, d1, d2);
         }
-        current_offset += num_configs;
+        current_offset += (uint32_t)num_configs;
     }
 } // anon namespace
 
@@ -177,7 +177,7 @@ namespace {
 //  Public API Implementation
 // ------------------------------
 
-std::string Bitboards::pretty(Bitboard b) {
+std::string Bitboards::pretty(const Bitboard& b) {
     std::string s = "+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+\n";
     for (int r = 15; r >= 0; --r) {
         for (int f = 0; f < 16; ++f) {
@@ -340,7 +340,7 @@ void Bitboards::init() {
     }
 }
 
-Bitboard get_rook_attacks(Square sq, Bitboard blockers) {
+Bitboard get_rook_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
         const PextEntry& h = kRookHorizPext[sq];
         const PextEntry& v = kRookVertPext[sq];
@@ -355,7 +355,7 @@ Bitboard get_rook_attacks(Square sq, Bitboard blockers) {
     }
 }
 
-Bitboard get_bishop_attacks(Square sq, Bitboard blockers) {
+Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
         const PextEntry& d = kBishopDiagPext[sq];
         const PextEntry& a = kBishopAntiDiagPext[sq];

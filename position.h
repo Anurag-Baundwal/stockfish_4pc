@@ -85,8 +85,9 @@ class Position {
 
     // Attacks
     Bitboard attackers_to(Square s) const;
-    Bitboard attackers_to(Square s, Bitboard occupied) const;
-    void update_slider_blockers(Color c);
+    Bitboard attackers_to(Square s, const Bitboard& occupied) const;
+    bool     attackers_to_exist(Square s, const Bitboard& occupied, Team t) const;
+    void     update_slider_blockers(Color c) const;
 
     // Properties of moves
     bool legal(Move m) const;

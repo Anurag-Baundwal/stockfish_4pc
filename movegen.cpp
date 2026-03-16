@@ -84,8 +84,9 @@ namespace {
         
         // 2. Double Push
         // Shift SinglePush UP, mask with empty, AND ensure origin was start rank.
-        // Alternatively: Shift (Pawns & StartMask) UP -> UP.
-        Bitboard doublePush = shift<Up>(singlePush & shift<Up>(PawnStartMasks[Us])) & empty;
+        Bitboard pawnsOnStart = usPawns & PawnStartMasks[Us];
+        Bitboard firstStep = shift<Up>(pawnsOnStart) & empty;
+        Bitboard doublePush = shift<Up>(firstStep) & empty;
 
         // Apply Target Mask (for Evasions/Captures/Quiets)
         if (Type == CAPTURES) {
@@ -127,17 +128,8 @@ namespace {
         constexpr Direction Left  = (Us == RED) ? NORTH_WEST : (Us == BLUE) ? NORTH_EAST : (Us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
         constexpr Direction Right = (Us == RED) ? NORTH_EAST : (Us == BLUE) ? SOUTH_EAST : (Us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
 
-        // To avoid generating duplicate moves (one as NORMAL capture, one as EP),
-        // we must exclude the EP squares from the 'enemies' set for normal captures.
-        // The En Passant block (4.) will handle them as MoveType::EN_PASSANT.
-        Bitboard epSquaresBB = Bitboard::zero();
-        for(int c=0; c<COLOR_NB; ++c) {
-            if(pos.ep_square(Color(c)) != SQ_NONE) 
-                epSquaresBB.set_bit(pos.ep_square(Color(c)));
-        }
-
-        Bitboard capLeft = shift<Left>(usPawns) & enemies & ~epSquaresBB;
-        Bitboard capRight = shift<Right>(usPawns) & enemies & ~epSquaresBB;
+        Bitboard capLeft = shift<Left>(usPawns) & enemies;
+        Bitboard capRight = shift<Right>(usPawns) & enemies;
 
         if (Type == EVASIONS) {
             capLeft &= target;
@@ -348,7 +340,7 @@ Move* generate<LEGAL>(const Position& pos, Move* moveList) {
         // 3. King moving
         // 4. En Passant (tricky pin cases)
         if (pos.checkers() 
-            || (pinned & cur->from_sq()) 
+            || pinned.test(cur->from_sq()) 
             || cur->from_sq() == ksq 
             || cur->type_of() == EN_PASSANT) 
         {
