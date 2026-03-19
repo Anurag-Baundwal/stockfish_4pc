@@ -326,6 +326,13 @@ Move* generate(const Position& pos, Move* moveList) {
 // so we only perform the expensive legality check when necessary.
 template<>
 Move* generate<LEGAL>(const Position& pos, Move* moveList) {
+    // 4PC: If ANY king is missing, the game has ended for this team/FFA.
+    // It is a terminal state, so return an empty move list.
+    if (pos.count<KING>(RED) == 0 || pos.count<KING>(BLUE) == 0 || 
+        pos.count<KING>(YELLOW) == 0 || pos.count<KING>(GREEN) == 0) {
+        return moveList; // Returns size 0
+    }
+    
     Color us = pos.side_to_move();
     Bitboard pinned = pos.blockers_for_king(us) & pos.pieces(us);
     Square ksq = pos.square<KING>(us);
