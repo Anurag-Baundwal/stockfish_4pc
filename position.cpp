@@ -234,6 +234,7 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
     std::memset(si, 0, sizeof(StateInfo));
     st = si;
     
+    for (int i = 0; i < CASTLING_RIGHT_NB; ++i) castlingRookSquare[i] = SQ_NONE;
     for (int i = 0; i < SQUARE_NB; ++i) board[i] = NO_PIECE;
     for (int i = 0; i < COLOR_NB; ++i) st->epSquares[i] = SQ_NONE;
 
@@ -439,6 +440,19 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
             }
         }
     }
+
+    // Clean up malformed FENs
+    // If the FEN string claimed a castling right, but the corresponding rook 
+    // (or king) is missing from the board, safely disable that right.
+    int validRights = 0;
+    int allRights[] = {RED_OO, RED_OOO, BLUE_OO, BLUE_OOO, YELLOW_OO, YELLOW_OOO, GREEN_OO, GREEN_OOO};
+    
+    for (int cr : allRights) {
+        if ((st->castlingRights & cr) && castlingRookSquare[cr] != SQ_NONE) {
+            validRights |= cr; // Keep the right only if the rook exists
+        }
+    }
+    st->castlingRights = validRights;
 
     set_state();
     return *this;
