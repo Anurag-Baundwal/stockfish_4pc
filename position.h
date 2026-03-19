@@ -121,7 +121,7 @@ class Position {
 
    private:
     // Initialization helpers
-    void set_castling_right(Color c, Square rfrom);
+    void set_castling_right(Color c, Square rfrom, bool is_kingside);
     void set_state() const;
     void compute_keys();
 

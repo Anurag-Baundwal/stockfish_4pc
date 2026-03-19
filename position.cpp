@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <vector>
 #include <cctype>
+#include <cmath>
 
 #include "misc.h"
 
@@ -388,56 +389,68 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
         
         Square ksq = square<KING>(col);
         Bitboard rooks = pieces(col, ROOK);
-        
-        Square ks_rook = SQ_NONE; // KingSide
-        Square qs_rook = SQ_NONE; // QueenSide
+        Square rook1 = SQ_NONE, rook2 = SQ_NONE;
         
         if (col == RED || col == YELLOW) {
             // Horizontal backrank
-            // KS is > File, QS is < File.
-            while(rooks) {
+            while (rooks) {
                 Square rsq = pop_lsb(rooks);
                 if (rank_of(rsq) != rank_of(ksq)) continue; // Must be on same rank
-                if (file_of(rsq) > file_of(ksq)) {
-                    if (ks_rook == SQ_NONE || file_of(rsq) > file_of(ks_rook)) ks_rook = rsq;
+                if      (rook1 == SQ_NONE) rook1 = rsq;
+                else if (rook2 == SQ_NONE) rook2 = rsq;
+            }
+            if (rook1 != SQ_NONE && rook2 != SQ_NONE) {
+                int dist1 = std::abs(file_of(rook1) - file_of(ksq));
+                int dist2 = std::abs(file_of(rook2) - file_of(ksq));
+                if (dist1 < dist2) {
+                    set_castling_right(col, rook1, true);  // closer = KS
+                    set_castling_right(col, rook2, false); // farther = QS
                 } else {
-                    if (qs_rook == SQ_NONE || file_of(rsq) < file_of(qs_rook)) qs_rook = rsq;
+                    set_castling_right(col, rook2, true);  
+                    set_castling_right(col, rook1, false); 
                 }
+            } else if (rook1 != SQ_NONE) {
+                // If only 1 rook is left, check its distance to know which one it is
+                bool is_ks = std::abs(file_of(rook1) - file_of(ksq)) <= 3;
+                set_castling_right(col, rook1, is_ks);
             }
         } else {
             // Vertical backrank (Blue/Green)
-            // KS is > Rank, QS is < Rank.
-            while(rooks) {
+            while (rooks) {
                 Square rsq = pop_lsb(rooks);
-                if (file_of(rsq) != file_of(ksq)) continue;
-                if (rank_of(rsq) > rank_of(ksq)) {
-                    if (ks_rook == SQ_NONE || rank_of(rsq) > rank_of(ks_rook)) ks_rook = rsq;
+                if (file_of(rsq) != file_of(ksq)) continue; // Must be on same file
+                if      (rook1 == SQ_NONE) rook1 = rsq;
+                else if (rook2 == SQ_NONE) rook2 = rsq;
+            }
+            if (rook1 != SQ_NONE && rook2 != SQ_NONE) {
+                int dist1 = std::abs(rank_of(rook1) - rank_of(ksq));
+                int dist2 = std::abs(rank_of(rook2) - rank_of(ksq));
+                if (dist1 < dist2) {
+                    set_castling_right(col, rook1, true); 
+                    set_castling_right(col, rook2, false);
                 } else {
-                    if (qs_rook == SQ_NONE || rank_of(rsq) < rank_of(qs_rook)) qs_rook = rsq;
+                    set_castling_right(col, rook2, true); 
+                    set_castling_right(col, rook1, false);
                 }
+            } else if (rook1 != SQ_NONE) {
+                // If only 1 rook is left, check its distance to know which one it is
+                bool is_ks = std::abs(rank_of(rook1) - rank_of(ksq)) <= 3;
+                set_castling_right(col, rook1, is_ks);
             }
         }
-        
-        if (ks_rook != SQ_NONE) set_castling_right(col, ks_rook);
-        if (qs_rook != SQ_NONE) set_castling_right(col, qs_rook);
     }
 
     set_state();
     return *this;
 }
 
-void Position::set_castling_right(Color c, Square rfrom) {
+void Position::set_castling_right(Color c, Square rfrom, bool is_kingside) {
     Square ksq = square<KING>(c);
     
-    // Determine if this rook is KS or QS
-    bool is_ks = false;
-    if (c == RED || c == YELLOW) is_ks = (file_of(rfrom) > file_of(ksq));
-    else is_ks = (rank_of(rfrom) > rank_of(ksq));
-    
-    CastlingRights cr = c == RED ? (is_ks ? RED_OO : RED_OOO) :
-                        c == BLUE ? (is_ks ? BLUE_OO : BLUE_OOO) :
-                        c == YELLOW ? (is_ks ? YELLOW_OO : YELLOW_OOO) :
-                                      (is_ks ? GREEN_OO : GREEN_OOO);
+    CastlingRights cr = c == RED ? (is_kingside ? RED_OO : RED_OOO) :
+                        c == BLUE ? (is_kingside ? BLUE_OO : BLUE_OOO) :
+                        c == YELLOW ? (is_kingside ? YELLOW_OO : YELLOW_OOO) :
+                                      (is_kingside ? GREEN_OO : GREEN_OOO);
     
     // Only enable if FEN allowed it
     if (st->castlingRights & cr) {
@@ -674,8 +687,18 @@ void Position::do_move(Move m, StateInfo& newSt) {
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
         
         bool is_ks = false;
-        if (us == RED || us == YELLOW) is_ks = (file_of(to) > file_of(from));
-        else is_ks = (rank_of(to) > rank_of(from));
+        CastlingRights cr_ks = us == RED ? RED_OO : us == BLUE ? BLUE_OO : us == YELLOW ? YELLOW_OO : GREEN_OO;
+        Square ks_rook = castlingRookSquare[cr_ks];
+        
+        if (ks_rook != SQ_NONE) {
+            if (us == RED || us == YELLOW) {
+                // If King moves in the same file direction as the Kingside rook, it's Kingside
+                is_ks = ((file_of(to) > file_of(from)) == (file_of(ks_rook) > file_of(from)));
+            } else {
+                // If King moves in the same rank direction as the Kingside rook, it's Kingside
+                is_ks = ((rank_of(to) > rank_of(from)) == (rank_of(ks_rook) > rank_of(from)));
+            }
+        }
         
         CastlingRights cr = us == RED ? (is_ks ? RED_OO : RED_OOO) :
                             us == BLUE ? (is_ks ? BLUE_OO : BLUE_OOO) :
@@ -768,8 +791,18 @@ void Position::undo_move(Move m) {
         move_piece(to, from); // King back
         
         bool is_ks = false;
-        if (sideToMove == RED || sideToMove == YELLOW) is_ks = (file_of(to) > file_of(from));
-        else is_ks = (rank_of(to) > rank_of(from));
+        CastlingRights cr_ks = sideToMove == RED ? RED_OO : sideToMove == BLUE ? BLUE_OO : sideToMove == YELLOW ? YELLOW_OO : GREEN_OO;
+        Square ks_rook = castlingRookSquare[cr_ks];
+        
+        if (ks_rook != SQ_NONE) {
+            if (sideToMove == RED || sideToMove == YELLOW) {
+                // If King moves in the same file direction as the Kingside rook, it's Kingside
+                is_ks = ((file_of(to) > file_of(from)) == (file_of(ks_rook) > file_of(from)));
+            } else {
+                // If King moves in the same rank direction as the Kingside rook, it's Kingside
+                is_ks = ((rank_of(to) > rank_of(from)) == (rank_of(ks_rook) > rank_of(from)));
+            }
+        }
         
         CastlingRights cr = sideToMove == RED ? (is_ks ? RED_OO : RED_OOO) :
                             sideToMove == BLUE ? (is_ks ? BLUE_OO : BLUE_OOO) :
