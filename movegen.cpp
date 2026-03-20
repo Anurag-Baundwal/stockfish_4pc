@@ -17,171 +17,157 @@ namespace {
         if (movegen_initialized) return;
         
         // Clear
-        for(int c=0; c<COLOR_NB; ++c) { 
+        for(int c = 0; c < COLOR_NB; ++c) { 
             PromotionMasks[c] = Bitboard::zero(); 
             PawnStartMasks[c] = Bitboard::zero();
         }
 
         // Iterate board to fill masks based on coordinates
-        for(int r=1; r<=14; ++r) {
-            for(int c=1; c<=14; ++c) {
+        for(int r = 1; r <= 14; ++r) {
+            for(int c = 1; c <= 14; ++c) {
                 Square s = make_square(File(c), Rank(r));
                 if (!is_ok(s)) continue;
 
-                // RED
+                // RED (Starts South, moves North)
                 if (rank_of(s) == RANK_2) PawnStartMasks[RED].set_bit(s);
-                if (rank_of(s) == RANK_14) PromotionMasks[RED].set_bit(s);
+                if (rank_of(s) == RANK_11) PromotionMasks[RED].set_bit(s); // 11th Rank Promotion
 
-                // YELLOW (South)
+                // YELLOW (Starts North, moves South)
                 if (rank_of(s) == RANK_13) PawnStartMasks[YELLOW].set_bit(s);
-                if (rank_of(s) == RANK_1) PromotionMasks[YELLOW].set_bit(s);
+                if (rank_of(s) == RANK_4) PromotionMasks[YELLOW].set_bit(s);
 
-                // BLUE (East)
+                // BLUE (Starts West, moves East)
                 if (file_of(s) == FILE_B) PawnStartMasks[BLUE].set_bit(s);
-                if (file_of(s) == FILE_N) PromotionMasks[BLUE].set_bit(s);
+                if (file_of(s) == FILE_K) PromotionMasks[BLUE].set_bit(s);
 
-                // GREEN (West)
+                // GREEN (Starts East, moves West)
                 if (file_of(s) == FILE_M) PawnStartMasks[GREEN].set_bit(s);
-                if (file_of(s) == FILE_A) PromotionMasks[GREEN].set_bit(s);
+                if (file_of(s) == FILE_D) PromotionMasks[GREEN].set_bit(s);
             }
         }
         movegen_initialized = true;
     }
 
-    template<GenType Type>
-    Move* make_promotions(Move* moveList, Square from, Square to) {
-        // In 4PC, usually only Queen promotion is relevant for HCE/QS, 
-        // but for legality/perft we generate all.
+    template<GenType Type, Direction D, bool Enemy>
+    Move* make_promotions(Move* moveList, Square to) {
         
-        *moveList++ = Move::make<PROMOTION>(from, to, QUEEN);
-        if constexpr (Type == LEGAL || Type == EVASIONS || Type == NON_EVASIONS) {
-            *moveList++ = Move::make<PROMOTION>(from, to, ROOK);
-            *moveList++ = Move::make<PROMOTION>(from, to, BISHOP);
-            *moveList++ = Move::make<PROMOTION>(from, to, KNIGHT);
+        constexpr bool all = Type == EVASIONS || Type == NON_EVASIONS;
+
+        // Queen promotions are always generated in CAPTURES (even if quiet)
+        if constexpr (Type == CAPTURES || all) {
+            *moveList++ = Move::make<PROMOTION>(to - D, to, QUEEN);
         }
+
+        // Underpromotions split between CAPTURES and QUIETS
+        if constexpr ((Type == CAPTURES && Enemy) || (Type == QUIETS && !Enemy) || all) {
+            *moveList++ = Move::make<PROMOTION>(to - D, to, ROOK);
+            *moveList++ = Move::make<PROMOTION>(to - D, to, BISHOP);
+            *moveList++ = Move::make<PROMOTION>(to - D, to, KNIGHT);
+        }
+
         return moveList;
     }
 
-template<Color Us, GenType Type>
+    template<Color Us, GenType Type>
     Move* generate_pawn_moves(const Position& pos, Move* moveList, Bitboard target) {
-        
-        // Initialize masks once
         if (!movegen_initialized) init_movegen_masks();
 
         constexpr Direction Up = pawn_push(Us);
-        
+        constexpr Direction Left  = (Us == RED) ? NORTH_WEST : (Us == BLUE) ? NORTH_EAST : (Us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
+        constexpr Direction Right = (Us == RED) ? NORTH_EAST : (Us == BLUE) ? SOUTH_EAST : (Us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
+
         Bitboard usPawns = pos.pieces(Us, PAWN);
         Bitboard empty = ~pos.pieces();
-        Bitboard enemies = pos.pieces(~team_of(Us));
+        Bitboard enemies = (Type == EVASIONS) ? pos.checkers() : pos.pieces(~team_of(Us));
         
-        if (Type == EVASIONS) {
-            // In evasion, we can only move to 'target' (blocking or capturing checker)
-        }
-
-        // 1. Single Push
-        // Shift pawns UP, mask with empty.
         Bitboard singlePush = shift<Up>(usPawns) & empty;
-        
-        // 2. Double Push
-        // Shift SinglePush UP, mask with empty, AND ensure origin was start rank.
-        Bitboard pawnsOnStart = usPawns & PawnStartMasks[Us];
-        Bitboard firstStep = shift<Up>(pawnsOnStart) & empty;
-        Bitboard doublePush = shift<Up>(firstStep) & empty;
+        Bitboard doublePush = Bitboard::zero();
 
-        // Apply Target Mask (for Evasions/Captures/Quiets)
-        if (Type == CAPTURES) {
-            singlePush = Bitboard::zero();
-            doublePush = Bitboard::zero();
-        } 
-        else if (Type == QUIETS) {
-            // Stockfish typically puts Queen promos in CAPTURES and Underpromos in QUIETS.
-            // For this HCE port, we rely on PseudoLegal filtering or search sorting.
+        if constexpr (Type != CAPTURES) {
+            Bitboard pawnsOnStart = usPawns & PawnStartMasks[Us];
+            Bitboard firstStep = shift<Up>(pawnsOnStart) & empty;
+            doublePush = shift<Up>(firstStep) & empty;
         }
-        else if (Type == EVASIONS) {
+
+        if constexpr (Type == EVASIONS) {
             singlePush &= target;
             doublePush &= target;
         }
 
-        // --- Serialize Pushes ---
-        
-        // Split into Promo/Non-Promo
         Bitboard promos = singlePush & PromotionMasks[Us];
         Bitboard nonPromos = singlePush & ~PromotionMasks[Us];
 
+        // 1. Quiet Promotions
         while (promos) {
-            Square to = pop_lsb(promos);
-            moveList = make_promotions<Type>(moveList, Square(to - Up), to);
+            // Passed with Enemy=false and compile-time Direction 'Up'
+            moveList = make_promotions<Type, Up, false>(moveList, pop_lsb(promos));
         }
 
-        while (nonPromos) {
-            Square to = pop_lsb(nonPromos);
-            *moveList++ = Move::make<NORMAL>(Square(to - Up), to);
+        if constexpr (Type != CAPTURES) {
+            while (nonPromos) {
+                Square to = pop_lsb(nonPromos);
+                *moveList++ = Move::make<NORMAL>(Square(to - Up), to);
+            }
+            while (doublePush) {
+                Square to = pop_lsb(doublePush);
+                *moveList++ = Move::make<NORMAL>(Square(to - Up - Up), to);
+            }
         }
 
-        while (doublePush) {
-            Square to = pop_lsb(doublePush);
-            *moveList++ = Move::make<NORMAL>(Square(to - Up - Up), to);
-        }
-
-        // 3. Captures
-        // Define Left/Right as constexpr for templates
-        constexpr Direction Left  = (Us == RED) ? NORTH_WEST : (Us == BLUE) ? NORTH_EAST : (Us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
-        constexpr Direction Right = (Us == RED) ? NORTH_EAST : (Us == BLUE) ? SOUTH_EAST : (Us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
-
-        // In 4PC, EP squares can be occupied. We must exclude enemy EP squares 
-        // from normal captures to avoid generating duplicate moves.
-        Bitboard epSquaresBB = Bitboard::zero();
-        for (int c = 0; c < COLOR_NB; ++c) {
-            if (team_of(Color(c)) != team_of(Us)) {
-                Square epSq = pos.ep_square(Color(c));
-                if (epSq != SQ_NONE) {
-                    epSquaresBB.set_bit(epSq);
+        // 2. Captures
+        if constexpr (Type != QUIETS) {
+            Bitboard epSquaresBB = Bitboard::zero();
+            for (int c = 0; c < COLOR_NB; ++c) {
+                if (team_of(Color(c)) != team_of(Us)) {
+                    Square epSq = pos.ep_square(Color(c));
+                    if (epSq != SQ_NONE) epSquaresBB.set_bit(epSq);
                 }
             }
-        }
 
-        Bitboard capLeft = shift<Left>(usPawns) & enemies & ~epSquaresBB;
-        Bitboard capRight = shift<Right>(usPawns) & enemies & ~epSquaresBB;
+            Bitboard capLeft = shift<Left>(usPawns) & enemies & ~epSquaresBB;
+            Bitboard capRight = shift<Right>(usPawns) & enemies & ~epSquaresBB;
 
-        if (Type == EVASIONS) {
-            capLeft &= target;
-            capRight &= target;
-        }
-        else if (Type == QUIETS) {
-            capLeft = Bitboard::zero();
-            capRight = Bitboard::zero();
-        }
-
-        // Serialize Captures
-        auto serialize_caps = [&](Bitboard b, Direction d) {
-            // d is the shift FROM pawn TO target. 
-            // So From = To - d.
-            
-            Bitboard p_promos = b & PromotionMasks[Us];
-            Bitboard p_norm   = b & ~PromotionMasks[Us];
-            
-            while(p_promos) {
-                Square to = pop_lsb(p_promos);
-                moveList = make_promotions<Type>(moveList, Square(to - d), to);
+            if constexpr (Type == EVASIONS) {
+                capLeft &= target;
+                capRight &= target;
             }
-            while(p_norm) {
-                Square to = pop_lsb(p_norm);
-                *moveList++ = Move::make<NORMAL>(Square(to - d), to);
+
+            Bitboard promosCapLeft = capLeft & PromotionMasks[Us];
+            Bitboard promosCapRight = capRight & PromotionMasks[Us];
+            Bitboard normCapLeft = capLeft & ~PromotionMasks[Us];
+            Bitboard normCapRight = capRight & ~PromotionMasks[Us];
+
+            // Capture Promotions (explicit loops so Direction can be a template argument)
+            while (promosCapLeft) {
+                moveList = make_promotions<Type, Left, true>(moveList, pop_lsb(promosCapLeft));
             }
-        };
+            while (promosCapRight) {
+                moveList = make_promotions<Type, Right, true>(moveList, pop_lsb(promosCapRight));
+            }
 
-        serialize_caps(capLeft, Left);
-        serialize_caps(capRight, Right);
+            // Normal Captures
+            while (normCapLeft) {
+                Square to = pop_lsb(normCapLeft);
+                *moveList++ = Move::make<NORMAL>(Square(to - Left), to);
+            }
+            while (normCapRight) {
+                Square to = pop_lsb(normCapRight);
+                *moveList++ = Move::make<NORMAL>(Square(to - Right), to);
+            }
 
-        // 4. En Passant
-        if (Type != QUIETS) {
+            // En Passant
             for (int c = 0; c < COLOR_NB; ++c) {
-                if (team_of(Color(c)) == team_of(Us)) continue; // Teammate EP not allowed
+                if (team_of(Color(c)) == team_of(Us)) continue; 
                 
                 Square epSq = pos.ep_square(Color(c));
                 if (epSq == SQ_NONE) continue;
                 
                 if (pos.pieces(team_of(Us)).test(epSq)) continue; 
+                
+                if constexpr (Type == EVASIONS) {
+                    Square victimSq = Square(epSq + pawn_push(Color(c)));
+                    if (!target.test(victimSq) && !target.test(epSq)) continue;
+                }
                 
                 Square from1 = Square(epSq - Left);
                 Square from2 = Square(epSq - Right);
