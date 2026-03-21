@@ -604,8 +604,6 @@ void Position::do_move(Move m, StateInfo& newSt) {
     }
 
     // --- En Passant Victim Invalidation ---
-    // If ANY piece moves to or from an active EP victim square (e.g., pawn is captured by a 3rd player
-    // or through an En Passant execution), we must invalidate that EP opportunity.
     for (int c = 0; c < COLOR_NB; ++c) {
         if (st->epSquares[c] != SQ_NONE) {
             Square vSq = Square(st->epSquares[c] + pawn_push(Color(c)));
@@ -616,50 +614,13 @@ void Position::do_move(Move m, StateInfo& newSt) {
         }
     }
 
-    // --- En Passant Set (Double Push) ---
-    if (type_of(pc) == PAWN) {
-        Direction up = pawn_push(us);
-        if (to == Square(from + up + up)) {
-            Square skipped = Square(from + up);
-            st->epSquares[us] = skipped;
-            st->key ^= Zobrist::enpassant[skipped];
-        }
-        st->rule50 = 0;
-    }
-
-    // --- Capture Handling ---
+// --- 1. Determine Capture ---
     Piece captured = piece_on(to);
-    st->capturedPiece = captured;
     
-    if (captured != NO_PIECE) {
-        remove_piece(to);
-        st->rule50 = 0;
-        st->key ^= Zobrist::psq[captured][to];
-    }
+    st->capturedPiece = captured;
 
-    // --- Execute Move ---
-    if (type == EN_PASSANT) {
-        Square victimSq = SQ_NONE;
-        for(int c = 0; c < COLOR_NB; ++c) {
-            if (Color(c) == us) continue;
-            // The original st->epSquares was already preserved before the invalidation loop,
-            // but the loop above already cleared it. We rely on previous StateInfo to find the victim!
-            if (st->previous->epSquares[c] == to) {
-                victimSq = Square(to + pawn_push(Color(c)));
-                break;
-            }
-        }
-        assert(victimSq != SQ_NONE);
-        Piece victim = piece_on(victimSq);
-        
-        remove_piece(victimSq);
-        st->key ^= Zobrist::psq[victim][victimSq];
-        
-        move_piece(from, to);
-        st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
-    }
-    else if (type == CASTLING) {
-        // King move
+    // --- 2. Move Execution ---
+    if (type == CASTLING) {
         move_piece(from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
         
@@ -669,10 +630,8 @@ void Position::do_move(Move m, StateInfo& newSt) {
         
         if (ks_rook != SQ_NONE) {
             if (us == RED || us == YELLOW) {
-                // If King moves in the same file direction as the Kingside rook, it's Kingside
                 is_ks = ((file_of(to) > file_of(from)) == (file_of(ks_rook) > file_of(from)));
             } else {
-                // If King moves in the same rank direction as the Kingside rook, it's Kingside
                 is_ks = ((rank_of(to) > rank_of(from)) == (rank_of(ks_rook) > rank_of(from)));
             }
         }
@@ -688,18 +647,50 @@ void Position::do_move(Move m, StateInfo& newSt) {
         Piece rook = piece_on(rfrom);
         move_piece(rfrom, rto);
         st->key ^= Zobrist::psq[rook][rfrom] ^ Zobrist::psq[rook][rto];
-    }
-    else if (type == PROMOTION) {
-        Piece promo = make_piece(us, m.promotion_type());
-        remove_piece(from);
-        put_piece(promo, to);
+    } else {
+        // Handle removals first (Captures)
+        if (captured != NO_PIECE) {
+            remove_piece(to);
+            st->rule50 = 0;
+            st->key ^= Zobrist::psq[captured][to];
+        }
+
+        // EN_PASSANT must remove the victim pawn additionally
+        if (type == EN_PASSANT) {
+            for(int c = 0; c < COLOR_NB; ++c) {
+                if (Color(c) == us) continue;
+                if (st->previous->epSquares[c] == to) {
+                    Square victimSq = Square(to + pawn_push(Color(c)));
+                    Piece victim = piece_on(victimSq);
+                    remove_piece(victimSq);
+                    st->key ^= Zobrist::psq[victim][victimSq];
+                    break;
+                }
+            }
+        }
         
-        st->key ^= Zobrist::psq[pc][from];
-        st->key ^= Zobrist::psq[promo][to];
-    }
-    else {
+        // Handle standard movement
         move_piece(from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+    }
+
+    // --- 3. Pawn Specials ---
+    if (type_of(pc) == PAWN) {
+        Direction up = pawn_push(us);
+        if (to == Square(from + up + up)) {
+            // Set En Passant Target
+            Square skipped = Square(from + up);
+            st->epSquares[us] = skipped;
+            st->key ^= Zobrist::enpassant[skipped];
+        } else if (type == PROMOTION) {
+            Piece promo = make_piece(us, m.promotion_type());
+            remove_piece(to);     // Remove the pawn that just landed there
+            put_piece(promo, to); // Replace with promoted piece
+            
+            // Adjust Zobrist keys: Remove pawn from 'to', Add promo to 'to'
+            st->key ^= Zobrist::psq[pc][to] ^ Zobrist::psq[promo][to];
+        }
+        st->rule50 = 0;
     }
 
     // --- Castling Rights Update ---
@@ -735,48 +726,22 @@ void Position::undo_move(Move m) {
     Square to = m.to_sq();
     MoveType type = m.type_of();
     
+    // 1. Revert Promotion
     if (type == PROMOTION) {
-        remove_piece(to);
-        Piece pc = make_piece(sideToMove, PAWN);
-        put_piece(pc, from);
+        remove_piece(to); // Removes the promoted piece (Queen, Rook, etc.)
+        put_piece(make_piece(sideToMove, PAWN), to); // Temporarily put pawn back on 'to'
+    }
 
-        if (st->capturedPiece != NO_PIECE) {
-            put_piece(st->capturedPiece, to);
-        }
-    }
-    else if (type == EN_PASSANT) {
-        move_piece(to, from);
-        
-        Square victimSq = SQ_NONE;
-        Piece victim = NO_PIECE;
-        
-        for(int c = 0; c < COLOR_NB; ++c) {
-            if (Color(c) == sideToMove) continue;
-            if (st->previous->epSquares[c] == to) {
-                victimSq = Square(to + pawn_push(Color(c)));
-                victim = make_piece(Color(c), PAWN);
-                break;
-            }
-        }
-        put_piece(victim, victimSq);
-        
-        if (st->capturedPiece != NO_PIECE) {
-            put_piece(st->capturedPiece, to);
-        }
-    }
-    else if (type == CASTLING) {
-        move_piece(to, from); // King back
-        
+    // 2. Revert Castling Rook
+    if (type == CASTLING) {
         bool is_ks = false;
         CastlingRights cr_ks = sideToMove == RED ? RED_OO : sideToMove == BLUE ? BLUE_OO : sideToMove == YELLOW ? YELLOW_OO : GREEN_OO;
         Square ks_rook = castlingRookSquare[cr_ks];
         
         if (ks_rook != SQ_NONE) {
             if (sideToMove == RED || sideToMove == YELLOW) {
-                // If King moves in the same file direction as the Kingside rook, it's Kingside
                 is_ks = ((file_of(to) > file_of(from)) == (file_of(ks_rook) > file_of(from)));
             } else {
-                // If King moves in the same rank direction as the Kingside rook, it's Kingside
                 is_ks = ((rank_of(to) > rank_of(from)) == (rank_of(ks_rook) > rank_of(from)));
             }
         }
@@ -788,13 +753,28 @@ void Position::undo_move(Move m) {
                                            
         Square rfrom = castlingRookSquare[cr]; 
         Square rto = Square((from + to) / 2);
+        
         move_piece(rto, rfrom); // Move rook back
     }
-    else {
-        move_piece(to, from);
-        if (st->capturedPiece != NO_PIECE) {
-            put_piece(st->capturedPiece, to);
+
+    // 3. Move the primary piece back
+    // (If PROMOTION, this moves the restored pawn. If CASTLING, this moves the king).
+    move_piece(to, from);
+
+    // 4. Restore captured pieces
+    if (type == EN_PASSANT) {
+        for(int c = 0; c < COLOR_NB; ++c) {
+            if (Color(c) == sideToMove) continue;
+            if (st->previous->epSquares[c] == to) {
+                Square victimSq = Square(to + pawn_push(Color(c)));
+                put_piece(make_piece(Color(c), PAWN), victimSq); 
+                break;
+            }
         }
+    }
+
+    if (st->capturedPiece != NO_PIECE) {
+        put_piece(st->capturedPiece, to);
     }
 
     st = st->previous;
