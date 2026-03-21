@@ -280,6 +280,11 @@ void Bitboards::init() {
                 PseudoAttacks[KING][s] |= square_bb(t);
             }
         }
+        
+        // Sliders
+        PseudoAttacks[ROOK][s]   = RayAttacks[s][D_N]  | RayAttacks[s][D_S]  | RayAttacks[s][D_E]  | RayAttacks[s][D_W];
+        PseudoAttacks[BISHOP][s] = RayAttacks[s][D_NE] | RayAttacks[s][D_NW] | RayAttacks[s][D_SE] | RayAttacks[s][D_SW];
+        PseudoAttacks[QUEEN][s]  = PseudoAttacks[ROOK][s] | PseudoAttacks[BISHOP][s];
 
         // Pawn Attacks
         PawnAttacks[RED][s]    = pawn_attacks_bb<RED>(square_bb(Square(s))) & LegalSquaresBB;

@@ -557,20 +557,16 @@ void Position::update_slider_blockers(Color c) const {
     st->pinners[c] = Bitboard::zero(); 
 
     Bitboard occupied = pieces();
-    Team enemyTeam = ~team_of(c);
     
-    // Snipers: Enemy Rooks/Queens + Enemy Bishops/Queens
-    Bitboard snipers = ( (pieces(ROOK) | pieces(QUEEN)) & pieces(enemyTeam) & attacks_bb<ROOK>(ksq, Bitboard::zero()) )
-                     | ( (pieces(BISHOP) | pieces(QUEEN)) & pieces(enemyTeam) & attacks_bb<BISHOP>(ksq, Bitboard::zero()) );
+    Bitboard snipers = ((PseudoAttacks[ROOK][ksq] & (pieces(ROOK) | pieces(QUEEN))) |
+                        (PseudoAttacks[BISHOP][ksq] & (pieces(BISHOP) | pieces(QUEEN)))) 
+                       & pieces(~team_of(c));
     
     while (snipers) {
         Square sniperSq = pop_lsb(snipers);
         Bitboard b = between_bb(ksq, sniperSq) & occupied;
         
-        if (b.is_zero()) {
-            // Direct check
-        } else if (!more_than_one(b)) {
-            // Exactly one piece
+        if (b.popcount() == 1) {
             if (b & pieces(c)) {
                 st->blockersForKing[c] |= b;
                 st->pinners[c].set_bit(sniperSq);
