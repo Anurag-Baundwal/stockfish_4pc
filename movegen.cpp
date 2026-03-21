@@ -340,12 +340,10 @@ Move* generate<LEGAL>(const Position& pos, Move* moveList) {
     Move* cur = moveList;
     while (cur != end) {
         // We only check legality if there is a risk of illegality:
-        // 1. In Check (EVASIONS generator produces mostly legal moves, but not guaranteed for EP/King)
-        // 2. Pinned piece moving
-        // 3. King moving
-        // 4. En Passant (tricky pin cases)
-        if (pos.checkers() 
-            || pinned.test(cur->from_sq()) 
+        // 1. Pinned piece moving (might expose the king to a new slider)
+        // 2. King moving (destination square might be under attack)
+        // 3. En Passant (complex geometry can expose the king on a rank/file)
+        if (pinned.test(cur->from_sq()) 
             || cur->from_sq() == ksq 
             || cur->type_of() == EN_PASSANT) 
         {
