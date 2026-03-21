@@ -525,60 +525,27 @@ Bitboard Position::attackers_to(Square s) const {
 }
 
 Bitboard Position::attackers_to(Square s, const Bitboard& occupied) const {
-    Bitboard attacks = Bitboard::zero();
-
-    // 1. Pawns (from all colors)
-    attacks |= (pawn_attacks_bb<YELLOW>(square_bb(s)) & pieces(RED, PAWN));
-    attacks |= (pawn_attacks_bb<GREEN>(square_bb(s))  & pieces(BLUE, PAWN));
-    attacks |= (pawn_attacks_bb<RED>(square_bb(s))    & pieces(YELLOW, PAWN));
-    attacks |= (pawn_attacks_bb<BLUE>(square_bb(s))   & pieces(GREEN, PAWN));
-
-    // 2. Knights
-    attacks |= (attacks_bb<KNIGHT>(s, occupied) & pieces(KNIGHT));
-
-    // 3. Kings
-    attacks |= (attacks_bb<KING>(s, occupied) & pieces(KING));
-
-    // 4. Sliders (Rook, Bishop, Queen)
-    Bitboard rook_attacks = attacks_bb<ROOK>(s, occupied);
-    attacks |= (rook_attacks & pieces(ROOK));
-    attacks |= (rook_attacks & pieces(QUEEN));
-
-    Bitboard bishop_attacks = attacks_bb<BISHOP>(s, occupied);
-    attacks |= (bishop_attacks & pieces(BISHOP));
-    attacks |= (bishop_attacks & pieces(QUEEN));
-
-    return attacks;
+    return (attacks_bb<ROOK>(s, occupied) & (pieces(ROOK) | pieces(QUEEN)))
+         | (attacks_bb<BISHOP>(s, occupied) & (pieces(BISHOP) | pieces(QUEEN)))
+         | (PawnAttacks[YELLOW][s] & pieces(RED, PAWN))
+         | (PawnAttacks[GREEN][s]  & pieces(BLUE, PAWN))
+         | (PawnAttacks[RED][s]    & pieces(YELLOW, PAWN))
+         | (PawnAttacks[BLUE][s]   & pieces(GREEN, PAWN))
+         | (attacks_bb<KNIGHT>(s, occupied) & pieces(KNIGHT))
+         | (attacks_bb<KING>(s, occupied) & pieces(KING));
 }
 
 bool Position::attackers_to_exist(Square s, const Bitboard& occupied, Team t) const {
-    // Determine the two colors belonging to this team
-    Color c1 = (t == TEAM_RED_YELLOW) ? RED : BLUE;
-    Color c2 = (t == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-    
-    // Combine pieces of both colors in the team
-    Bitboard teamPieces = pieces(c1) | pieces(c2);
+    Bitboard teamPieces = pieces(t);
 
-    // 1. Pawns (Check all 4 directions if the team contains the color)
-    if ((pawn_attacks_bb<YELLOW>(square_bb(s)) & pieces(RED, PAWN) & teamPieces)) return true;
-    if ((pawn_attacks_bb<GREEN>(square_bb(s))  & pieces(BLUE, PAWN) & teamPieces)) return true;
-    if ((pawn_attacks_bb<RED>(square_bb(s))    & pieces(YELLOW, PAWN) & teamPieces)) return true;
-    if ((pawn_attacks_bb<BLUE>(square_bb(s))   & pieces(GREEN, PAWN) & teamPieces)) return true;
-
-    // 2. Knights
-    if ((attacks_bb<KNIGHT>(s, occupied) & (pieces(c1, KNIGHT) | pieces(c2, KNIGHT)))) return true;
-
-    // 3. Kings
-    if ((attacks_bb<KING>(s, occupied) & (pieces(c1, KING) | pieces(c2, KING)))) return true;
-
-    // 4. Sliders
-    Bitboard rooks_queens = (pieces(c1, ROOK) | pieces(c2, ROOK) | pieces(c1, QUEEN) | pieces(c2, QUEEN));
-    if (rooks_queens && (attacks_bb<ROOK>(s, occupied) & rooks_queens)) return true;
-
-    Bitboard bishops_queens = (pieces(c1, BISHOP) | pieces(c2, BISHOP) | pieces(c1, QUEEN) | pieces(c2, QUEEN));
-    if (bishops_queens && (attacks_bb<BISHOP>(s, occupied) & bishops_queens)) return true;
-
-    return false;
+    return (attacks_bb<ROOK>(s, occupied) & teamPieces & (pieces(ROOK) | pieces(QUEEN)))
+        || (attacks_bb<BISHOP>(s, occupied) & teamPieces & (pieces(BISHOP) | pieces(QUEEN)))
+        || (PawnAttacks[YELLOW][s] & teamPieces & pieces(RED, PAWN))
+        || (PawnAttacks[GREEN][s]  & teamPieces & pieces(BLUE, PAWN))
+        || (PawnAttacks[RED][s]    & teamPieces & pieces(YELLOW, PAWN))
+        || (PawnAttacks[BLUE][s]   & teamPieces & pieces(GREEN, PAWN))
+        || (attacks_bb<KNIGHT>(s, occupied) & teamPieces & pieces(KNIGHT))
+        || (attacks_bb<KING>(s, occupied) & teamPieces & pieces(KING));
 }
 
 // Helper to calculate pinners/blockers
