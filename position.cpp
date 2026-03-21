@@ -477,41 +477,62 @@ void Position::set_castling_right(Color c, Square rfrom, bool is_kingside) {
     }
 }
 
+// Computes the hash keys of the position, and other
+// data that once computed is updated incrementally as moves are made.
+// The function is only used when a new position is set up.
 void Position::set_state() const {
     st->key = 0;
     st->materialKey = 0;
     st->pawnKey = 0;
     st->checkersBB = Bitboard::zero();
 
+    for (int c = 0; c < COLOR_NB; ++c) {
+        st->nonPawnMaterial[c] = VALUE_ZERO;
+    }
+
     // 1. Piece Keys
     for (int s = 0; s < SQUARE_NB; ++s) {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
             st->key ^= Zobrist::psq[pc][s];
-            if (type_of(pc) == PAWN) st->pawnKey ^= Zobrist::psq[pc][s];
-            st->materialKey ^= Zobrist::psq[pc][s]; 
+
+            if (type_of(pc) == PAWN) {
+                st->pawnKey ^= Zobrist::psq[pc][s];
+            } else if (type_of(pc) != KING) {
+                st->nonPawnMaterial[color_of(pc)] += PieceValue[pc];
+            }
         }
     }
 
-    // 2. Castling
+    // 2. Material Key
+    // The material key is computed using the piece counts, not their squares.
+    // This allows to look up material imbalances in the evaluation independent
+    // of the exact piece locations.
+    for (int pc = 1; pc < PIECE_NB; ++pc) {
+        for (int cnt = 0; cnt < pieceCount[pc]; ++cnt) {
+            st->materialKey ^= Zobrist::psq[pc][cnt]; 
+        }
+    }
+
+    // 3. Castling
     st->key ^= Zobrist::castling[st->castlingRights];
 
-    // 3. Side to Move
+    // 4. Side to Move
     st->key ^= Zobrist::side[sideToMove];
 
-    // 4. En Passant
-    for(int c=0; c<COLOR_NB; ++c) {
-        if(st->epSquares[c] != SQ_NONE) {
+    // 5. En Passant
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (st->epSquares[c] != SQ_NONE) {
             st->key ^= Zobrist::enpassant[st->epSquares[c]];
         }
     }
 
-    // 5. Checkers
+    // 6. Checkers
     // We only calculate checkers/blockers if the king is on the board
     if (count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
         
-        // 6. Blockers/Pinners
+        // 7. Blockers/Pinners
         const_cast<Position*>(this)->update_slider_blockers(sideToMove);
     }
 }
@@ -652,29 +673,52 @@ void Position::do_move(Move m, StateInfo& newSt) {
         if (captured != NO_PIECE) {
             remove_piece(to);
             st->rule50 = 0;
+            
             st->key ^= Zobrist::psq[captured][to];
+            
+            // If the captured piece is a pawn, update pawn hash key, otherwise
+            // update non-pawn material.
+            if (type_of(captured) == PAWN) {
+                st->pawnKey ^= Zobrist::psq[captured][to];
+            } else {
+                st->nonPawnMaterial[color_of(captured)] -= PieceValue[captured];
+            }
+            
+            st->materialKey ^= Zobrist::psq[captured][pieceCount[captured]];
         }
 
-        // EN_PASSANT must remove the victim pawn additionally
+        // EN_PASSANT must remove the victim pawn additionally.
+        // En passant captures are a tricky special case because the captured
+        // pawn is not on the destination square of the move.
         if (type == EN_PASSANT) {
-            for(int c = 0; c < COLOR_NB; ++c) {
+            for (int c = 0; c < COLOR_NB; ++c) {
                 if (Color(c) == us) continue;
                 if (st->previous->epSquares[c] == to) {
                     Square victimSq = Square(to + pawn_push(Color(c)));
                     Piece victim = piece_on(victimSq);
+                    
                     remove_piece(victimSq);
+                    
                     st->key ^= Zobrist::psq[victim][victimSq];
+                    st->pawnKey ^= Zobrist::psq[victim][victimSq];
+                    st->materialKey ^= Zobrist::psq[victim][pieceCount[victim]];
                     break;
                 }
             }
         }
         
-        // Handle standard movement
+        // Handle standard movement. Castling is handled earlier.
         move_piece(from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+        
+        // Update pawn hash key
+        if (type_of(pc) == PAWN) {
+            st->pawnKey ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+        }
     }
 
     // --- 3. Pawn Specials ---
+    // If the moving piece is a pawn do some special extra work
     if (type_of(pc) == PAWN) {
         Direction up = pawn_push(us);
         if (to == Square(from + up + up)) {
@@ -684,12 +728,20 @@ void Position::do_move(Move m, StateInfo& newSt) {
             st->key ^= Zobrist::enpassant[skipped];
         } else if (type == PROMOTION) {
             Piece promo = make_piece(us, m.promotion_type());
-            remove_piece(to);     // Remove the pawn that just landed there
-            put_piece(promo, to); // Replace with promoted piece
             
-            // Adjust Zobrist keys: Remove pawn from 'to', Add promo to 'to'
-            st->key ^= Zobrist::psq[pc][to] ^ Zobrist::psq[promo][to];
+            remove_piece(to);     
+            st->key ^= Zobrist::psq[pc][to];
+            st->pawnKey ^= Zobrist::psq[pc][to];
+            st->materialKey ^= Zobrist::psq[pc][pieceCount[pc]];
+            
+            put_piece(promo, to); 
+            
+            // Update hash keys and material for the promoted piece
+            st->key ^= Zobrist::psq[promo][to];
+            st->materialKey ^= Zobrist::psq[promo][pieceCount[promo] - 1];
+            st->nonPawnMaterial[us] += PieceValue[promo];
         }
+        
         st->rule50 = 0;
     }
 
