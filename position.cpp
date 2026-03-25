@@ -506,11 +506,15 @@ void Position::set_state() const {
 
     // 2. Material Key
     // The material key is computed using the piece counts, not their squares.
-    // This allows to look up material imbalances in the evaluation independent
-    // of the exact piece locations.
-    for (int pc = 1; pc < PIECE_NB; ++pc) {
-        for (int cnt = 0; cnt < pieceCount[pc]; ++cnt) {
-            st->materialKey ^= Zobrist::psq[pc][cnt]; 
+    // We iterate strictly over valid piece types to avoid hashing pseudo-pieces (like ALL_PIECES).
+    // This allows the evaluation to look up material imbalances 
+    // independent of the exact piece locations.
+    for (int c = 0; c < COLOR_NB; ++c) {
+        for (int pt = PAWN; pt <= KING; ++pt) {
+            Piece pc = make_piece(Color(c), PieceType(pt));
+            for (int cnt = 0; cnt < pieceCount[pc]; ++cnt) {
+                st->materialKey ^= Zobrist::psq[pc][cnt]; 
+            }
         }
     }
 
@@ -677,10 +681,10 @@ void Position::do_move(Move m, StateInfo& newSt) {
             st->key ^= Zobrist::psq[captured][to];
             
             // If the captured piece is a pawn, update pawn hash key, otherwise
-            // update non-pawn material.
+            // update non-pawn material (ignoring Kings to perfectly match set_state).
             if (type_of(captured) == PAWN) {
                 st->pawnKey ^= Zobrist::psq[captured][to];
-            } else {
+            } else if (type_of(captured) != KING) {
                 st->nonPawnMaterial[color_of(captured)] -= PieceValue[captured];
             }
             
