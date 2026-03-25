@@ -116,12 +116,17 @@ class Position {
     Square ep_square(Color c) const;
     bool is_ep_target(Square sq) const;
 
+    // Position consistency check, for debugging
+    bool pos_is_ok() const;
+    bool material_key_is_ok() const;
+
     // Helper to print board
     friend std::ostream& operator<<(std::ostream& os, const Position& pos);
 
    private:
     // Initialization helpers
     void set_castling_right(Color c, Square rfrom, bool is_kingside);
+    Key  compute_material_key() const;
     void set_state() const;
     void compute_keys();
 

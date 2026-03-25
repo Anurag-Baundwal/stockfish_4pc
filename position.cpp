@@ -477,20 +477,94 @@ void Position::set_castling_right(Color c, Square rfrom, bool is_kingside) {
     }
 }
 
+bool Position::pos_is_ok() const {
+    // Basic King Sanity for 4PC
+    for (int c = 0; c < COLOR_NB; ++c) {
+        int kCount = count<KING>(Color(c));
+        
+        if (kCount > 1) {
+            assert(0 && "pos_is_ok: More than one king of the same color!");
+        }
+
+        // If a king exists, verify its location matches the bitboard
+        if (kCount == 1) {
+            Square ksq = square<KING>(Color(c));
+            if (piece_on(ksq) != make_piece(Color(c), KING)) {
+                assert(0 && "pos_is_ok: King bitboard/array mismatch!");
+            }
+        }
+    }
+
+    // Side to move consistency
+    if (sideToMove >= COLOR_NB) {
+        assert(0 && "pos_is_ok: Invalid side to move!");
+    }
+
+    // Full check: Hash and Material consistency (Only if Fast = false)
+    #ifdef NDEBUG
+        constexpr bool Fast = true;
+    #else
+        constexpr bool Fast = false;
+    #endif
+ 
+    if (Fast) return true;
+
+    StateInfo tempSt;
+    std::memset(&tempSt, 0, sizeof(StateInfo));
+
+    // Copy the manual state fields set_state() expects
+    tempSt.castlingRights = st->castlingRights;
+    for (int i = 0; i < COLOR_NB; ++i) tempSt.epSquares[i] = st->epSquares[i];
+
+    // Recalculate everything
+    StateInfo* backup = st;
+    const_cast<Position*>(this)->st = &tempSt;
+    set_state();
+    const_cast<Position*>(this)->st = backup;
+
+    // Verify mismatches
+    if (tempSt.key != backup->key) assert(0 && "pos_is_ok: Main Key Mismatch");
+    if (tempSt.pawnKey != backup->pawnKey) assert(0 && "pos_is_ok: Pawn Key Mismatch");
+    if (tempSt.materialKey != backup->materialKey) assert(0 && "pos_is_ok: Material Key Mismatch");
+
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (tempSt.nonPawnMaterial[c] != backup->nonPawnMaterial[c])
+            assert(0 && "pos_is_ok: nonPawnMaterial Mismatch");
+    }
+
+    return true;
+}
+
+Key Position::compute_material_key() const {
+    Key k = 0;
+    for (int c = 0; c < COLOR_NB; ++c) {
+        // Only iterate over valid piece types (PAWN=1 to KING=6)
+        for (int pt = PAWN; pt <= KING; ++pt) {
+            Piece pc = make_piece(Color(c), PieceType(pt));
+            // Hash each instance of the piece based on the count
+            for (int cnt = 0; cnt < pieceCount[pc]; ++cnt) {
+                k ^= Zobrist::psq[pc][cnt]; 
+            }
+        }
+    }
+    return k;
+}
+
 // Computes the hash keys of the position, and other
 // data that once computed is updated incrementally as moves are made.
 // The function is only used when a new position is set up.
 void Position::set_state() const {
+    // 1. Reset all incremental state variables
     st->key = 0;
-    st->materialKey = 0;
     st->pawnKey = 0;
+    st->materialKey = 0; 
     st->checkersBB = Bitboard::zero();
 
     for (int c = 0; c < COLOR_NB; ++c) {
         st->nonPawnMaterial[c] = VALUE_ZERO;
     }
 
-    // 1. Piece Keys
+    // 2. Square-dependent Keys (Piece location and Pawn keys)
     for (int s = 0; s < SQUARE_NB; ++s) {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
@@ -504,39 +578,27 @@ void Position::set_state() const {
         }
     }
 
-    // 2. Material Key
-    // The material key is computed using the piece counts, not their squares.
-    // We iterate strictly over valid piece types to avoid hashing pseudo-pieces (like ALL_PIECES).
-    // This allows the evaluation to look up material imbalances 
-    // independent of the exact piece locations.
-    for (int c = 0; c < COLOR_NB; ++c) {
-        for (int pt = PAWN; pt <= KING; ++pt) {
-            Piece pc = make_piece(Color(c), PieceType(pt));
-            for (int cnt = 0; cnt < pieceCount[pc]; ++cnt) {
-                st->materialKey ^= Zobrist::psq[pc][cnt]; 
-            }
-        }
-    }
+    // 3. Count-dependent Key (Material Hash)
+    st->materialKey = compute_material_key();
 
-    // 3. Castling
+    // 4. Game-state Keys (Castling, Side, En Passant)
     st->key ^= Zobrist::castling[st->castlingRights];
-
-    // 4. Side to Move
     st->key ^= Zobrist::side[sideToMove];
 
-    // 5. En Passant
     for (int c = 0; c < COLOR_NB; ++c) {
         if (st->epSquares[c] != SQ_NONE) {
             st->key ^= Zobrist::enpassant[st->epSquares[c]];
         }
     }
 
-    // 6. Checkers
-    // We only calculate checkers/blockers if the king is on the board
+    // 5. Update Pins/Checkers for the current player
+    for (int c = 0; c < COLOR_NB; ++c) {
+        st->blockersForKing[c] = Bitboard::zero();
+        st->pinners[c] = Bitboard::zero();
+    }
+
     if (count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-        
-        // 7. Blockers/Pinners
         const_cast<Position*>(this)->update_slider_blockers(sideToMove);
     }
 }
@@ -773,6 +835,8 @@ void Position::do_move(Move m, StateInfo& newSt) {
     } else {
         st->checkersBB = Bitboard::zero();
     }
+
+    assert(pos_is_ok());
 }
 
 void Position::undo_move(Move m) {
@@ -835,6 +899,8 @@ void Position::undo_move(Move m) {
 
     st = st->previous;
     gamePly--;
+
+    assert(pos_is_ok());
 }
 
 void Position::do_null_move(StateInfo& newSt) {
@@ -861,6 +927,8 @@ void Position::do_null_move(StateInfo& newSt) {
     } else {
         st->checkersBB = Bitboard::zero();
     }
+
+    assert(pos_is_ok());
 }
 
 void Position::undo_null_move() {
