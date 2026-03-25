@@ -932,6 +932,11 @@ bool Position::gives_check(Move m) const {
 }
 
 bool Position::legal(Move m) const {
+    // Fast path: Capturing an enemy king is ALWAYS legal because it immediately wins us the game.
+    if (type_of(piece_on(m.to_sq())) == KING) {
+        return true;
+    }
+
     Color us = sideToMove;
     if (count<KING>(us) != 1) return false;
     

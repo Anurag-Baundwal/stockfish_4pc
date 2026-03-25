@@ -246,19 +246,29 @@ namespace {
     Move* generate_all(const Position& pos, Move* moveList) {
         
         Bitboard target;
+        Bitboard enemyKings = pos.pieces(KING) & ~pos.pieces(team_of(Us));
+
         if (Type == CAPTURES) target = pos.pieces(~team_of(Us));
         else if (Type == QUIETS) target = ~pos.pieces();
         else if (Type == EVASIONS) {
-            // Evasions: Target is Blocking squares | Capturing Checker
+            // Evasions: Target is Blocking squares | Capturing Checker | Enemy Kings
             Bitboard checkers = pos.checkers();
             if (more_than_one(checkers)) {
-                // Double check: King must move.
-                // We must filter out teammate squares for king moves as well
-                return generate_moves<Us, KING>(pos, moveList, ~pos.pieces(team_of(Us)));
+                // Double check: Non-king pieces can ONLY move if they capture an enemy king
+                // By setting 'target' (destination square) to 'enemyKings', we restrict all subsequent 
+                // non-king move generation (Knights, Sliders, Pawns) to ONLY 
+                // those moves that result in an immediate game-ending King capture.
+                target = enemyKings;
+            } else {
+                // Checked by only 1 piece:
+                // To escape a check that's not a double check, a piece can:
+                // 1. Capture the piece giving check (checker).
+                // 2. Move between the king and the checker (blocking/interposing).
+                // 3. Capture ANY enemy king.
+                Square checker = lsb(checkers);
+                // Target = Checker | Between(King, Checker) | Enemy Kings
+                target = square_bb(checker) | between_bb(pos.square<KING>(Us), checker) | enemyKings;
             }
-            Square checker = lsb(checkers);
-            // Target = Checker | Between(King, Checker)
-            target = square_bb(checker) | between_bb(pos.square<KING>(Us), checker);
         }
         else target = ~pos.pieces(team_of(Us)); // NON_EVASIONS / LEGAL initial set: Exclude all teammates
 
