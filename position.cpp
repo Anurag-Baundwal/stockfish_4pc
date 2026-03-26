@@ -831,9 +831,21 @@ void Position::do_move(Move m, StateInfo& newSt) {
     // --- Checkers Calculation ---
     if (count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-        update_slider_blockers(sideToMove);
     } else {
         st->checkersBB = Bitboard::zero();
+    }
+
+    // --- Pin & Blocker Calculation ---
+    // To maintain high MNPS, we only calculate pins for the current player.
+    // Off-turn pins are simply zeroed out to prevent reading garbage memory.
+    // We will calculate them lazily inside the Evaluation function later.
+    for (int c = 0; c < COLOR_NB; ++c) {
+        st->blockersForKing[c] = Bitboard::zero();
+        st->pinners[c] = Bitboard::zero();
+    }
+    
+    if (count<KING>(sideToMove) == 1) {
+        update_slider_blockers(sideToMove);
     }
 
     assert(pos_is_ok());
