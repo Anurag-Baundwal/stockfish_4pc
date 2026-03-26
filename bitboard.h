@@ -140,6 +140,7 @@ constexpr Bitboard shift(const Bitboard& b) {
 struct PextEntry {
     Bitboard mask;
     uint32_t offset;
+    uint8_t  shifts[4]; // precomputed: shifts[i] = popcount(mask.limbs[0..i-1])
 };
 
 extern PextEntry kRookHorizPext[SQUARE_NB];
@@ -155,15 +156,12 @@ extern const Bitboard* g_BishopAntiDiagAttacksRaw;
 enum RayDirection { D_NE, D_NW, D_SE, D_SW, D_N, D_E, D_S, D_W };
 extern Bitboard RayAttacks[SQUARE_NB][8];
 
-inline uint64_t pext_256(const Bitboard& source, const Bitboard& mask) {
-    uint64_t result = 0;
-    int current_shift = 0;
-    for (int i = 0; i < 4; ++i) {
-        uint64_t extracted = pext(source.limbs[i], mask.limbs[i]);
-        result |= (extracted << current_shift);
-        // Relying on compiler builtin for speed since this is guaranteed exactly 64-bit uint
-        current_shift += __builtin_popcountll(mask.limbs[i]);
-    }
+inline uint64_t pext_256(const Bitboard& source, const PextEntry& entry) {
+    uint64_t result;
+    result  =  pext(source.limbs[0], entry.mask.limbs[0]);
+    result |= (pext(source.limbs[1], entry.mask.limbs[1]) << entry.shifts[1]);
+    result |= (pext(source.limbs[2], entry.mask.limbs[2]) << entry.shifts[2]);
+    result |= (pext(source.limbs[3], entry.mask.limbs[3]) << entry.shifts[3]);
     return result;
 }
 
@@ -187,8 +185,8 @@ inline Bitboard get_rook_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
         const PextEntry& h = kRookHorizPext[sq];
         const PextEntry& v = kRookVertPext[sq];
-        return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h.mask)] |
-               g_RookVertAttacksRaw[v.offset + pext_256(blockers, v.mask)];
+        return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h)] |
+               g_RookVertAttacksRaw [v.offset + pext_256(blockers, v)];
     } else {
         return get_ray_attack(sq, D_E, blockers) | get_ray_attack(sq, D_W, blockers) |
                get_ray_attack(sq, D_N, blockers) | get_ray_attack(sq, D_S, blockers);
@@ -199,8 +197,8 @@ inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
         const PextEntry& d = kBishopDiagPext[sq];
         const PextEntry& a = kBishopAntiDiagPext[sq];
-        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d.mask)] |
-               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a.mask)];
+        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d)] |
+               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a)];
     } else {
         return get_ray_attack(sq, D_NE, blockers) | get_ray_attack(sq, D_SW, blockers) |
                get_ray_attack(sq, D_NW, blockers) | get_ray_attack(sq, D_SE, blockers);

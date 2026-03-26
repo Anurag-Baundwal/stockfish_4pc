@@ -107,6 +107,13 @@ namespace {
         }
         Bitboard mask = get_attack_mask(sq, d1, d2);
         pext_entry.mask = mask;
+
+        // Precompute the cumulative shift for each limb
+        pext_entry.shifts[0] = 0;
+        for (int i = 1; i < 4; ++i)
+        pext_entry.shifts[i] = pext_entry.shifts[i-1] 
+                              + __builtin_popcountll(mask.limbs[i-1]);
+
         int bits = popcount(mask);
         uint64_t num_configs = 1ULL << bits;
         
