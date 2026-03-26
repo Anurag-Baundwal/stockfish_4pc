@@ -916,6 +916,9 @@ void Position::undo_move(Move m) {
 }
 
 void Position::do_null_move(StateInfo& newSt) {
+    assert(!checkers());
+    assert(&newSt != st);
+
     std::memcpy(&newSt, st, sizeof(StateInfo));
     newSt.previous = st;
     st = &newSt;
@@ -926,7 +929,7 @@ void Position::do_null_move(StateInfo& newSt) {
     }
 
     st->rule50++;
-    st->pliesFromNull++;
+    st->pliesFromNull = 0;
     gamePly++;
 
     st->key ^= Zobrist::side[sideToMove];
@@ -939,6 +942,8 @@ void Position::do_null_move(StateInfo& newSt) {
     } else {
         st->checkersBB = Bitboard::zero();
     }
+
+    st->repetition = 0;
 
     assert(pos_is_ok());
 }
