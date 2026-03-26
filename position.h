@@ -199,6 +199,74 @@ inline Key Position::pawn_key() const { return st->pawnKey; }
 inline int Position::game_ply() const { return gamePly; }
 inline int Position::rule50_count() const { return st->rule50; }
 
+// ----------------------------------------------------------------------------
+//  Attacks & Checks
+// ----------------------------------------------------------------------------
+
+inline Bitboard Position::attackers_to(Square s) const { return attackers_to(s, pieces()); }
+
+inline Bitboard Position::attackers_to(Square s, const Bitboard& occupied) const {
+    return (attacks_bb<ROOK>(s, occupied) & (pieces(ROOK) | pieces(QUEEN)))
+         | (attacks_bb<BISHOP>(s, occupied) & (pieces(BISHOP) | pieces(QUEEN)))
+         | (PawnAttacks[YELLOW][s] & pieces(RED, PAWN))
+         | (PawnAttacks[GREEN][s]  & pieces(BLUE, PAWN))
+         | (PawnAttacks[RED][s]    & pieces(YELLOW, PAWN))
+         | (PawnAttacks[BLUE][s]   & pieces(GREEN, PAWN))
+         | (attacks_bb<KNIGHT>(s, occupied) & pieces(KNIGHT))
+         | (attacks_bb<KING>(s, occupied) & pieces(KING));
+}
+
+inline bool Position::attackers_to_exist(Square s, const Bitboard& occupied, Team t) const {
+    Bitboard teamPieces = pieces(t);
+
+    return (attacks_bb<ROOK>(s, occupied) & teamPieces & (pieces(ROOK) | pieces(QUEEN)))
+        || (attacks_bb<BISHOP>(s, occupied) & teamPieces & (pieces(BISHOP) | pieces(QUEEN)))
+        || (PawnAttacks[YELLOW][s] & teamPieces & pieces(RED, PAWN))
+        || (PawnAttacks[GREEN][s]  & teamPieces & pieces(BLUE, PAWN))
+        || (PawnAttacks[RED][s]    & teamPieces & pieces(YELLOW, PAWN))
+        || (PawnAttacks[BLUE][s]   & teamPieces & pieces(GREEN, PAWN))
+        || (attacks_bb<KNIGHT>(s, occupied) & teamPieces & pieces(KNIGHT))
+        || (attacks_bb<KING>(s, occupied) & teamPieces & pieces(KING));
+}
+
+// ----------------------------------------------------------------------------
+//  Piece Management (Low Level)
+// ----------------------------------------------------------------------------
+
+inline void Position::put_piece(Piece pc, Square s) {
+    board[s] = pc;
+    byTypeBB[ALL_PIECES].set_bit(s);
+    byTypeBB[type_of(pc)].set_bit(s);
+    byColorBB[color_of(pc)].set_bit(s);
+    
+    pieceCount[pc]++;
+    pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
+}
+
+inline void Position::remove_piece(Square s) {
+    Piece pc = board[s];
+    board[s] = NO_PIECE;
+    byTypeBB[ALL_PIECES].clear_bit(s);
+    byTypeBB[type_of(pc)].clear_bit(s);
+    byColorBB[color_of(pc)].clear_bit(s);
+    
+    pieceCount[pc]--;
+    pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
+}
+
+inline void Position::move_piece(Square from, Square to) {
+    Piece pc = board[from];
+    // Optimized update: XORing this mask simultaneously toggles the piece off 'from' and onto 'to'
+    Bitboard mask = square_bb(from) | square_bb(to);
+    
+    byTypeBB[ALL_PIECES] ^= mask;
+    byTypeBB[type_of(pc)] ^= mask;
+    byColorBB[color_of(pc)] ^= mask;
+    
+    board[from] = NO_PIECE;
+    board[to] = pc;
+}
+
 } // namespace Stockfish
 
 #endif // POSITION_H_INCLUDED

@@ -183,44 +183,6 @@ void Position::init() {
 }
 
 // ----------------------------------------------------------------------------
-//  Piece Management (Low Level)
-// ----------------------------------------------------------------------------
-
-void Position::put_piece(Piece pc, Square s) {
-    board[s] = pc;
-    byTypeBB[ALL_PIECES].set_bit(s);
-    byTypeBB[type_of(pc)].set_bit(s);
-    byColorBB[color_of(pc)].set_bit(s);
-    
-    pieceCount[pc]++;
-    pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
-}
-
-void Position::remove_piece(Square s) {
-    Piece pc = board[s];
-    board[s] = NO_PIECE;
-    byTypeBB[ALL_PIECES].clear_bit(s);
-    byTypeBB[type_of(pc)].clear_bit(s);
-    byColorBB[color_of(pc)].clear_bit(s);
-    
-    pieceCount[pc]--;
-    pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
-}
-
-void Position::move_piece(Square from, Square to) {
-    Piece pc = board[from];
-    // Optimized update: xor from and to
-    Bitboard mask = square_bb(from) | square_bb(to);
-    
-    byTypeBB[ALL_PIECES] ^= mask;
-    byTypeBB[type_of(pc)] ^= mask;
-    byColorBB[color_of(pc)] ^= mask;
-    
-    board[from] = NO_PIECE;
-    board[to] = pc;
-}
-
-// ----------------------------------------------------------------------------
 //  FEN Parsing
 // ----------------------------------------------------------------------------
 
@@ -601,38 +563,6 @@ void Position::set_state() const {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
         const_cast<Position*>(this)->update_slider_blockers(sideToMove);
     }
-}
-
-// ----------------------------------------------------------------------------
-//  Attacks & Checkers
-// ----------------------------------------------------------------------------
-
-Bitboard Position::attackers_to(Square s) const {
-    return attackers_to(s, pieces());
-}
-
-Bitboard Position::attackers_to(Square s, const Bitboard& occupied) const {
-    return (attacks_bb<ROOK>(s, occupied) & (pieces(ROOK) | pieces(QUEEN)))
-         | (attacks_bb<BISHOP>(s, occupied) & (pieces(BISHOP) | pieces(QUEEN)))
-         | (PawnAttacks[YELLOW][s] & pieces(RED, PAWN))
-         | (PawnAttacks[GREEN][s]  & pieces(BLUE, PAWN))
-         | (PawnAttacks[RED][s]    & pieces(YELLOW, PAWN))
-         | (PawnAttacks[BLUE][s]   & pieces(GREEN, PAWN))
-         | (attacks_bb<KNIGHT>(s, occupied) & pieces(KNIGHT))
-         | (attacks_bb<KING>(s, occupied) & pieces(KING));
-}
-
-bool Position::attackers_to_exist(Square s, const Bitboard& occupied, Team t) const {
-    Bitboard teamPieces = pieces(t);
-
-    return (attacks_bb<ROOK>(s, occupied) & teamPieces & (pieces(ROOK) | pieces(QUEEN)))
-        || (attacks_bb<BISHOP>(s, occupied) & teamPieces & (pieces(BISHOP) | pieces(QUEEN)))
-        || (PawnAttacks[YELLOW][s] & teamPieces & pieces(RED, PAWN))
-        || (PawnAttacks[GREEN][s]  & teamPieces & pieces(BLUE, PAWN))
-        || (PawnAttacks[RED][s]    & teamPieces & pieces(YELLOW, PAWN))
-        || (PawnAttacks[BLUE][s]   & teamPieces & pieces(GREEN, PAWN))
-        || (attacks_bb<KNIGHT>(s, occupied) & teamPieces & pieces(KNIGHT))
-        || (attacks_bb<KING>(s, occupied) & teamPieces & pieces(KING));
 }
 
 // Helper to calculate pinners/blockers

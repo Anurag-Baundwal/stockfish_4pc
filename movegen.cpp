@@ -373,10 +373,4 @@ template Move* generate<QUIETS>(const Position&, Move*);
 template Move* generate<EVASIONS>(const Position&, Move*);
 template Move* generate<NON_EVASIONS>(const Position&, Move*);
 
-template<GenType T>
-MoveList<T>::MoveList(const Position& pos) : last(generate<T>(pos, moveList)) {}
-
-// Instantiate MoveList for LEGAL
-template struct MoveList<LEGAL>;
-
 } // namespace Stockfish

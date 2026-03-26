@@ -23,10 +23,13 @@ struct ExtMove : public Move {
 
 inline bool operator<(const ExtMove& f, const ExtMove& s) { return f.value < s.value; }
 
+template<GenType Type>
+Move* generate(const Position& pos, Move* moveList);
+
 // The move list wrapper
 template<GenType T>
 struct MoveList {
-    explicit MoveList(const Position& pos);
+    explicit MoveList(const Position& pos) : last(generate<T>(pos, moveList)) {}
     const Move* begin() const { return moveList; }
     const Move* end() const { return last; }
     size_t size() const { return last - moveList; }
