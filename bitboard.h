@@ -88,8 +88,8 @@ inline Bitboard least_significant_square_bb(const Bitboard& b) {
 
 inline Square pop_lsb(Bitboard& b) {
     assert(b);
-    const Square s = lsb(b);
-    b.clear_bit(s);
+    Square s = lsb(b);
+    b.limbs[s >> 6] &= b.limbs[s >> 6] - 1; 
     return s;
 }
 

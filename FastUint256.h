@@ -169,131 +169,68 @@ struct FastUint256 {
   }
 
   constexpr FastUint256 &operator&=(const FastUint256 &other) {
-    *this = *this & other;
+    limbs[0] &= other.limbs[0]; limbs[1] &= other.limbs[1];
+    limbs[2] &= other.limbs[2]; limbs[3] &= other.limbs[3];
     return *this;
   }
   constexpr FastUint256 &operator|=(const FastUint256 &other) {
-    *this = *this | other;
+    limbs[0] |= other.limbs[0]; limbs[1] |= other.limbs[1];
+    limbs[2] |= other.limbs[2]; limbs[3] |= other.limbs[3];
     return *this;
   }
   constexpr FastUint256 &operator^=(const FastUint256 &other) {
-    *this = *this ^ other;
+    limbs[0] ^= other.limbs[0]; limbs[1] ^= other.limbs[1];
+    limbs[2] ^= other.limbs[2]; limbs[3] ^= other.limbs[3];
     return *this;
+  }
+
+  // Performs a & ~b directly without creating temporaries
+  constexpr FastUint256 and_not(const FastUint256 &other) const {
+    return FastUint256(limbs[0] & ~other.limbs[0], limbs[1] & ~other.limbs[1],
+                       limbs[2] & ~other.limbs[2], limbs[3] & ~other.limbs[3]);
   }
 
   // --- Shift Operators ---
   FastUint256 operator<<(size_t shift) const {
     if (shift == 0) return *this;
-    if (shift >= 256) return FastUint256(); // Result is zero
-  
+    if (shift >= 256) return FastUint256::zero();
+    
     FastUint256 result = {};
-    const size_t limb_shift = shift / 64;
-    const size_t bit_shift = shift % 64;
-  
-    if (bit_shift == 0) { // Optimize for whole limb shifts
-      for (size_t i = 0; i < 4 - limb_shift; ++i) {
-        result.limbs[i + limb_shift] = limbs[i];
+    const size_t w = shift / 64;  // Whole limbs to shift
+    const size_t b = shift % 64;  // Remaining bits to shift
+    
+    if (b == 0) {
+      for (size_t i = 0; i < 4 - w; ++i) {
+        result.limbs[i + w] = limbs[i];
       }
     } else {
-  #if FASTUINT_HAS_UINT128 // Use 128-bit integers if available
-      uint64_t carry = 0;
-      for (size_t i = 0; i < 4; ++i) {
-        size_t target_idx = i + limb_shift;
-        if (target_idx >= 4) break; // Stop if shifting out of bounds
-  
-        uint128_t wide_val = ((uint128_t)limbs[i] << bit_shift) | carry;
-        result.limbs[target_idx] = (uint64_t)wide_val; // Lower 64 bits
-        carry = (uint64_t)(wide_val >> 64); // Upper 64 bits become next carry
+      for (size_t i = 0; i < 4 - w; ++i) {
+        result.limbs[i + w] = limbs[i] << b;
+        // Bring in the carry bits from the previous limb
+        if (i > 0) result.limbs[i + w] |= limbs[i - 1] >> (64 - b);
       }
-      // Any remaining 'carry' after the loop is an overflow beyond 256 bits and is discarded.
-      // The block that was previously here (starting with "--- Corrected portable shift logic...")
-      // has been redundant and overwrote the uint128_t result.
-  
-  #else // Portable version without __uint128_t
-      size_t target_idx_portable = limb_shift;
-      uint64_t current_carry_portable = 0;
-      const size_t carry_shift_portable = 64 - bit_shift;
-  
-      for (size_t src_idx = 0; src_idx < 4 && target_idx_portable < 4; ++src_idx) {
-        uint64_t low_part = limbs[src_idx] << bit_shift;
-        uint64_t next_carry =
-            (bit_shift == 0)
-                ? 0
-                : (limbs[src_idx] >>
-                   carry_shift_portable); // Bits shifted out high become next carry
-        result.limbs[target_idx_portable] =
-            low_part |
-            current_carry_portable; // Combine low part with carry from previous
-        current_carry_portable = next_carry;
-        target_idx_portable++; // Move to next target limb
-      }
-      // Place final carry if space remains
-      if (target_idx_portable < 4 && current_carry_portable != 0) {
-        result.limbs[target_idx_portable] = current_carry_portable;
-      }
-  #endif
     }
     return result;
   }
 
   FastUint256 operator>>(size_t shift) const {
     if (shift == 0) return *this;
-    if (shift >= 256) return FastUint256(); // Result is zero
-
+    if (shift >= 256) return FastUint256::zero();
+    
     FastUint256 result = {};
-    const size_t limb_shift = shift / 64;
-    const size_t bit_shift = shift % 64;
-
-    if (bit_shift == 0) { // Optimize for whole limb shifts
-      for (size_t i = limb_shift; i < 4; ++i) {
-        result.limbs[i - limb_shift] = limbs[i];
+    const size_t w = shift / 64;  // Whole limbs to shift
+    const size_t b = shift % 64;  // Remaining bits to shift
+    
+    if (b == 0) {
+      for (size_t i = w; i < 4; ++i) {
+        result.limbs[i - w] = limbs[i];
       }
     } else {
-#if FASTUINT_HAS_UINT128 // Use 128-bit integers if available
-      uint64_t carry =
-          0; // Bits shifted in from the left (more significant limb)
-      const size_t carry_shift = 64 - bit_shift;
-      // Iterate from most significant limb downwards
-      for (int i = 3; i >= (int)limb_shift; --i) {
-        int target_limb = i - (int)limb_shift;
-
-        // Get carry from the limb 'above' (more significant) if it exists
-        uint64_t carry_in = (i < 3) ? limbs[i + 1] : 0;
-
-        // Combine bits shifted down from current limb with carry bits shifted
-        // in
-        uint128_t wide_val =
-            (uint128_t)limbs[i] >> bit_shift; // Shift current limb down
-        wide_val |= (uint128_t)carry_in
-                    << carry_shift; // Bring in carry bits from the left
-
-        result.limbs[target_limb] = (uint64_t)wide_val;
-        // No need to explicitly track carry variable here, as we process
-        // MSB->LSB
+      for (size_t i = w; i < 4; ++i) {
+        result.limbs[i - w] = limbs[i] >> b;
+        // Bring in the carry bits from the next most significant limb
+        if (i < 3) result.limbs[i - w] |= limbs[i + 1] << (64 - b);
       }
-#else // Portable version without __uint128_t
-      // Portable version
-      const size_t carry_shift = 64 - bit_shift;
-      // Iterate destination limbs from Most Significant to Least Significant
-      for (int dest_idx = 3 - (int)limb_shift; dest_idx >= 0; --dest_idx) {
-        size_t src_idx_low =
-            dest_idx +
-            limb_shift; // Limb providing the lower bits (after shift)
-
-        uint64_t low_part =
-            limbs[src_idx_low] >> bit_shift; // Current limb shifted right
-        uint64_t high_part =
-            0; // Bits coming from the limb above (more significant)
-
-        if (src_idx_low < 3) { // Check if there is a limb above
-          size_t src_idx_high = src_idx_low + 1;
-          // Get the high bits from the limb above that shift into the current
-          // position
-          high_part = limbs[src_idx_high] << carry_shift;
-        }
-        result.limbs[dest_idx] = low_part | high_part; // Combine parts
-      }
-#endif
     }
     return result;
   }

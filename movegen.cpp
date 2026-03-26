@@ -1,7 +1,7 @@
 #include "movegen.h"
 #include "position.h"
 #include "bitboard.h"
-
+#include "misc.h"
 namespace Stockfish {
 
 namespace {
@@ -244,6 +244,9 @@ namespace {
 
     template<Color Us, GenType Type>
     Move* generate_all(const Position& pos, Move* moveList) {
+
+        // Let the CPU cache the memory we are about to write heavily to
+        prefetch(moveList); 
         
         Bitboard target;
         Bitboard enemyKings = pos.pieces(KING) & ~pos.pieces(team_of(Us));
