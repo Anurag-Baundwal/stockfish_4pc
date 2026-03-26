@@ -28,7 +28,6 @@ struct StateInfo {
     int castlingRights;
     int rule50;
     int pliesFromNull;
-    int repetition;
 
     // 4PC: Track EP target squares for ALL players.
     // epSquares[c] is the target square set by color 'c'.
@@ -39,6 +38,8 @@ struct StateInfo {
     
     // Checkers attacking the *current* side to move
     Bitboard checkersBB;
+
+    int repetition;
     
     // Pin info for the current side to move
     Bitboard blockersForKing[COLOR_NB];

@@ -848,6 +848,22 @@ void Position::do_move(Move m, StateInfo& newSt) {
         update_slider_blockers(sideToMove);
     }
 
+    // Calculate the repetition info for 4-Player Chess
+    st->repetition = 0;
+    int end = std::min(st->rule50, st->pliesFromNull);
+    
+    // Minimum 8 plies (2 full rounds) required for a repetition
+    if (end >= 8) {
+        StateInfo* stp = st->previous->previous->previous->previous;
+        for (int i = 8; i <= end; i += 4) {
+            stp = stp->previous->previous->previous->previous;
+            if (stp->key == st->key) {
+                st->repetition = stp->repetition ? -i : i;
+                break;
+            }
+        }
+    }
+
     assert(pos_is_ok());
 }
 
