@@ -27,50 +27,30 @@ static const uint64_t F15_Pat = 0x8000800080008000ULL;
 Bitboard File0BB  = Bitboard(F0_Pat, F0_Pat, F0_Pat, F0_Pat);
 Bitboard File15BB = Bitboard(F15_Pat, F15_Pat, F15_Pat, F15_Pat);
 
-namespace {
+// --- MOVED OUTSIDE OF ANONYMOUS NAMESPACE ---
+// These now link to the extern declarations in bitboard.h
+PextEntry kRookHorizPext[SQUARE_NB];
+PextEntry kRookVertPext[SQUARE_NB];
+PextEntry kBishopDiagPext[SQUARE_NB];
+PextEntry kBishopAntiDiagPext[SQUARE_NB];
 
-    // Magic/PEXT Data Structures
-    struct PextEntry {
-        Bitboard mask;
-        uint32_t offset;
-    };
-    
-    PextEntry kRookHorizPext[SQUARE_NB];
-    PextEntry kRookVertPext[SQUARE_NB];
-    PextEntry kBishopDiagPext[SQUARE_NB];
-    PextEntry kBishopAntiDiagPext[SQUARE_NB];
+const Bitboard* g_RookHorizAttacksRaw = nullptr;
+const Bitboard* g_RookVertAttacksRaw = nullptr;
+const Bitboard* g_BishopDiagAttacksRaw = nullptr;
+const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
+
+Bitboard RayAttacks[SQUARE_NB][8];
+// --------------------------------------------
+
+namespace {
 
     // These tables store the attack bitboards.
     // They are split (Half-pieces) to keep size manageable.
+    // Kept in anonymous namespace because they are only used internally by init()
     std::vector<Bitboard> kRookHorizAttacksTable;
     std::vector<Bitboard> kRookVertAttacksTable;
     std::vector<Bitboard> kBishopDiagAttacksTable;
     std::vector<Bitboard> kBishopAntiDiagAttacksTable;
-
-    const Bitboard* g_RookHorizAttacksRaw = nullptr;
-    const Bitboard* g_RookVertAttacksRaw = nullptr;
-    const Bitboard* g_BishopDiagAttacksRaw = nullptr;
-    const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
-
-    enum RayDirection { D_NE, D_NW, D_SE, D_SW, D_N, D_E, D_S, D_W };
-    Bitboard RayAttacks[SQUARE_NB][8];
-
-    // Helper: 256-bit PEXT simulation using AVX2 64-bit PEXT
-    // Requires -mbmi2. Only used during initialization if HasPext is true.
-    uint64_t pext_256(const Bitboard& source, const Bitboard& mask) {
-        uint64_t result = 0;
-        int current_shift = 0;
-        for (int i = 0; i < 4; ++i) {
-            #if defined(__BMI2__)
-            uint64_t extracted = _pext_u64(source.limbs[i], mask.limbs[i]);
-            #else
-            uint64_t extracted = 0; 
-            #endif
-            result |= (extracted << current_shift);
-            current_shift += __builtin_popcountll(mask.limbs[i]);
-        }
-        return result;
-    }
 
     // Helper: 256-bit PDEP simulation using AVX2 64-bit PDEP
     // Used to generate the attack tables (maps index -> blockers)
@@ -94,37 +74,6 @@ namespace {
             current_shift += cnt;
         }
         return result;
-    }
-
-    // Core Ray Casting Logic.
-    // This looks up the precomputed full ray, masks it with occupied squares,
-    // finds the first blocker, and XORs off the part of the ray behind the blocker.
-    Bitboard get_ray_attack(int sq, RayDirection dir, const Bitboard& blockers) {
-        Bitboard ray = RayAttacks[sq][dir];
-        Bitboard b = ray & blockers;
-        
-        if (!b.is_zero()) {
-            int blocker_idx;
-            
-            // Determine direction of index increase/decrease for LSB/MSB
-            // North (+16), East (+1), NE (+17), NW (+15) -> Indices Increase -> LSB is first hit
-            // South (-16), West (-1), SE (-15), SW (-17) -> Indices Decrease -> MSB is first hit
-            
-            if (dir == D_N || dir == D_E || dir == D_NE || dir == D_NW) 
-                 blocker_idx = lsb(b); // First blocker encountered going up
-             else 
-                 blocker_idx = msb(b); // First blocker encountered going down (D_S, D_W, D_SE, D_SW)
-
-            // XORing with the ray starting from the blocker (exclusive of blocker usually, 
-            // but RayAttacks definitions must be consistent).
-            // Stockfish standard: RayAttacks[sq] excludes sq.
-            // So RayAttacks[blocker_idx] excludes blocker_idx.
-            // ray (from sq) includes blocker_idx. 
-            // RayAttacks[blocker_idx] is the tail.
-            // ray ^ tail removes the tail, keeping the segment from sq to blocker_idx (inclusive).
-            return ray & ~RayAttacks[blocker_idx][dir];
-        }
-        return ray;
     }
 
     // Used for PEXT table generation
@@ -342,36 +291,6 @@ void Bitboards::init() {
                 }
             }
         }
-    }
-}
-
-Bitboard get_rook_attacks(Square sq, const Bitboard& blockers) {
-    if constexpr (HasPext) {
-        const PextEntry& h = kRookHorizPext[sq];
-        const PextEntry& v = kRookVertPext[sq];
-        return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h.mask)] |
-               g_RookVertAttacksRaw[v.offset + pext_256(blockers, v.mask)];
-    } else {
-        // Fallback: Simple Ray Casting using bitboards
-        // Horizontal: East + West
-        // Vertical: North + South
-        return get_ray_attack(sq, D_E, blockers) | get_ray_attack(sq, D_W, blockers) |
-               get_ray_attack(sq, D_N, blockers) | get_ray_attack(sq, D_S, blockers);
-    }
-}
-
-Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
-    if constexpr (HasPext) {
-        const PextEntry& d = kBishopDiagPext[sq];
-        const PextEntry& a = kBishopAntiDiagPext[sq];
-        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d.mask)] |
-               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a.mask)];
-    } else {
-        // Fallback: Simple Ray Casting using bitboards
-        // Diag: NE + SW
-        // AntiDiag: NW + SE
-        return get_ray_attack(sq, D_NE, blockers) | get_ray_attack(sq, D_SW, blockers) |
-               get_ray_attack(sq, D_NW, blockers) | get_ray_attack(sq, D_SE, blockers);
     }
 }
 
