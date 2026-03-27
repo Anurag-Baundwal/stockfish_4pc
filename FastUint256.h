@@ -50,7 +50,7 @@ namespace my_math {
 // Test)
 struct FastUint256 {
   // Limbs are stored little-endian: limbs[0] is least significant
-  std::array<uint64_t, 4> limbs;
+  alignas(32) std::array<uint64_t, 4> limbs;
 
   // --- Constructors ---
   constexpr FastUint256() : limbs{} {} // Zero initialization
@@ -150,6 +150,50 @@ struct FastUint256 {
   static constexpr FastUint256 zero() { return FastUint256(); }
 
   // --- Bitwise Operators ---
+#if defined(__AVX2__)
+  FastUint256 operator&(const FastUint256 &other) const {
+    FastUint256 result;
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_and_si256(a, b));
+    return result;
+  }
+  FastUint256 operator|(const FastUint256 &other) const {
+    FastUint256 result;
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_or_si256(a, b));
+    return result;
+  }
+  FastUint256 operator^(const FastUint256 &other) const {
+    FastUint256 result;
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_xor_si256(a, b));
+    return result;
+  }
+  FastUint256 operator~() const {
+    FastUint256 result;
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i ones = _mm256_set1_epi32(-1);
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_xor_si256(a, ones));
+    return result;
+  }
+
+  FastUint256 &operator&=(const FastUint256 &other) { *this = *this & other; return *this; }
+  FastUint256 &operator|=(const FastUint256 &other) { *this = *this | other; return *this; }
+  FastUint256 &operator^=(const FastUint256 &other) { *this = *this ^ other; return *this; }
+
+  bool operator==(const FastUint256 &other) const {
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
+    __m256i cmp = _mm256_cmpeq_epi64(a, b);
+    return _mm256_movemask_epi8(cmp) == 0xFFFFFFFF; // All 32 bytes match
+  }
+  bool operator!=(const FastUint256 &other) const { return !(*this == other); }
+
+#else
+  // --- Portable Fallbacks (Used for constexpr or non-AVX2) ---
   constexpr FastUint256 operator&(const FastUint256 &other) const {
     return FastUint256(limbs[0] & other.limbs[0], limbs[1] & other.limbs[1],
                        limbs[2] & other.limbs[2], limbs[3] & other.limbs[3]);
@@ -162,24 +206,20 @@ struct FastUint256 {
     return FastUint256(limbs[0] ^ other.limbs[0], limbs[1] ^ other.limbs[1],
                        limbs[2] ^ other.limbs[2], limbs[3] ^ other.limbs[3]);
   }
-  // Careful: Bitwise NOT on fixed-width integer means flipping all bits *up to*
-  // 256
   constexpr FastUint256 operator~() const {
     return FastUint256(~limbs[0], ~limbs[1], ~limbs[2], ~limbs[3]);
   }
 
-  constexpr FastUint256 &operator&=(const FastUint256 &other) {
-    *this = *this & other;
-    return *this;
+  constexpr FastUint256 &operator&=(const FastUint256 &other) { *this = *this & other; return *this; }
+  constexpr FastUint256 &operator|=(const FastUint256 &other) { *this = *this | other; return *this; }
+  constexpr FastUint256 &operator^=(const FastUint256 &other) { *this = *this ^ other; return *this; }
+
+  constexpr bool operator==(const FastUint256 &other) const {
+    return limbs[3] == other.limbs[3] && limbs[2] == other.limbs[2] &&
+           limbs[1] == other.limbs[1] && limbs[0] == other.limbs[0];
   }
-  constexpr FastUint256 &operator|=(const FastUint256 &other) {
-    *this = *this | other;
-    return *this;
-  }
-  constexpr FastUint256 &operator^=(const FastUint256 &other) {
-    *this = *this ^ other;
-    return *this;
-  }
+  constexpr bool operator!=(const FastUint256 &other) const { return !(*this == other); }
+#endif
 
   // --- Shift Operators ---
   FastUint256 operator<<(size_t shift) const {
@@ -308,14 +348,6 @@ struct FastUint256 {
   }
 
   // --- Comparison Operators ---
-  constexpr bool operator==(const FastUint256 &other) const {
-    // Use manual loop for C++17 constexpr compatibility
-    return limbs[3] == other.limbs[3] && limbs[2] == other.limbs[2] &&
-           limbs[1] == other.limbs[1] && limbs[0] == other.limbs[0];
-  }
-  constexpr bool operator!=(const FastUint256 &other) const {
-    return !(*this == other);
-  }
   constexpr bool operator<(const FastUint256 &other) const {
     // Compare from most significant limb
     for (int i = 3; i >= 0; --i) {
