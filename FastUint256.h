@@ -188,7 +188,7 @@ struct FastUint256 {
     __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
     __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
     __m256i cmp = _mm256_cmpeq_epi64(a, b);
-    return _mm256_movemask_epi8(cmp) == 0xFFFFFFFF; // All 32 bytes match
+    return _mm256_movemask_epi8(cmp) == -1; // All 32 bytes match
   }
   bool operator!=(const FastUint256 &other) const { return !(*this == other); }
 
@@ -290,8 +290,6 @@ struct FastUint256 {
       }
     } else {
 #if FASTUINT_HAS_UINT128 // Use 128-bit integers if available
-      uint64_t carry =
-          0; // Bits shifted in from the left (more significant limb)
       const size_t carry_shift = 64 - bit_shift;
       // Iterate from most significant limb downwards
       for (int i = 3; i >= (int)limb_shift; --i) {
@@ -791,7 +789,6 @@ struct FastUint256 {
 
   // Count leading zeros (from MSB)
   int clz() const {
-    int count = 0;
 #if FASTUINT_HAS_GCC_CLANG_INTRINSICS && defined(__LZCNT__) // Use lzcnt if available
     if (limbs[3]) return __builtin_clzll(limbs[3]);
     if (limbs[2]) return 64 + __builtin_clzll(limbs[2]);

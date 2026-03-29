@@ -312,6 +312,8 @@ Move* generate(const Position& pos, Move* moveList) {
         case BLUE: GEN_CASE(BLUE);
         case YELLOW: GEN_CASE(YELLOW);
         case GREEN: GEN_CASE(GREEN);
+        case COLOR_NB: break;
+        default: break;
     }
     return moveList;
 }

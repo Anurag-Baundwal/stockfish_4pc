@@ -29,10 +29,6 @@ namespace {
     // We use a custom mapping for 4PC internal debugging/FEN if needed, 
     // though the set() function handles the explicit FEN format.
 
-    // Initializer for bitboards logic
-    // Pawn push directions
-    constexpr Direction PushDirs[COLOR_NB] = { NORTH, EAST, SOUTH, WEST };
-
     // Console Formatting Constants
     const std::string ANSI_RESET_BB   = "\033[0m";
     const std::string ANSI_RED_BB     = "\033[31m";
@@ -192,8 +188,8 @@ void Position::init() {
 
 Position& Position::set(const std::string& fenStr, StateInfo* si) {
     // Reset position
-    std::memset(this, 0, sizeof(Position));
-    std::memset(si, 0, sizeof(StateInfo));
+    std::memset(static_cast<void*>(this), 0, sizeof(Position));
+    std::memset(static_cast<void*>(si), 0, sizeof(StateInfo));
     st = si;
     
     for (int i = 0; i < CASTLING_RIGHT_NB; ++i) castlingRookSquare[i] = SQ_NONE;
@@ -472,7 +468,7 @@ bool Position::pos_is_ok() const {
     if (Fast) return true;
 
     StateInfo tempSt;
-    std::memset(&tempSt, 0, sizeof(StateInfo));
+    std::memset(static_cast<void*>(&tempSt), 0, sizeof(StateInfo));
 
     // Copy the manual state fields set_state() expects
     tempSt.castlingRights = st->castlingRights;
@@ -596,9 +592,8 @@ void Position::update_slider_blockers(Color c) const {
 //  Move Execution
 // ----------------------------------------------------------------------------
 
-void Position::do_move(Move m, StateInfo& newSt) {
-    
-    std::memcpy(&newSt, st, offsetof(StateInfo, checkersBB));
+void Position::do_move(Move m, StateInfo& newSt) {    
+    std::memcpy(static_cast<void*>(&newSt), static_cast<const void*>(st), offsetof(StateInfo, checkersBB));
     newSt.previous = st;
     st = &newSt;
 
