@@ -99,12 +99,26 @@ namespace {
     // PEXT Table Generation
     void GeneratePextTablesForSquare(int sq, RayDirection d1, RayDirection d2, PextEntry& pext_entry, std::vector<Bitboard>& global_attack_table, uint32_t& current_offset) {
         if (!(LegalSquaresBB & square_bb(Square(sq)))) {
-            pext_entry = {Bitboard::zero(), 0};
+            std::memset(&pext_entry, 0, sizeof(PextEntry));
             return;
         }
+        
         Bitboard mask = get_attack_mask(sq, d1, d2);
-        pext_entry.mask = mask;
-        int bits = popcount(mask);
+        
+        pext_entry.mask[0] = mask.limbs[0];
+        pext_entry.mask[1] = mask.limbs[1];
+        pext_entry.mask[2] = mask.limbs[2];
+        pext_entry.mask[3] = mask.limbs[3];
+
+        // Precalculate the cumulative popcounts for the shifts
+        int c0 = __builtin_popcountll(mask.limbs[0]);
+        int c1 = __builtin_popcountll(mask.limbs[1]);
+        int c2 = __builtin_popcountll(mask.limbs[2]);
+        pext_entry.shift[0] = c0;
+        pext_entry.shift[1] = c0 + c1;
+        pext_entry.shift[2] = c0 + c1 + c2;
+
+        int bits = c0 + c1 + c2 + __builtin_popcountll(mask.limbs[3]);
         uint64_t num_configs = 1ULL << bits;
         
         pext_entry.offset = current_offset;
