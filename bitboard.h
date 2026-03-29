@@ -215,8 +215,9 @@ inline Bitboard shift(const Bitboard& b) {
 //  Attacks & Magic / PEXT Data Structures
 // ----------------------------------------
 struct PextEntry {
-    Bitboard mask;
+    uint64_t mask[4];
     uint32_t offset;
+    uint8_t shift[3]; // Precalculated shift offsets
 };
 
 extern PextEntry kRookHorizPext[SQUARE_NB];
@@ -239,16 +240,12 @@ extern Bitboard RayAttacks[SQUARE_NB][8];
 // Helper: 256-bit PEXT simulation using AVX2 64-bit PEXT (_pext_u64).
 // Requires -mbmi2. This is used in the attack lookup hot-path if HasPext 
 // is enabled. It iterates limbs but is faster than fallback raycasting.
-inline uint64_t pext_256(const Bitboard& source, const Bitboard& mask) {
-    uint64_t result = 0;
-    int current_shift = 0;
-    for (int i = 0; i < 4; ++i) {
-        uint64_t extracted = pext(source.limbs[i], mask.limbs[i]);
-        result |= (extracted << current_shift);
-        // Relying on compiler builtin for speed since this is guaranteed exactly 64-bit uint
-        current_shift += __builtin_popcountll(mask.limbs[i]);
-    }
-    return result;
+inline uint64_t pext_256(const Bitboard& source, const PextEntry& entry) {
+    uint64_t res = pext(source.limbs[0], entry.mask[0]);
+    res |= pext(source.limbs[1], entry.mask[1]) << entry.shift[0];
+    res |= pext(source.limbs[2], entry.mask[2]) << entry.shift[1];
+    res |= pext(source.limbs[3], entry.mask[3]) << entry.shift[2];
+    return res;
 }
 
 // Core Ray Casting Logic.
@@ -287,12 +284,9 @@ inline Bitboard get_rook_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
         const PextEntry& h = kRookHorizPext[sq];
         const PextEntry& v = kRookVertPext[sq];
-        return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h.mask)] |
-               g_RookVertAttacksRaw[v.offset + pext_256(blockers, v.mask)];
+        return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h)] |
+               g_RookVertAttacksRaw[v.offset + pext_256(blockers, v)];
     } else {
-        // Fallback: Simple Ray Casting using bitboards
-        // Horizontal: East + West
-        // Vertical: North + South
         return get_ray_attack(sq, D_E, blockers) | get_ray_attack(sq, D_W, blockers) |
                get_ray_attack(sq, D_N, blockers) | get_ray_attack(sq, D_S, blockers);
     }
@@ -302,12 +296,9 @@ inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
         const PextEntry& d = kBishopDiagPext[sq];
         const PextEntry& a = kBishopAntiDiagPext[sq];
-        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d.mask)] |
-               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a.mask)];
+        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d)] |
+               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a)];
     } else {
-        // Fallback: Simple Ray Casting using bitboards
-        // Diag: NE + SW
-        // AntiDiag: NW + SE
         return get_ray_attack(sq, D_NE, blockers) | get_ray_attack(sq, D_SW, blockers) |
                get_ray_attack(sq, D_NW, blockers) | get_ray_attack(sq, D_SE, blockers);
     }
