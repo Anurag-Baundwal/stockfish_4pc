@@ -150,50 +150,6 @@ struct FastUint256 {
   static constexpr FastUint256 zero() { return FastUint256(); }
 
   // --- Bitwise Operators ---
-#if defined(__AVX2__)
-  FastUint256 operator&(const FastUint256 &other) const {
-    FastUint256 result;
-    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
-    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
-    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_and_si256(a, b));
-    return result;
-  }
-  FastUint256 operator|(const FastUint256 &other) const {
-    FastUint256 result;
-    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
-    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
-    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_or_si256(a, b));
-    return result;
-  }
-  FastUint256 operator^(const FastUint256 &other) const {
-    FastUint256 result;
-    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
-    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
-    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_xor_si256(a, b));
-    return result;
-  }
-  FastUint256 operator~() const {
-    FastUint256 result;
-    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
-    __m256i ones = _mm256_set1_epi32(-1);
-    _mm256_storeu_si256(reinterpret_cast<__m256i*>(result.limbs.data()), _mm256_xor_si256(a, ones));
-    return result;
-  }
-
-  FastUint256 &operator&=(const FastUint256 &other) { *this = *this & other; return *this; }
-  FastUint256 &operator|=(const FastUint256 &other) { *this = *this | other; return *this; }
-  FastUint256 &operator^=(const FastUint256 &other) { *this = *this ^ other; return *this; }
-
-  bool operator==(const FastUint256 &other) const {
-    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
-    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
-    __m256i cmp = _mm256_cmpeq_epi64(a, b);
-    return _mm256_movemask_epi8(cmp) == -1; // All 32 bytes match
-  }
-  bool operator!=(const FastUint256 &other) const { return !(*this == other); }
-
-#else
-  // --- Portable Fallbacks (Used for constexpr or non-AVX2) ---
   constexpr FastUint256 operator&(const FastUint256 &other) const {
     return FastUint256(limbs[0] & other.limbs[0], limbs[1] & other.limbs[1],
                        limbs[2] & other.limbs[2], limbs[3] & other.limbs[3]);
@@ -215,11 +171,10 @@ struct FastUint256 {
   constexpr FastUint256 &operator^=(const FastUint256 &other) { *this = *this ^ other; return *this; }
 
   constexpr bool operator==(const FastUint256 &other) const {
-    return limbs[3] == other.limbs[3] && limbs[2] == other.limbs[2] &&
-           limbs[1] == other.limbs[1] && limbs[0] == other.limbs[0];
+    return limbs[0] == other.limbs[0] && limbs[1] == other.limbs[1] &&
+           limbs[2] == other.limbs[2] && limbs[3] == other.limbs[3];
   }
   constexpr bool operator!=(const FastUint256 &other) const { return !(*this == other); }
-#endif
 
   // --- Shift Operators ---
   FastUint256 operator<<(size_t shift) const {
@@ -366,7 +321,7 @@ struct FastUint256 {
 
   // Explicit bool conversion checks if non-zero
   constexpr explicit operator bool() const {
-    return limbs[0] != 0 || limbs[1] != 0 || limbs[2] != 0 || limbs[3] != 0;
+    return (limbs[0] | limbs[1] | limbs[2] | limbs[3]) != 0;
   }
 
   // --- Arithmetic Operators ---
@@ -638,8 +593,6 @@ struct FastUint256 {
     //   uint128_t p00 = (uint128_t)limbs[0] * other.limbs[0];
     //   current_limb_sum += (uint64_t)p00;       // Sum = 0 + lo(p00)
     //   product_high_parts_sum += (p00 >> 64); // HighPartsSum = 0 + hi(p00)
-    //   result.limbs[0] = (uint64_t)current_limb_sum; // R[0] = lo(p00)
-    //   current_limb_sum = (current_limb_sum >> 64) + product_high_parts_sum; // C_out(0) = (lo(p00)>>64) + hi(p00) = 0 + hi(p00)
     // Shortcut: Directly calculate R[0] and C_out(0) for the i=0 case.
     uint128_t p00 = (uint128_t)limbs[0] * other.limbs[0];
     result.limbs[0] = (uint64_t)p00;          // R[0] = lo(p00)
@@ -753,7 +706,7 @@ struct FastUint256 {
 
   // --- Utility Functions ---
   constexpr bool is_zero() const {
-    return limbs[0] == 0 && limbs[1] == 0 && limbs[2] == 0 && limbs[3] == 0;
+    return (limbs[0] | limbs[1] | limbs[2] | limbs[3]) == 0;
   }
 
   // Popcount (number of set bits)
