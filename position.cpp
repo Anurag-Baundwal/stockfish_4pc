@@ -980,10 +980,18 @@ bool Position::gives_check(Move m) const {
                 occ.clear_bit(victimSq);
                 occ.set_bit(to);
 
-                Bitboard snipers = pieces(team_of(sideToMove)) & (pieces(ROOK) | pieces(BISHOP) | pieces(QUEEN));
+                Bitboard teamPieces = pieces(team_of(sideToMove));
+                Bitboard rookQueens = teamPieces & (pieces(ROOK) | pieces(QUEEN));
+                Bitboard bishopQueens = teamPieces & (pieces(BISHOP) | pieces(QUEEN));
 
-                if (k1 != SQ_NONE && (attacks_bb<QUEEN>(k1, occ) & snipers).operator bool()) return true;
-                if (k2 != SQ_NONE && (attacks_bb<QUEEN>(k2, occ) & snipers).operator bool()) return true;
+                if (k1 != SQ_NONE) {
+                    if ((attacks_bb<ROOK>(k1, occ) & rookQueens).operator bool() ||
+                        (attacks_bb<BISHOP>(k1, occ) & bishopQueens).operator bool()) return true;
+                }
+                if (k2 != SQ_NONE) {
+                    if ((attacks_bb<ROOK>(k2, occ) & rookQueens).operator bool() ||
+                        (attacks_bb<BISHOP>(k2, occ) & bishopQueens).operator bool()) return true;
+                }
             }
             return false;
         }
