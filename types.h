@@ -405,6 +405,14 @@ inline std::ostream& operator<<(std::ostream& os, Move m) {
     return os;
 }
 
+template<typename T, typename... Ts>
+struct is_all_same {
+    static constexpr bool value = (std::is_same_v<T, Ts> && ...); // C++17 Fold expression
+};
+
+template<typename... Ts>
+constexpr auto is_all_same_v = is_all_same<Ts...>::value;
+
 } // namespace Stockfish
 
 #endif // TYPES_H_INCLUDED

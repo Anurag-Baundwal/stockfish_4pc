@@ -64,10 +64,12 @@ class Position {
 
     // Position representation
     Bitboard pieces() const;
-    Bitboard pieces(PieceType pt) const;
+    template<typename... PieceTypes>
+    Bitboard pieces(PieceTypes... pts) const;
     Bitboard pieces(Color c) const;
-    Bitboard pieces(Color c, PieceType pt) const;
-    Bitboard pieces(Team t) const; 
+    template<typename... PieceTypes>
+    Bitboard pieces(Color c, PieceTypes... pts) const;
+    Bitboard pieces(Team t) const;
     
     Piece piece_on(Square s) const;
     bool empty(Square s) const;
@@ -165,9 +167,17 @@ inline Piece Position::piece_on(Square s) const { return board[s]; }
 inline bool Position::empty(Square s) const { return board[s] == NO_PIECE; }
 
 inline Bitboard Position::pieces() const { return byTypeBB[ALL_PIECES]; }
-inline Bitboard Position::pieces(PieceType pt) const { return byTypeBB[pt]; }
+template<typename... PieceTypes>
+inline Bitboard Position::pieces(PieceTypes... pts) const {
+    static_assert(is_all_same_v<PieceType, PieceTypes...>, "Wrong types passed to pieces()");
+    return (byTypeBB[pts] | ...);
+}
 inline Bitboard Position::pieces(Color c) const { return byColorBB[c]; }
-inline Bitboard Position::pieces(Color c, PieceType pt) const { return byColorBB[c] & byTypeBB[pt]; }
+template<typename... PieceTypes>
+inline Bitboard Position::pieces(Color c, PieceTypes... pts) const {
+    static_assert(is_all_same_v<PieceType, PieceTypes...>, "Wrong types passed to pieces()");
+    return pieces(c) & pieces(pts...);
+}
 inline Bitboard Position::pieces(Team t) const {
     if (t == TEAM_RED_YELLOW) return pieces(RED) | pieces(YELLOW);
     return pieces(BLUE) | pieces(GREEN);
@@ -211,8 +221,8 @@ inline int Position::rule50_count() const { return st->rule50; }
 inline Bitboard Position::attackers_to(Square s) const { return attackers_to(s, pieces()); }
 
 inline Bitboard Position::attackers_to(Square s, const Bitboard& occupied) const {
-    return (attacks_bb<ROOK>(s, occupied) & (pieces(ROOK) | pieces(QUEEN)))
-         | (attacks_bb<BISHOP>(s, occupied) & (pieces(BISHOP) | pieces(QUEEN)))
+    return (attacks_bb<ROOK>(s, occupied) & pieces(ROOK, QUEEN))
+         | (attacks_bb<BISHOP>(s, occupied) & pieces(BISHOP, QUEEN))
          | (PawnAttacks[YELLOW][s] & pieces(RED, PAWN))
          | (PawnAttacks[GREEN][s]  & pieces(BLUE, PAWN))
          | (PawnAttacks[RED][s]    & pieces(YELLOW, PAWN))
@@ -224,8 +234,8 @@ inline Bitboard Position::attackers_to(Square s, const Bitboard& occupied) const
 inline bool Position::attackers_to_exist(Square s, const Bitboard& occupied, Team t) const {
     Bitboard teamPieces = pieces(t);
 
-    return (attacks_bb<ROOK>(s, occupied) & teamPieces & (pieces(ROOK) | pieces(QUEEN)))
-        || (attacks_bb<BISHOP>(s, occupied) & teamPieces & (pieces(BISHOP) | pieces(QUEEN)))
+    return (attacks_bb<ROOK>(s, occupied) & teamPieces & pieces(ROOK, QUEEN))
+        || (attacks_bb<BISHOP>(s, occupied) & teamPieces & pieces(BISHOP, QUEEN))
         || (PawnAttacks[YELLOW][s] & teamPieces & pieces(RED, PAWN))
         || (PawnAttacks[GREEN][s]  & teamPieces & pieces(BLUE, PAWN))
         || (PawnAttacks[RED][s]    & teamPieces & pieces(YELLOW, PAWN))

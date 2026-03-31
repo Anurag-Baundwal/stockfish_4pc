@@ -604,8 +604,8 @@ void Position::update_slider_blockers(Color c) const {
     Square ksq = square<KING>(c);
     Bitboard occupied = pieces();
     
-    Bitboard snipers = ((PseudoAttacks[ROOK][ksq] & (pieces(ROOK) | pieces(QUEEN))) |
-                        (PseudoAttacks[BISHOP][ksq] & (pieces(BISHOP) | pieces(QUEEN)))) 
+    Bitboard snipers = ((PseudoAttacks[ROOK][ksq] & pieces(ROOK, QUEEN)) |
+                        (PseudoAttacks[BISHOP][ksq] & pieces(BISHOP, QUEEN))) 
                        & pieces(~team_of(c));
     
     while (snipers) {
@@ -981,8 +981,8 @@ bool Position::gives_check(Move m) const {
                 occ.set_bit(to);
 
                 Bitboard teamPieces = pieces(team_of(sideToMove));
-                Bitboard rookQueens = teamPieces & (pieces(ROOK) | pieces(QUEEN));
-                Bitboard bishopQueens = teamPieces & (pieces(BISHOP) | pieces(QUEEN));
+                Bitboard rookQueens = teamPieces & pieces(ROOK, QUEEN);
+                Bitboard bishopQueens = teamPieces & pieces(BISHOP, QUEEN);
 
                 if (k1 != SQ_NONE) {
                     if ((attacks_bb<ROOK>(k1, occ) & rookQueens).operator bool() ||
