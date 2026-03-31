@@ -45,6 +45,8 @@ struct StateInfo {
     Bitboard blockersForKing[COLOR_NB];
     Bitboard pinners[COLOR_NB];
     
+    Bitboard checkSquares[PIECE_TYPE_NB];
+    
     Piece capturedPiece;
 };
 
@@ -83,6 +85,7 @@ class Position {
     Bitboard checkers() const;
     Bitboard blockers_for_king(Color c) const;
     Bitboard pinners(Color c) const;
+    Bitboard check_squares(PieceType pt) const;
 
     // Attacks
     Bitboard attackers_to(Square s) const;
@@ -129,6 +132,7 @@ class Position {
     void set_castling_right(Color c, Square rfrom, bool is_kingside);
     Key  compute_material_key() const;
     void set_state() const;
+    void set_check_info() const;
     void compute_keys();
 
     // Move application helpers
@@ -192,6 +196,7 @@ inline Square Position::castling_rook_square(CastlingRights cr) const { return c
 inline Bitboard Position::checkers() const { return st->checkersBB; }
 inline Bitboard Position::blockers_for_king(Color c) const { return st->blockersForKing[c]; }
 inline Bitboard Position::pinners(Color c) const { return st->pinners[c]; }
+inline Bitboard Position::check_squares(PieceType pt) const { return st->checkSquares[pt]; }
 
 inline Key Position::key() const { return st->key; }
 inline Key Position::material_key() const { return st->materialKey; }

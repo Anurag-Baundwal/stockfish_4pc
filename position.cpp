@@ -435,6 +435,41 @@ void Position::set_castling_right(Color c, Square rfrom, bool is_kingside) {
     }
 }
 
+void Position::set_check_info() const {
+    for (int c = 0; c < COLOR_NB; ++c) {
+        update_slider_blockers(Color(c));
+    }
+
+    Color us = sideToMove;
+    Team enemies = ~team_of(us);
+    Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+    Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+    Square k1 = (count<KING>(e1) == 1) ? square<KING>(e1) : SQ_NONE;
+    Square k2 = (count<KING>(e2) == 1) ? square<KING>(e2) : SQ_NONE;
+
+    auto get_attacks = [&](PieceType pt) {
+        Bitboard b = Bitboard::zero();
+        if (k1 != SQ_NONE) {
+            // Reversing the pawn direction perfectly maps to the enemy + 2 color index
+            if (pt == PAWN) b |= PawnAttacks[Color((us + 2) % 4)][k1];
+            else b |= attacks_bb(pt, k1, pieces());
+        }
+        if (k2 != SQ_NONE) {
+            if (pt == PAWN) b |= PawnAttacks[Color((us + 2) % 4)][k2];
+            else b |= attacks_bb(pt, k2, pieces());
+        }
+        return b;
+    };
+
+    st->checkSquares[PAWN]   = get_attacks(PAWN);
+    st->checkSquares[KNIGHT] = get_attacks(KNIGHT);
+    st->checkSquares[BISHOP] = get_attacks(BISHOP);
+    st->checkSquares[ROOK]   = get_attacks(ROOK);
+    st->checkSquares[QUEEN]  = st->checkSquares[BISHOP] | st->checkSquares[ROOK];
+    st->checkSquares[KING]   = Bitboard::zero();
+}
+
 bool Position::pos_is_ok() const {
     // Basic King Sanity for 4PC
     for (int c = 0; c < COLOR_NB; ++c) {
@@ -549,26 +584,24 @@ void Position::set_state() const {
         }
     }
 
-    // 5. Update Pins/Checkers for the current player
-    for (int c = 0; c < COLOR_NB; ++c) {
-        st->blockersForKing[c] = Bitboard::zero();
-        st->pinners[c] = Bitboard::zero();
-    }
-
+    // 5. Update Checkers and Check Info
     if (count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-        const_cast<Position*>(this)->update_slider_blockers(sideToMove);
+    } else {
+        st->checkersBB = Bitboard::zero();
     }
+
+    set_check_info();
 }
 
 // Helper to calculate pinners/blockers
 void Position::update_slider_blockers(Color c) const {
-    if (count<KING>(c) != 1) return;
-    
-    Square ksq = square<KING>(c);
     st->blockersForKing[c] = Bitboard::zero();
     st->pinners[c] = Bitboard::zero(); 
 
+    if (count<KING>(c) != 1) return;
+    
+    Square ksq = square<KING>(c);
     Bitboard occupied = pieces();
     
     Bitboard snipers = ((PseudoAttacks[ROOK][ksq] & (pieces(ROOK) | pieces(QUEEN))) |
@@ -580,8 +613,12 @@ void Position::update_slider_blockers(Color c) const {
         Bitboard b = between_bb(ksq, sniperSq) & occupied;
         
         if (b.popcount() == 1) {
+            // Record ALL blocking pieces (regardless of color) so we can catch 
+            // any piece causing a discovered check when moved.
+            st->blockersForKing[c] |= b;
+            
+            // Only add to pinners if the blocked piece belongs to the king's color
             if (b & pieces(c)) {
-                st->blockersForKing[c] |= b;
                 st->pinners[c].set_bit(sniperSq);
             }
         }
@@ -760,18 +797,7 @@ void Position::do_move(Move m, StateInfo& newSt) {
         st->checkersBB = Bitboard::zero();
     }
 
-    // --- Pin & Blocker Calculation ---
-    // To maintain high MNPS, we only calculate pins for the current player.
-    // Off-turn pins are simply zeroed out to prevent reading garbage memory.
-    // We will calculate them lazily inside the Evaluation function later.
-    for (int c = 0; c < COLOR_NB; ++c) {
-        st->blockersForKing[c] = Bitboard::zero();
-        st->pinners[c] = Bitboard::zero();
-    }
-    
-    if (count<KING>(sideToMove) == 1) {
-        update_slider_blockers(sideToMove);
-    }
+    set_check_info();
 
     // Calculate the repetition info for 4-Player Chess
     st->repetition = 0;
@@ -879,10 +905,11 @@ void Position::do_null_move(StateInfo& newSt) {
     
     if (count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
-        update_slider_blockers(sideToMove);
     } else {
         st->checkersBB = Bitboard::zero();
     }
+
+    set_check_info();
 
     st->repetition = 0;
 
@@ -908,52 +935,65 @@ bool Position::gives_check(Move m) const {
     Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
     Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
     
-    // Check if enemy kings are even on the board
     Square k1 = (count<KING>(e1) == 1) ? square<KING>(e1) : SQ_NONE;
     Square k2 = (count<KING>(e2) == 1) ? square<KING>(e2) : SQ_NONE;
     
     if (k1 == SQ_NONE && k2 == SQ_NONE) return false;
 
-    Bitboard occ = pieces();
-    occ.clear_bit(from);
-    occ.set_bit(to);
-    
-    Square victimSq = SQ_NONE;
-    if (m.type_of() == EN_PASSANT) {
-        for(int c=0; c<COLOR_NB; ++c) {
-            if (st->epSquares[c] == to) {
-               victimSq = Square(to + pawn_push(Color(c)));
-               occ.clear_bit(victimSq);
-               break; 
+    // 1. Direct Check
+    if (m.type_of() != PROMOTION) {
+        if (check_squares(type_of(pc)).test(to)) return true;
+    }
+
+    // 2. Discovered Check
+    if (st->blockersForKing[e1].test(from)) {
+        if (!line_bb(k1, to).test(from) || m.type_of() == CASTLING) return true;
+    }
+    if (st->blockersForKing[e2].test(from)) {
+        if (!line_bb(k2, to).test(from) || m.type_of() == CASTLING) return true;
+    }
+
+    switch (m.type_of()) {
+        case NORMAL:
+            return false;
+
+        case PROMOTION: {
+            Bitboard occ = pieces();
+            occ.clear_bit(from);
+            Bitboard att = attacks_bb(m.promotion_type(), to, occ);
+            if (k1 != SQ_NONE && att.test(k1)) return true;
+            if (k2 != SQ_NONE && att.test(k2)) return true;
+            return false;
+        }
+
+        case EN_PASSANT: {
+            Square victimSq = SQ_NONE;
+            for (int c = 0; c < COLOR_NB; ++c) {
+                if (st->epSquares[c] == to) {
+                   victimSq = Square(to + pawn_push(Color(c)));
+                   break; 
+                }
             }
+            if (victimSq != SQ_NONE) {
+                Bitboard occ = pieces();
+                occ.clear_bit(from);
+                occ.clear_bit(victimSq);
+                occ.set_bit(to);
+
+                Bitboard snipers = pieces(team_of(sideToMove)) & (pieces(ROOK) | pieces(BISHOP) | pieces(QUEEN));
+
+                if (k1 != SQ_NONE && (attacks_bb<QUEEN>(k1, occ) & snipers).operator bool()) return true;
+                if (k2 != SQ_NONE && (attacks_bb<QUEEN>(k2, occ) & snipers).operator bool()) return true;
+            }
+            return false;
+        }
+
+        case CASTLING: {
+            Square rto = Square((from + to) / 2);
+            if (check_squares(ROOK).test(rto)) return true;
+            return false;
         }
     }
-    
-    // 1. Direct Check
-    PieceType pt = (m.type_of() == PROMOTION) ? m.promotion_type() : type_of(pc);
-    Bitboard att = attacks_bb(pt, to, occ);
-    
-    if (k1 != SQ_NONE && att.test(k1)) return true;
-    if (k2 != SQ_NONE && att.test(k2)) return true;
-    
-    // 2. Discovered Check
-    auto is_discovery = [&](Square k) {
-        if (k == SQ_NONE) return false;
-        Bitboard snipers = pieces(team_of(sideToMove)) & (pieces(ROOK) | pieces(BISHOP) | pieces(QUEEN));
-        
-        bool from_aligned = !line_bb(k, from).is_zero();
-        bool victim_aligned = (victimSq != SQ_NONE) && !line_bb(k, victimSq).is_zero();
-        
-        // If neither the moved piece nor the EP victim were inline with the king, no discovery.
-        if (!from_aligned && !victim_aligned) return false;
-        
-        if ((attacks_bb<QUEEN>(k, occ) & snipers).operator bool()) return true;
-        return false;
-    };
-    
-    if (is_discovery(k1)) return true;
-    if (is_discovery(k2)) return true;
-    
     return false;
 }
 
