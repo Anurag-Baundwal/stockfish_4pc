@@ -923,6 +923,145 @@ void Position::undo_null_move() {
 }
 
 // ----------------------------------------------------------------------------
+//  Static Exchange Evaluation
+// ----------------------------------------------------------------------------
+
+// Tests if the SEE (Static Exchange Evaluation)
+// value of move is greater or equal to the given threshold. We'll use an
+// algorithm similar to alpha-beta pruning with a null window.
+bool Position::see_ge(Move m, int threshold) const {
+    assert(m.is_ok());
+
+    // Only deal with normal moves, assume others pass a simple SEE
+    if (m.type_of() != NORMAL)
+        return VALUE_ZERO >= threshold;
+
+    Square from   = m.from_sq();
+    Square to     = m.to_sq();
+    Piece  pc     = piece_on(from);
+    Piece  target = piece_on(to);
+
+    // 4PC: Capturing an enemy king wins the game immediately, so it's always a winning exchange.
+    if (target != NO_PIECE && type_of(target) == KING)
+        return true;
+
+    // Initial gain and early exit if the move is winning or safe.
+    int swap = PieceValue[target] - threshold;
+    if (swap < 0)
+        return false;
+
+    swap = PieceValue[pc] - swap;
+    if (swap <= 0)
+        return true;
+
+    // Initialize occupied bitboard and attackers. 'to' is XORed to simulate 
+    // the removal of the captured piece, which may lift pins.
+    Bitboard occupied  = pieces() ^ from ^ to;
+    Bitboard attackers = attackers_to(to, occupied);
+    Color    stm       = color_of(pc);
+    int      res       = 1;
+
+    while (true) {
+        attackers &= occupied;
+
+        bool      found   = false;
+        Color     nextStm = stm;
+        PieceType nextPt  = NO_PIECE_TYPE;
+        Bitboard  nextBb  = 0;
+
+        // 4PC: Locate the next player to recapture in the 4-player turn cycle.
+        // We loop from 1 to 3 (the next 3 players in order).
+        for (int i = 1; i <= 3; ++i) {
+            Color next = Color((stm + i) % 4);
+
+            // Teammates are not allowed to recapture each other's pieces.
+            if (team_of(next) == team_of(stm))
+                continue;
+
+            Bitboard nextAttackers = attackers & pieces(next);
+            if (!nextAttackers)
+                continue;
+
+            // Don't allow pinned pieces to attack as long as there are
+            // pinners on their original square.
+            if (pinners(next) & occupied) {
+                nextAttackers &= ~blockers_for_king(next);
+                if (!nextAttackers)
+                    continue;
+            }
+
+            // Locate the least valuable attacker for this specific opponent.
+            if      ((nextBb = nextAttackers & pieces(PAWN)))   nextPt = PAWN;
+            else if ((nextBb = nextAttackers & pieces(KNIGHT))) nextPt = KNIGHT;
+            else if ((nextBb = nextAttackers & pieces(BISHOP))) nextPt = BISHOP;
+            else if ((nextBb = nextAttackers & pieces(ROOK)))   nextPt = ROOK;
+            else if ((nextBb = nextAttackers & pieces(QUEEN)))  nextPt = QUEEN;
+            else    { nextBb = nextAttackers & pieces(KING);    nextPt = KING; }
+
+            nextStm = next;
+            found   = true;
+
+            // 4PC: Break immediately on the FIRST opponent in the turn cycle who can recapture.
+            // Because turns are interleaved (e.g., Red -> Blue -> Yellow -> Green), Blue cannot 
+            // safely "pass" a recapture to their teammate Green. Yellow gets a turn in between 
+            // and could move the captured piece away or interfere. The threat must be answered immediately.
+            break;
+        }
+
+        // If stm (or their team) has no more attackers then give up: stm loses
+        if (!found)
+            break;
+
+        // Flip turn context for the minimax parity. In 4PC, because teammates don't capture 
+        // each other's pieces, the capture sequence strictly alternates between Team 1 and Team 2.
+        res ^= 1;
+
+        // Locate and remove the next least valuable attacker, and add to
+        // the bitboard 'attackers' any X-ray attackers behind it.
+        if (nextPt == PAWN) {
+            if ((swap = PawnValueMg - swap) < res) break;
+            occupied ^= least_significant_square_bb(nextBb);
+            
+            attackers |= attacks_bb<BISHOP>(to, occupied) & (pieces(BISHOP) | pieces(QUEEN));
+        }
+        else if (nextPt == KNIGHT) {
+            if ((swap = KnightValueMg - swap) < res) break;
+            occupied ^= least_significant_square_bb(nextBb);
+        }
+        else if (nextPt == BISHOP) {
+            if ((swap = BishopValueMg - swap) < res) break;
+            occupied ^= least_significant_square_bb(nextBb);
+            attackers |= attacks_bb<BISHOP>(to, occupied) & (pieces(BISHOP) | pieces(QUEEN));
+        }
+        else if (nextPt == ROOK) {
+            if ((swap = RookValueMg - swap) < res) break;
+            occupied ^= least_significant_square_bb(nextBb);
+            attackers |= attacks_bb<ROOK>(to, occupied) & (pieces(ROOK) | pieces(QUEEN));
+        }
+        else if (nextPt == QUEEN) {
+            swap = QueenValueMg - swap;
+            // implies that the previous recapture was done by a higher rated piece than a Queen (King is excluded)
+            assert(swap >= res);
+            occupied ^= least_significant_square_bb(nextBb);
+            attackers |= (attacks_bb<BISHOP>(to, occupied) & (pieces(BISHOP) | pieces(QUEEN)))
+                       | (attacks_bb<ROOK>(to, occupied) & (pieces(ROOK) | pieces(QUEEN)));
+        }
+        else { // KING
+            // If we "capture" with the king but the opponent team still has attackers,
+            // the king would be moving into check, which is illegal. Reverse the result.
+            if (attackers & pieces(~team_of(nextStm)))
+                return res ^ 1;
+            return res;
+        }
+
+        // Advance to the side that just recaptured.
+        stm = nextStm;
+    }
+
+    return bool(res);
+}
+
+// ----------------------------------------------------------------------------
 //  Legality & Checks
 // ----------------------------------------------------------------------------
 
