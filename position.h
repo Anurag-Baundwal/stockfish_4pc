@@ -23,6 +23,8 @@ struct StateInfo {
     Key key;
     Key pawnKey;
     Key materialKey;
+    Key minorPieceKey;
+    Key nonPawnKey[COLOR_NB];
     Value nonPawnMaterial[COLOR_NB];
     
     int castlingRights;
@@ -87,17 +89,23 @@ class Position {
     Bitboard pinners(Color c) const;
     Bitboard check_squares(PieceType pt) const;
 
-    // Attacks
+    // Attacks to/from a given square
     Bitboard attackers_to(Square s) const;
     Bitboard attackers_to(Square s, const Bitboard& occupied) const;
     bool     attackers_to_exist(Square s, const Bitboard& occupied, Team t) const;
     void     update_slider_blockers(Color c) const;
+    template<PieceType Pt> 
+    Bitboard attacks_by(Color c) const;
 
     // Properties of moves
     bool legal(Move m) const;
     bool pseudo_legal(const Move m) const;
     bool gives_check(Move m) const;
-    
+    bool  capture(Move m) const;
+    bool  capture_stage(Move m) const;
+    Piece moved_piece(Move m) const;
+    Piece captured_piece() const;
+
     // Doing and undoing moves
     void do_move(Move m, StateInfo& newSt);
     void undo_move(Move m);
@@ -111,6 +119,8 @@ class Position {
     Key key() const;
     Key material_key() const;
     Key pawn_key() const;
+    Key minor_piece_key() const;
+    Key non_pawn_key(Color c) const;
 
     // Other properties
     Color side_to_move() const;
@@ -118,6 +128,8 @@ class Position {
     int rule50_count() const;
     bool is_draw(int ply) const;
     bool has_repeated() const;
+    Value non_pawn_material(Color c) const;
+    Value non_pawn_material() const;
 
     // En Passant helpers
     Square ep_square(Color c) const;
@@ -206,6 +218,13 @@ inline Key Position::material_key() const { return st->materialKey; }
 inline Key Position::pawn_key() const { return st->pawnKey; }
 inline int Position::game_ply() const { return gamePly; }
 inline int Position::rule50_count() const { return st->rule50; }
+inline Key Position::minor_piece_key() const { return st->minorPieceKey; }
+inline Key Position::non_pawn_key(Color c) const { return st->nonPawnKey[c]; }
+inline Value Position::non_pawn_material(Color c) const { return st->nonPawnMaterial[c]; }
+inline Value Position::non_pawn_material() const {
+    return st->nonPawnMaterial[RED] + st->nonPawnMaterial[BLUE] + 
+           st->nonPawnMaterial[YELLOW] + st->nonPawnMaterial[GREEN];
+}
 
 // ----------------------------------------------------------------------------
 //  Attacks & Checks
@@ -235,6 +254,23 @@ inline bool Position::attackers_to_exist(Square s, const Bitboard& occupied, Tea
         || (PawnAttacks[BLUE][s]   & teamPieces & pieces(GREEN, PAWN))
         || (attacks_bb<KNIGHT>(s, occupied) & teamPieces & pieces(KNIGHT))
         || (attacks_bb<KING>(s, occupied) & teamPieces & pieces(KING));
+}
+
+template<PieceType Pt>
+inline Bitboard Position::attacks_by(Color c) const {
+    if constexpr (Pt == PAWN) {
+        if (c == RED) return pawn_attacks_bb<RED>(pieces(RED, PAWN));
+        if (c == BLUE) return pawn_attacks_bb<BLUE>(pieces(BLUE, PAWN));
+        if (c == YELLOW) return pawn_attacks_bb<YELLOW>(pieces(YELLOW, PAWN));
+        return pawn_attacks_bb<GREEN>(pieces(GREEN, PAWN));
+    } else {
+        Bitboard threats = Bitboard::zero();
+        Bitboard attackers = pieces(c, Pt);
+        while (attackers) {
+            threats |= attacks_bb<Pt>(pop_lsb(attackers), pieces());
+        }
+        return threats;
+    }
 }
 
 // ----------------------------------------------------------------------------

@@ -100,6 +100,22 @@ enum CastlingRights : int {
 };
 
 // ------------------------------------
+//  Search & Transposition Table
+// ------------------------------------
+
+enum Bound : uint8_t {
+    BOUND_NONE,
+    BOUND_UPPER,
+    BOUND_LOWER,
+    BOUND_EXACT = BOUND_UPPER | BOUND_LOWER
+};
+
+// Depth constants for TT and Quiescence search
+constexpr Depth DEPTH_QS = 0;
+constexpr Depth DEPTH_UNSEARCHED   = -2;
+constexpr Depth DEPTH_ENTRY_OFFSET = -3;
+
+// ------------------------------------
 //  Score / Value (From Stockfish 11 HCE)
 // ------------------------------------
 

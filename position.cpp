@@ -12,14 +12,15 @@
 #include <cmath>
 
 #include "misc.h"
-
+#include "movegen.h"
 namespace Stockfish {
 
 namespace Zobrist {
     Key psq[PIECE_NB][SQUARE_NB];
-    Key enpassant[SQUARE_NB]; // Hash the specific square
+    Key enpassant[SQUARE_NB];
     Key castling[CASTLING_RIGHT_NB];
     Key side[COLOR_NB];
+    Key noPawns;
 }
 
 namespace {
@@ -176,6 +177,8 @@ void Position::init() {
 
     for (int c = 0; c < COLOR_NB; ++c)
         Zobrist::side[c] = rng.rand<Key>();
+
+    Zobrist::noPawns = rng.rand<Key>();
 }
 
 // ----------------------------------------------------------------------------
@@ -549,15 +552,26 @@ Key Position::compute_material_key() const {
 void Position::set_state() const {
     // 1. Reset all incremental state variables
     st->key = 0;
-    st->pawnKey = 0;
-    st->materialKey = 0; 
-    st->checkersBB = Bitboard::zero();
+    st->minorPieceKey = 0;
+    st->materialKey = 0;
+    st->pawnKey = Zobrist::noPawns; 
 
+    // Grouped resets for 4 colors
     for (int c = 0; c < COLOR_NB; ++c) {
+        st->nonPawnKey[c] = 0;
         st->nonPawnMaterial[c] = VALUE_ZERO;
     }
 
-    // 2. Square-dependent Keys (Piece location and Pawn keys)
+    // Identify checkers
+    if (count<KING>(sideToMove) == 1) {
+        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+    } else {
+        st->checkersBB = Bitboard::zero();
+    }
+
+    set_check_info();
+
+    // 2. Square-dependent Keys (Main, Pawn, Minor, and Non-Pawn keys)
     for (int s = 0; s < SQUARE_NB; ++s) {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
@@ -565,12 +579,18 @@ void Position::set_state() const {
 
             if (type_of(pc) == PAWN) {
                 st->pawnKey ^= Zobrist::psq[pc][s];
-            } else if (type_of(pc) != KING) {
-                st->nonPawnMaterial[color_of(pc)] += PieceValue[pc];
+            } else {
+                st->nonPawnKey[color_of(pc)] ^= Zobrist::psq[pc][s];
+                
+                if (type_of(pc) != KING) {
+                    st->nonPawnMaterial[color_of(pc)] += PieceValue[pc];
+                    
+                    if (type_of(pc) <= BISHOP)
+                        st->minorPieceKey ^= Zobrist::psq[pc][s];
+                }
             }
         }
     }
-
     // 3. Count-dependent Key (Material Hash)
     st->materialKey = compute_material_key();
 
@@ -590,8 +610,6 @@ void Position::set_state() const {
     } else {
         st->checkersBB = Bitboard::zero();
     }
-
-    set_check_info();
 }
 
 // Helper to calculate pinners/blockers
@@ -672,6 +690,10 @@ void Position::do_move(Move m, StateInfo& newSt) {
     if (type == CASTLING) {
         move_piece(from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+
+        // The King is a non-pawn piece, so its movement must 
+        // update the nonPawnKey for the current player
+        st->nonPawnKey[us] ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
         
         bool is_ks = false;
         CastlingRights cr_ks = us == RED ? RED_OO : us == BLUE ? BLUE_OO : us == YELLOW ? YELLOW_OO : GREEN_OO;
@@ -696,6 +718,7 @@ void Position::do_move(Move m, StateInfo& newSt) {
         Piece rook = piece_on(rfrom);
         move_piece(rfrom, rto);
         st->key ^= Zobrist::psq[rook][rfrom] ^ Zobrist::psq[rook][rto];
+        st->nonPawnKey[us] ^= Zobrist::psq[rook][rfrom] ^ Zobrist::psq[rook][rto];
     } else {
         // Handle removals first (Captures)
         if (captured != NO_PIECE) {
@@ -705,11 +728,19 @@ void Position::do_move(Move m, StateInfo& newSt) {
             st->key ^= Zobrist::psq[captured][to];
             
             // If the captured piece is a pawn, update pawn hash key, otherwise
-            // update non-pawn material (ignoring Kings to perfectly match set_state).
+            // update non-pawn keys. Note: Kings are included in nonPawnKey for 
+            // hash consistency, but ignored for material and minorPieceKey.
             if (type_of(captured) == PAWN) {
                 st->pawnKey ^= Zobrist::psq[captured][to];
-            } else if (type_of(captured) != KING) {
-                st->nonPawnMaterial[color_of(captured)] -= PieceValue[captured];
+            } else {
+                st->nonPawnKey[color_of(captured)] ^= Zobrist::psq[captured][to];
+
+                if (type_of(captured) != KING) {
+                    st->nonPawnMaterial[color_of(captured)] -= PieceValue[captured];
+
+                    if (type_of(captured) <= BISHOP)
+                        st->minorPieceKey ^= Zobrist::psq[captured][to];
+                }
             }
             
             st->materialKey ^= Zobrist::psq[captured][pieceCount[captured]];
@@ -742,6 +773,12 @@ void Position::do_move(Move m, StateInfo& newSt) {
         // Update pawn hash key
         if (type_of(pc) == PAWN) {
             st->pawnKey ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+        } else {
+            // Update the Non-Pawn Key for any moving piece that isn't a pawn
+            st->nonPawnKey[us] ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+
+            if (type_of(pc) <= BISHOP) // Knights and Bishops
+                st->minorPieceKey ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
         }
     }
 
@@ -768,6 +805,10 @@ void Position::do_move(Move m, StateInfo& newSt) {
             st->key ^= Zobrist::psq[promo][to];
             st->materialKey ^= Zobrist::psq[promo][pieceCount[promo] - 1];
             st->nonPawnMaterial[us] += PieceValue[promo];
+            st->nonPawnKey[us] ^= Zobrist::psq[promo][to];
+            if (type_of(promo) <= BISHOP) { // If promoted to Knight or Bishop
+                st->minorPieceKey ^= Zobrist::psq[promo][to];
+            }
         }
         
         st->rule50 = 0;
@@ -1320,6 +1361,43 @@ std::string Position::fen() const {
     }
 
     return fen.str();
+}
+
+// ----------------------------------------------------------------------------
+//  Search/Eval Helpers
+// ----------------------------------------------------------------------------
+
+bool Position::capture(Move m) const {
+    return (!empty(m.to_sq()) && m.type_of() != CASTLING) || m.type_of() == EN_PASSANT;
+}
+
+bool Position::capture_stage(Move m) const {
+    return capture(m) || m.promotion_type() == QUEEN;
+}
+
+Piece Position::moved_piece(Move m) const {
+    return piece_on(m.from_sq());
+}
+
+Piece Position::captured_piece() const {
+    return st->capturedPiece;
+}
+
+bool Position::is_draw(int ply) const {
+    if (st->rule50 > 99 && (!checkers() || MoveList<LEGAL>(*this).size()))
+        return true;
+
+    return st->repetition && st->repetition < ply;
+}
+
+bool Position::has_repeated() const {
+    StateInfo* stc = st;
+    int end = std::min(st->rule50, st->pliesFromNull);
+    while (end-- >= 8) { // 4PC: 8 plies is 2 full rounds
+        if (stc->repetition) return true;
+        stc = stc->previous;
+    }
+    return false;
 }
 
 } // namespace Stockfish
