@@ -29,6 +29,10 @@ uint64_t perft(Position& pos, Depth depth) {
             nodes++;
         } else {
             pos.do_move(m, st);
+
+            // --- HASH VERIFICATION ---
+            assert(pos.check_hash() && "Zobrist Hash incrementally updated incorrectly!");
+
             cnt = leaf ? MoveList<LEGAL>(pos).size() : perft<false>(pos, depth - 1);
             nodes += cnt;
             pos.undo_move(m);

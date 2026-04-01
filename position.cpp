@@ -1400,4 +1400,61 @@ bool Position::has_repeated() const {
     return false;
 }
 
+bool Position::check_hash() const {
+    Key k = 0;
+    Key pk = Zobrist::noPawns;
+    Key mk = compute_material_key();
+    Key mk_minor = 0;
+    Key npk[COLOR_NB] = {0};
+    Value npMat[COLOR_NB] = {VALUE_ZERO};
+
+    // 1. Piece locations
+    for (int s = 0; s < SQUARE_NB; ++s) {
+        Piece pc = board[s];
+        if (pc != NO_PIECE) {
+            k ^= Zobrist::psq[pc][s];
+
+            if (type_of(pc) == PAWN) {
+                pk ^= Zobrist::psq[pc][s];
+            } else {
+                npk[color_of(pc)] ^= Zobrist::psq[pc][s];
+                if (type_of(pc) != KING) {
+                    npMat[color_of(pc)] += PieceValue[pc];
+                    if (type_of(pc) <= BISHOP) {
+                        mk_minor ^= Zobrist::psq[pc][s];
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Game state variables
+    k ^= Zobrist::side[sideToMove];
+    k ^= Zobrist::castling[st->castlingRights];
+
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (st->epSquares[c] != SQ_NONE) {
+            k ^= Zobrist::enpassant[st->epSquares[c]];
+        }
+    }
+
+    // 3. Verification & Error Logging
+    bool ok = true;
+    if (k != st->key) { std::cerr << "Main Key mismatch! Current: " << std::hex << st->key << " Calculated: " << k << std::dec << "\n"; ok = false; }
+    if (pk != st->pawnKey) { std::cerr << "Pawn Key mismatch!\n"; ok = false; }
+    if (mk != st->materialKey) { std::cerr << "Material Key mismatch!\n"; ok = false; }
+    if (mk_minor != st->minorPieceKey) { std::cerr << "Minor Piece Key mismatch!\n"; ok = false; }
+    
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (npk[c] != st->nonPawnKey[c]) { 
+            std::cerr << "Non-Pawn Key mismatch for color " << c << "!\n"; ok = false; 
+        }
+        if (npMat[c] != st->nonPawnMaterial[c]) { 
+            std::cerr << "Non-Pawn Material mismatch for color " << c << "!\n"; ok = false; 
+        }
+    }
+
+    return ok;
+}
+
 } // namespace Stockfish

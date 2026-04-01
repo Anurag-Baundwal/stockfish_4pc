@@ -138,6 +138,7 @@ class Position {
     // Position consistency check, for debugging
     bool pos_is_ok() const;
     bool material_key_is_ok() const;
+    bool check_hash() const;
 
     // Helper to print board
     friend std::ostream& operator<<(std::ostream& os, const Position& pos);
