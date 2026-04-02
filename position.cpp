@@ -1239,17 +1239,104 @@ bool Position::legal(Move m) const {
     return true;
 }
 
+// Takes a random move and tests whether the move is
+// pseudo-legal. It is used to validate moves from TT that can be corrupted
+// due to SMP concurrent access or hash position key aliasing.
 bool Position::pseudo_legal(const Move m) const {
+    // 1. Fast Bounds Check (TT can supply completely garbage squares)
     Square from = m.from_sq();
     Square to = m.to_sq();
     if (!is_ok(from) || !is_ok(to)) return false;
-    
+
+    // 2. Delegate Complex Moves (Promotions, En Passant, Castling)
+    // Validating these by hand is messy. Since they are rare, it's safer and 
+    // cleaner to just ask the move generator if it actually generated this move.
+    if (m.type_of() != NORMAL) {
+        if (checkers()) return MoveList<EVASIONS>(*this).contains(m);
+        else            return MoveList<NON_EVASIONS>(*this).contains(m);
+    }
+
     Piece pc = piece_on(from);
-    if (pc == NO_PIECE || color_of(pc) != sideToMove) return false;
+    Color us = sideToMove;
+
+    // 3. Ownership and Capture Constraints
+    if (pc == NO_PIECE || color_of(pc) != us) return false;
     
     Piece target = piece_on(to);
-    if (target != NO_PIECE && team_of(color_of(target)) == team_of(sideToMove)) return false; 
-    
+    // Cannot capture your own pieces or your teammate's pieces
+    if (target != NO_PIECE && team_of(color_of(target)) == team_of(us)) return false;
+
+    // 4. Piece Movement Kinematics
+    // Verifies that the piece is mathematically allowed to reach the 'to' square.
+    if (type_of(pc) == PAWN) {
+        Direction up = pawn_push(us);
+        Direction left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
+        Direction right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
+
+        bool isCaptureLeft = (from + left == to) && target != NO_PIECE;
+        bool isCaptureRight = (from + right == to) && target != NO_PIECE;
+        bool isSinglePush = (from + up == to) && target == NO_PIECE;
+        
+        bool isStartRank = (us == RED    && rank_of(from) == RANK_2) ||
+                           (us == BLUE   && file_of(from) == FILE_B) ||
+                           (us == YELLOW && rank_of(from) == RANK_13) ||
+                           (us == GREEN  && file_of(from) == FILE_M);
+                           
+        bool isDoublePush = isStartRank && (from + up + up == to) 
+                            && target == NO_PIECE 
+                            && empty(Square(from + up));
+
+        if (!(isCaptureLeft || isCaptureRight || isSinglePush || isDoublePush)) {
+            return false;
+        }
+
+        // A NORMAL pawn move cannot land on a promotion rank.
+        // It must be encoded with the PROMOTION MoveType.
+        bool isPromotion = (us == RED    && rank_of(to) == RANK_11) ||
+                           (us == YELLOW && rank_of(to) == RANK_4) ||
+                           (us == BLUE   && file_of(to) == FILE_K) ||
+                           (us == GREEN  && file_of(to) == FILE_D);
+        
+        if (isPromotion) {
+            return false;
+        }
+        
+    } else {
+        // Verify sliding/jumping piece can actually attack the destination square
+        if (!(attacks_bb(type_of(pc), from, pieces()).test(to))) {
+            return false;
+        }
+    }
+
+    // 5. Evasions Verification (If we are currently in check)
+    // Evasions generator already takes care to avoid some kind of illegal moves
+    // and legal() relies on this. We therefore have to take care that the same
+    // kind of moves are filtered out here.
+    if (checkers()) {
+        if (type_of(pc) != KING) {
+            if (more_than_one(checkers())) {
+                // Double check: Non-king moves are strictly illegal UNLESS they capture an enemy king.
+                // (In 4PC, capturing a king instantly ends the game/check)
+                if (target == NO_PIECE || type_of(target) != KING) return false;
+            } else {
+                // Single check: Must block, capture the checker, OR capture an enemy king
+                Square checker = lsb(checkers());
+                if (to != checker 
+                    && !between_bb(square<KING>(us), checker).test(to) 
+                    && (target == NO_PIECE || type_of(target) != KING)) {
+                    return false;
+                }
+            }
+        } else {
+            // King moving: Target square cannot be attacked by the enemy team.
+            // We XOR the 'from' square out of occupancy to catch x-ray attacks behind the king.
+            Bitboard occ = pieces() ^ square_bb(from); 
+            if (attackers_to_exist(to, occ, ~team_of(us))) {
+                return false;
+            }
+        }
+    }
+
     return true;
 }
 
