@@ -338,22 +338,19 @@ constexpr Piece make_piece(Color c, PieceType pt) { return Piece((c << 3) + pt);
 constexpr PieceType type_of(Piece pc) { return PieceType(pc & 7); }
 inline Color color_of(Piece pc) { return Color(pc >> 3); }
 
+// 256-bit mask representing all legal squares on the 16x16 board.
+// Broken down into 4 x 64-bit limbs.
+constexpr uint64_t IsOkMask[4] = {
+    0x0FF00FF00FF00000ULL, // Ranks 0-3  (Rank 0 is dead, 1-3 have files 4-11)
+    0x7FFE7FFE7FFE7FFEULL, // Ranks 4-7  (Files 1-14 are active)
+    0x7FFE7FFE7FFE7FFEULL, // Ranks 8-11 (Files 1-14 are active)
+    0x00000FF00FF00FF0ULL  // Ranks 12-15(Rank 15 is dead, 12-14 have files 4-11)
+};
+
 constexpr bool is_ok(Square s) { 
-    // 4PC: Must be within 16x16 bounds, within active 14x14 area, AND not in the 3x3 corners.
-    int r = s >> 4;
-    int f = s & 15;
-    
-    // Check strict array bounds (0-15) and Active Board (1-14)
-    if (r < 1 || r > 14 || f < 1 || f > 14) return false;
-
-    // Check 3x3 Dead Corners
-    // SW (1-3, 1-3), NW (12-14, 1-3), SE (1-3, 12-14), NE (12-14, 12-14)
-    bool sw = (r <= 3 && f <= 3);
-    bool nw = (r >= 12 && f <= 3);
-    bool se = (r <= 3 && f >= 12);
-    bool ne = (r >= 12 && f >= 12);
-
-    return !(sw || nw || se || ne);
+    // 1. Cast to unsigned ensures SQ_NONE (256) or negatives return false.
+    // 2. We shift by 6 (divide by 64) to find the limb, and bitwise AND the remainder.
+    return static_cast<unsigned>(s) < 256 && (IsOkMask[s >> 6] & (1ULL << (s & 63)));
 }
 
 constexpr File file_of(Square s) { return File(s & 0xF); }
