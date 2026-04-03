@@ -130,6 +130,7 @@ class Position {
     bool is_immediate_game_end(Value& result, int ply = 0) const;
     bool is_game_end(Value& result, int ply = 0) const;
     bool has_repeated() const;
+    bool upcoming_repetition(int ply) const;
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
 

@@ -27,6 +27,14 @@ namespace {
     // Helper to map char to piece
     const std::string PieceToChar = " PNBRQK  pnbrqk"; // Standard chess mapping doesn't fit 4 colors nicely
     
+    // First and second hash functions for indexing the cuckoo tables (Size: 262144 = 2^18)
+    // 14x14 4PC has significantly more pseudo-legal sliding moves than 8x8 chess.
+    inline int H1(Key h) { return h & 0x3ffff; }
+    inline int H2(Key h) { return (h >> 19) & 0x3ffff; }
+
+    std::array<Key, 262144> cuckoo;
+    std::array<Move, 262144> cuckooMove;
+
     // We use a custom mapping for 4PC internal debugging/FEN if needed, 
     // though the set() function handles the explicit FEN format.
 
@@ -179,6 +187,44 @@ void Position::init() {
         Zobrist::side[c] = rng.rand<Key>();
 
     Zobrist::noPawns = rng.rand<Key>();
+    
+    // Prepare the cuckoo tables
+    cuckoo.fill(0);
+    cuckooMove.fill(Move::none());
+
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        Color next = Color((c + 1) % 4);
+
+        // Turn flip hash for this specific player transition
+        Key sideFlip = Zobrist::side[us] ^ Zobrist::side[next];
+
+        for (PieceType pt : {KNIGHT, BISHOP, ROOK, QUEEN, KING}) {
+            Piece pc = make_piece(us, pt);
+            for (int s1 = 0; s1 < SQUARE_NB; ++s1) {
+                if (!is_ok(Square(s1))) continue;
+
+                // For every square s2 reachable by piece pt from s1
+                Bitboard attacks = attacks_bb(pt, Square(s1), Bitboard::zero());
+                while (attacks) {
+                    Square s2 = pop_lsb(attacks);
+                    if (s1 < s2) { // Add each pair once
+                        Move move = Move::make<NORMAL>(Square(s1), s2);
+                        Key  key  = Zobrist::psq[pc][s1] ^ Zobrist::psq[pc][s2] ^ sideFlip;
+                        int  i    = H1(key);
+                        
+                        int attempts = 0; // Guard against Cuckoo graph cycles
+                        while (attempts++ < 8192) {
+                            std::swap(cuckoo[i], key);
+                            std::swap(cuckooMove[i], move);
+                            if (move == Move::none()) break;
+                            i = (i == H1(key)) ? H2(key) : H1(key);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -1485,6 +1531,69 @@ bool Position::has_repeated() const {
     while (end-- >= 8) { // 4PC: 8 plies is 2 full rounds
         if (stc->repetition) return true;
         stc = stc->previous;
+    }
+    return false;
+}
+
+// Tests if the position has a move which draws by repetition.
+// This function accurately matches the outcome of is_draw() over all legal moves.
+bool Position::upcoming_repetition(int ply) const {
+
+    int end = std::min(st->rule50, st->pliesFromNull);
+
+    // In 4PC, a repetition requires at least 2 full rounds (8 plies).
+    // Our move takes us 1 ply forward. So the earliest past position we can match
+    // is 7 plies ago.
+    if (end < 7)
+        return false;
+
+    Key sideFlip = Zobrist::side[sideToMove] ^ Zobrist::side[(sideToMove + 1) % 4];
+    Key originalKey = st->key;
+    
+    // Setup state pointers for 2 rounds ago (7 plies ago relative to upcoming move)
+    StateInfo* stp_minus_4 = st->previous->previous->previous->previous;
+    StateInfo* stp = stp_minus_4->previous->previous->previous; // N-7
+
+    // Initialize `other` as the net piece changes of the first 3 opponent moves
+    Key other = originalKey ^ st->previous->previous->previous->key ^ sideFlip;
+
+    for (int i = 7; i <= end; i += 4)
+    {
+        // Add the net piece changes of the next 3 opponent moves
+        other ^= stp_minus_4->key ^ stp->key ^ sideFlip;
+
+        // If the net piece changes by all opponents is exactly zero, 
+        // they returned their pieces to their original spots.
+        // We only do the Cuckoo memory lookup if this is true
+        if (other == 0)
+        {
+            Key moveKey = originalKey ^ stp->key;
+            int j;
+            if ((j = H1(moveKey), cuckoo[j] == moveKey) || (j = H2(moveKey), cuckoo[j] == moveKey))
+            {
+                Move   move = cuckooMove[j];
+                Square s1   = move.from_sq();
+                Square s2   = move.to_sq();
+
+                // Verification: sliding pieces require an empty path
+                if (!((between_bb(s1, s2) & pieces())))
+                {
+                    if (ply > i)
+                        return true;
+
+                    // For nodes before or at the root, check that the move is a
+                    // repetition rather than a move to the current position.
+                    if (stp->repetition)
+                        return true;
+                }
+            }
+        }
+        
+        // Move back 4 plies to the next historical instance of "next player to move"
+        if (i + 4 <= end) {
+            stp_minus_4 = stp->previous;
+            stp = stp_minus_4->previous->previous->previous;
+        } else break;
     }
     return false;
 }
