@@ -1471,7 +1471,7 @@ Piece Position::captured_piece() const {
 }
 
 bool Position::is_draw(int ply) const {
-    if (st->rule50 > 99 && (!checkers() || MoveList<LEGAL>(*this).size()))
+    if (st->rule50 > 199 && (!checkers() || MoveList<LEGAL>(*this).size()))
         return true;
 
     return st->repetition && st->repetition < ply;
