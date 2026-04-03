@@ -127,6 +127,8 @@ class Position {
     int game_ply() const;
     int rule50_count() const;
     bool is_draw(int ply) const;
+    bool is_immediate_game_end(Value& result, int ply = 0) const;
+    bool is_game_end(Value& result, int ply = 0) const;
     bool has_repeated() const;
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;

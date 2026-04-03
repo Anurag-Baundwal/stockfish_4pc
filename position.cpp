@@ -1489,6 +1489,46 @@ bool Position::has_repeated() const {
     return false;
 }
 
+// 4PC: Tests whether the position ends the game immediately due to a missing king.
+bool Position::is_immediate_game_end(Value& result, int ply) const {
+    Team us = team_of(sideToMove);
+    Team them = ~us;
+    
+    bool us_missing = (us == TEAM_RED_YELLOW) ? (count<KING>(RED) == 0 || count<KING>(YELLOW) == 0) 
+                                              : (count<KING>(BLUE) == 0 || count<KING>(GREEN) == 0);
+                                              
+    bool them_missing = (them == TEAM_RED_YELLOW) ? (count<KING>(RED) == 0 || count<KING>(YELLOW) == 0) 
+                                                  : (count<KING>(BLUE) == 0 || count<KING>(GREEN) == 0);
+
+    // If the current side to move's team is missing a king, they have lost.
+    if (us_missing) {
+        result = mated_in(ply);
+        return true;
+    }
+    
+    // If the opposing team is missing a king, the current side has won.
+    if (them_missing) {
+        result = mate_in(ply);
+        return true;
+    }
+    
+    return false;
+}
+
+// Combines immediate game ends (captured kings) and optional game ends (draws)
+bool Position::is_game_end(Value& result, int ply) const {
+    if (is_immediate_game_end(result, ply))
+        return true;
+
+    // 4PC: is_draw handles 50-move rule and repetition (our "optional" ends)
+    if (is_draw(ply)) {
+        result = VALUE_DRAW;
+        return true;
+    }
+
+    return false;
+}
+
 bool Position::check_hash() const {
     Key k = 0;
     Key pk = Zobrist::noPawns;

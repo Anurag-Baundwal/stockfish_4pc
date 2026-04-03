@@ -131,6 +131,20 @@ constexpr Value VALUE_NONE      = 32002;
 constexpr Value VALUE_MATE_IN_MAX_PLY  =  VALUE_MATE - 2 * MAX_PLY;
 constexpr Value VALUE_MATED_IN_MAX_PLY = -VALUE_MATE + 2 * MAX_PLY;
 
+constexpr Value mate_in(int ply) {
+    return VALUE_MATE - ply;
+}
+
+constexpr Value mated_in(int ply) {
+    return -VALUE_MATE + ply;
+}
+
+constexpr Value convert_mate_value(Value v, int ply) {
+    return  v ==  VALUE_MATE ? mate_in(ply)
+          : v == -VALUE_MATE ? mated_in(ply)
+          : v;
+}
+
 constexpr Value VALUE_TB                 = VALUE_MATE_IN_MAX_PLY - 1;
 constexpr Value VALUE_TB_WIN_IN_MAX_PLY  = VALUE_TB - MAX_PLY;
 constexpr Value VALUE_TB_LOSS_IN_MAX_PLY = -VALUE_TB_WIN_IN_MAX_PLY;
