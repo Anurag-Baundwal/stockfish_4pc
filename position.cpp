@@ -1470,6 +1470,8 @@ Piece Position::captured_piece() const {
     return st->capturedPiece;
 }
 
+// Tests whether the position is drawn by 50-move rule
+// or by repetition. It does not detect stalemates.
 bool Position::is_draw(int ply) const {
     if (st->rule50 > 199 && (!checkers() || MoveList<LEGAL>(*this).size()))
         return true;
