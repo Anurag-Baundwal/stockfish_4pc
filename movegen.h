@@ -24,19 +24,19 @@ struct ExtMove : public Move {
 inline bool operator<(const ExtMove& f, const ExtMove& s) { return f.value < s.value; }
 
 template<GenType Type>
-Move* generate(const Position& pos, Move* moveList);
+ExtMove* generate(const Position& pos, ExtMove* moveList);
 
 // The move list wrapper
 template<GenType T>
 struct MoveList {
     explicit MoveList(const Position& pos) : last(generate<T>(pos, moveList)) {}
-    const Move* begin() const { return moveList; }
-    const Move* end() const { return last; }
+    const ExtMove* begin() const { return moveList; }
+    const ExtMove* end() const { return last; }
     size_t size() const { return last - moveList; }
     bool contains(Move move) const { return std::find(begin(), end(), move) != end(); }
 
    private:
-    Move moveList[MAX_MOVES], *last;
+    ExtMove moveList[MAX_MOVES], *last;
 };
 
 } // namespace Stockfish

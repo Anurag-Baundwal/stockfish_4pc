@@ -49,7 +49,7 @@ namespace {
     }
 
     template<GenType Type, Direction D, bool Enemy>
-    Move* make_promotions(Move* moveList, Square to) {
+    ExtMove* make_promotions(ExtMove* moveList, Square to) {
         
         constexpr bool all = Type == EVASIONS || Type == NON_EVASIONS;
 
@@ -69,7 +69,7 @@ namespace {
     }
 
     template<Color Us, GenType Type>
-    Move* generate_pawn_moves(const Position& pos, Move* moveList, Bitboard target) {
+    ExtMove* generate_pawn_moves(const Position& pos, ExtMove* moveList, Bitboard target) {
         if (!movegen_initialized) init_movegen_masks();
 
         constexpr Direction Up = pawn_push(Us);
@@ -185,7 +185,7 @@ namespace {
     }
 
     template<Color Us, PieceType Pt>
-    Move* generate_moves(const Position& pos, Move* moveList, Bitboard target) {
+    ExtMove* generate_moves(const Position& pos, ExtMove* moveList, Bitboard target) {
         Bitboard pieces = pos.pieces(Us, Pt);
         
         while (pieces) {
@@ -201,7 +201,7 @@ namespace {
     }
 
     template<Color Us>
-    Move* generate_castling(const Position& pos, Move* moveList) {
+    ExtMove* generate_castling(const Position& pos, ExtMove* moveList) {
         // Correctly map Color to specific CastlingRights
         constexpr CastlingRights MyKingSide = (Us == RED) ? RED_OO : (Us == BLUE) ? BLUE_OO : (Us == YELLOW) ? YELLOW_OO : GREEN_OO;
         constexpr CastlingRights MyQueenSide = (Us == RED) ? RED_OOO : (Us == BLUE) ? BLUE_OOO : (Us == YELLOW) ? YELLOW_OOO : GREEN_OOO;
@@ -243,7 +243,7 @@ namespace {
     }
 
     template<Color Us, GenType Type>
-    Move* generate_all(const Position& pos, Move* moveList) {
+    ExtMove* generate_all(const Position& pos, ExtMove* moveList) {
         
         Bitboard target;
         Bitboard enemyKings = pos.pieces(KING) & ~pos.pieces(team_of(Us));
@@ -297,12 +297,11 @@ namespace {
 } // anon namespace
 
 template<GenType Type>
-Move* generate(const Position& pos, Move* moveList) {
+ExtMove* generate(const Position& pos, ExtMove* moveList) {
     if constexpr (Type == LEGAL) return generate<LEGAL>(pos, moveList);
 
     Color us = pos.side_to_move();
     
-    // For specific generation types (CAPTURES, QUIETS, etc)
     #define GEN_CASE(C) \
         if (pos.checkers()) return generate_all<C, EVASIONS>(pos, moveList); \
         return generate_all<C, Type>(pos, moveList);
@@ -323,12 +322,12 @@ Move* generate(const Position& pos, Move* moveList) {
 // It uses an Assumed Legality approach: most pseudo-legal moves are legal,
 // so we only perform the expensive legality check when necessary.
 template<>
-Move* generate<LEGAL>(const Position& pos, Move* moveList) {
-    // 4PC: If ANY king is missing, the game has ended for this team/FFA.
+ExtMove* generate<LEGAL>(const Position& pos, ExtMove* moveList) {
+    // 4PC: If ANY king is missing, the game has ended for this team.
     // It is a terminal state, so return an empty move list.
     if (pos.count<KING>(RED) == 0 || pos.count<KING>(BLUE) == 0 || 
         pos.count<KING>(YELLOW) == 0 || pos.count<KING>(GREEN) == 0) {
-        return moveList; // Returns size 0
+        return moveList; // Returns empty move list (size 0)
     }
     
     Color us = pos.side_to_move();
@@ -337,7 +336,7 @@ Move* generate<LEGAL>(const Position& pos, Move* moveList) {
     
     // 1. Generate Pseudo-Legal Moves
     // If in check, we must generate EVASIONS. Otherwise NON_EVASIONS.
-    Move* end = pos.checkers() ? 
+    ExtMove* end = pos.checkers() ? 
                 ((us == RED) ? generate_all<RED, EVASIONS>(pos, moveList) :
                  (us == BLUE) ? generate_all<BLUE, EVASIONS>(pos, moveList) :
                  (us == YELLOW) ? generate_all<YELLOW, EVASIONS>(pos, moveList) :
@@ -349,7 +348,7 @@ Move* generate<LEGAL>(const Position& pos, Move* moveList) {
                                   generate_all<GREEN, NON_EVASIONS>(pos, moveList));
 
     // 2. Filter Illegal Moves
-    Move* cur = moveList;
+    ExtMove* cur = moveList;
     while (cur != end) {
         // We only check legality if there is a risk of illegality:
         // 1. Pinned piece moving (might expose the king to a new slider)
@@ -370,9 +369,9 @@ Move* generate<LEGAL>(const Position& pos, Move* moveList) {
 }
 
 // Explicit Instantiations
-template Move* generate<CAPTURES>(const Position&, Move*);
-template Move* generate<QUIETS>(const Position&, Move*);
-template Move* generate<EVASIONS>(const Position&, Move*);
-template Move* generate<NON_EVASIONS>(const Position&, Move*);
+template ExtMove* generate<CAPTURES>(const Position&, ExtMove*);
+template ExtMove* generate<QUIETS>(const Position&, ExtMove*);
+template ExtMove* generate<EVASIONS>(const Position&, ExtMove*);
+template ExtMove* generate<NON_EVASIONS>(const Position&, ExtMove*);
 
 } // namespace Stockfish
