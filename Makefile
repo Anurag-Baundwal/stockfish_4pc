@@ -2,7 +2,7 @@ CXX      = g++
 CXXFLAGS = -std=c++17 -O3 -march=native -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra
 LDFLAGS  = -O3 -march=native -flto=auto -static -static-libgcc -static-libstdc++
 
-SRCS = main.cpp bitboard.cpp misc.cpp position.cpp movegen.cpp evaluate.cpp engine.cpp uci.cpp
+SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp tt.cpp uci.cpp
 TARGET = stockfish_4pc.exe
 
 all:

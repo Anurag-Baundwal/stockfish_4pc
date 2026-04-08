@@ -1,9 +1,24 @@
 /*
-  Stockfish 4PC - UCI Implementation
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+
+  Stockfish is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Stockfish is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include "uci.h"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -12,6 +27,7 @@
 
 #include "misc.h"
 #include "movegen.h"
+#include "tt.h"
 #include "types.h"
 
 namespace Stockfish {
@@ -63,7 +79,7 @@ void UCIEngine::position(std::istringstream& is) {
     if (token == "startpos")
     {
         fen   = StartFEN;
-        is >> token;  // Consume the "moves" token, if any
+        is >> token;
     }
     else if (token == "fen")
         while (is >> token && token != "moves")
@@ -104,6 +120,31 @@ void UCIEngine::go(std::istringstream& is) {
     }
 }
 
+void UCIEngine::setoption(std::istringstream& is) {
+    std::string token, name, value;
+
+    is >> std::skipws >> token; 
+
+    while (is >> token && token != "value") {
+        name += (name.empty() ? "" : " ") + token;
+    }
+
+    while (is >> token) {
+        value += (value.empty() ? "" : " ") + token;
+    }
+
+    if (name == "Hash") {
+        try {
+            int mb = std::stoi(value);
+            mb = std::max(1, mb);
+            TT.resize(mb);
+        } catch (...) {}
+    }
+    else if (name == "Clear Hash") {
+        TT.clear();
+    }
+}
+
 void UCIEngine::loop() {
     std::string cmd, token;
 
@@ -119,7 +160,13 @@ void UCIEngine::loop() {
         is >> std::skipws >> token;
 
         if      (token == "quit" || token == "stop") { break; }
-        else if (token == "uci")      { sync_cout << "id name Stockfish 4PC\nuciok" << sync_endl; }
+        else if (token == "uci") { 
+            sync_cout << "id name Stockfish 4PC\n"
+                      << "option name Hash type spin default 16 min 1 max 33554432\n"
+                      << "option name Clear Hash type button\n"
+                      << "uciok" << sync_endl; 
+        }
+        else if (token == "setoption") { setoption(is); }
         else if (token == "isready")  { sync_cout << "readyok" << sync_endl; }
         else if (token == "position") { position(is); }
         else if (token == "go")       { go(is); }
@@ -127,7 +174,7 @@ void UCIEngine::loop() {
         else if (!token.empty() && token[0] != '#')
             sync_cout << "Unknown command: '" << cmd << "'" << sync_endl;
 
-    } while (token != "quit" && argc == 1); // The command-line arguments are one-shot
+    } while (token != "quit" && argc == 1); 
 }
 
 } // namespace Stockfish
