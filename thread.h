@@ -1,7 +1,19 @@
 /*
-  Stockfish 4PC - Thread Header
-  Adapted from Stockfish to act as a clean C++17 thread pool 
-  prior to the implementation of the full Search framework.
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+
+  Stockfish is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Stockfish is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #ifndef THREAD_H_INCLUDED
@@ -10,6 +22,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -17,40 +30,65 @@
 #include <vector>
 
 #include "position.h"
+#include "search.h"
 
 namespace Stockfish {
 
-// Forward declarations for future search integration
-namespace Search {
-    struct LimitsType;
-}
-
+// Abstraction of a thread. It contains a pointer to the worker and a native thread.
+// After construction, the native thread is started with idle_loop()
+// waiting for a signal to start searching.
+// When the signal is received, the thread starts searching and when
+// the search is finished, it goes back to idle_loop() waiting for a new signal.
 class Thread {
    public:
-    explicit Thread(size_t n);
+    Thread(Search::SharedState&,
+           std::unique_ptr<Search::ISearchManager>,
+           size_t);
     virtual ~Thread();
 
     void idle_loop();
     void start_searching();
+    void clear_worker();
     void run_custom_job(std::function<void()> f);
-    void wait_for_search_finished();
 
+    void ensure_network_replicated();
+
+    // Thread has been slightly altered to allow running custom jobs, so
+    // this name is no longer correct. However, this class (and ThreadPool)
+    // require further work to make them properly generic while maintaining
+    // appropriate specificity regarding search, from the point of view of an
+    // outside user, so renaming of this function is left for whenever that happens.
+    void   wait_for_search_finished();
     size_t id() const { return idx; }
 
-    std::function<void()> jobFunc;
+    std::unique_ptr<Search::Worker> worker;
+    std::function<void()>           jobFunc;
 
    private:
-    std::mutex              mutex;
-    std::condition_variable cv;
-    size_t                  idx;
-    bool                    exit = false, searching = true;
-    std::thread             stdThread;
+    std::mutex                mutex;
+    std::condition_variable   cv;
+    size_t                    idx, nthreads;
+    bool                      exit = false, searching = true;  // Set before starting std::thread
+    std::thread               stdThread;
 };
 
+
+// ThreadPool struct handles all the threads-related stuff like init, starting,
+// parking and, most importantly, launching a thread. All the access to threads
+// is done through this class.
 class ThreadPool {
    public:
-    ThreadPool();
-    ~ThreadPool();
+    ThreadPool() {}
+
+    ~ThreadPool() {
+        // destroy any existing thread(s)
+        if (threads.size() > 0)
+        {
+            main_thread()->wait_for_search_finished();
+
+            threads.clear();
+        }
+    }
 
     ThreadPool(const ThreadPool&) = delete;
     ThreadPool(ThreadPool&&)      = delete;
@@ -58,18 +96,24 @@ class ThreadPool {
     ThreadPool& operator=(const ThreadPool&) = delete;
     ThreadPool& operator=(ThreadPool&&)      = delete;
 
-    // Will be fully implemented when search is added
-    // void start_thinking(Position& pos, StateListPtr& states, Search::LimitsType limits);
-
+    void   start_thinking(Position&, StateListPtr&, Search::LimitsType);
     void   run_on_thread(size_t threadId, std::function<void()> f);
     void   wait_on_thread(size_t threadId);
     size_t num_threads() const;
     void   clear();
-    void   set(size_t requested);
+    void   set(size_t requested,
+               Search::SharedState&,
+               const Search::SearchManager::UpdateContext&);
 
-    Thread* main_thread() const { return threads.front().get(); }
-    void    start_searching();
-    void    wait_for_search_finished() const;
+    Search::SearchManager* main_manager();
+    Thread*                main_thread() const { return threads.front().get(); }
+    uint64_t               nodes_searched() const;
+    uint64_t               tb_hits() const;
+    Thread*                get_best_thread() const;
+    void                   start_searching();
+    void                   wait_for_search_finished() const;
+
+    void ensure_network_replicated();
 
     std::atomic_bool stop, increaseDepth;
 
@@ -81,12 +125,20 @@ class ThreadPool {
     auto empty() const noexcept { return threads.empty(); }
 
    private:
+    StateListPtr                         setupStates;
     std::vector<std::unique_ptr<Thread>> threads;
+
+    uint64_t accumulate(std::atomic<uint64_t> Search::Worker::* member) const {
+
+        uint64_t sum = 0;
+        for (auto&& th : threads)
+            sum += (th->worker.get()->*member).load(std::memory_order_relaxed);
+        return sum;
+    }
 };
 
-// Global ThreadPool instance
 extern ThreadPool Threads;
 
 }  // namespace Stockfish
 
-#endif  // THREAD_H_INCLUDED
+#endif  // #ifndef THREAD_H_INCLUDED
