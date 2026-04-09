@@ -27,7 +27,6 @@
 
 #include "misc.h"
 #include "movegen.h"
-#include "tt.h"
 #include "types.h"
 
 namespace Stockfish {
@@ -137,11 +136,11 @@ void UCIEngine::setoption(std::istringstream& is) {
         try {
             int mb = std::stoi(value);
             mb = std::max(1, mb);
-            TT.resize(mb);
+            engine.set_tt_size(mb);
         } catch (...) {}
     }
     else if (name == "Clear Hash") {
-        TT.clear();
+        engine.search_clear();
     }
 }
 
@@ -166,11 +165,12 @@ void UCIEngine::loop() {
                       << "option name Clear Hash type button\n"
                       << "uciok" << sync_endl; 
         }
-        else if (token == "setoption") { setoption(is); }
-        else if (token == "isready")  { sync_cout << "readyok" << sync_endl; }
-        else if (token == "position") { position(is); }
-        else if (token == "go")       { go(is); }
-        else if (token == "d")        { sync_cout << engine.position() << sync_endl; }
+        else if (token == "setoption")  { setoption(is); }
+        else if (token == "isready")    { sync_cout << "readyok" << sync_endl; }
+        else if (token == "ucinewgame") { engine.search_clear(); } // Added!
+        else if (token == "position")   { position(is); }
+        else if (token == "go")         { go(is); }
+        else if (token == "d")          { sync_cout << engine.position() << sync_endl; }
         else if (!token.empty() && token[0] != '#')
             sync_cout << "Unknown command: '" << cmd << "'" << sync_endl;
 

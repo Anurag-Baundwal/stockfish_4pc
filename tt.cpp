@@ -24,8 +24,6 @@
 
 namespace Stockfish {
 
-TranspositionTable TT;
-
 // TTEntry struct is the 12 bytes transposition table entry for 4PC, defined as below:
 //
 // key        16 bit
@@ -138,6 +136,8 @@ struct alignas(64) Cluster {
 
 static_assert(sizeof(Cluster) == 64, "Suboptimal Cluster size! Expected exactly 64 bytes for cache line alignment.");
 
+TranspositionTable::TranspositionTable() = default;
+TranspositionTable::~TranspositionTable() = default;
 
 // Sets the size of the transposition table,
 // measured in megabytes. Transposition table consists

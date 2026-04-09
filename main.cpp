@@ -13,7 +13,6 @@
 
 #include "bitboard.h"
 #include "position.h"
-#include "tt.h"
 #include "uci.h"
 
 using namespace Stockfish;
@@ -23,8 +22,6 @@ int main(int argc, char* argv[]) {
 
     Bitboards::init();
     Position::init();
-    
-    TT.resize(16);
 
     auto uci = std::make_unique<UCIEngine>(argc, argv);
     uci->loop();

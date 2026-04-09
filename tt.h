@@ -96,6 +96,12 @@ struct alignas(64) Cluster;
 class TranspositionTable {
 
    public:
+    TranspositionTable();
+    ~TranspositionTable();
+
+    TranspositionTable(const TranspositionTable&) = delete;
+    TranspositionTable& operator=(const TranspositionTable&) = delete;
+
     void resize(size_t mbSize);  // Set TT size
     void clear();                // Re-initialize memory
     int  hashfull(int maxAge = 0)
@@ -115,8 +121,6 @@ class TranspositionTable {
 
     uint8_t generation8 = 0;  // Size must be not bigger than TTEntry::genBound8
 };
-
-extern TranspositionTable TT;
 
 }  // namespace Stockfish
 
