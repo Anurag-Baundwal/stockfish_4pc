@@ -108,7 +108,8 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
                 else
                 {
                     Piece captured = pos.piece_on(m.to_sq());
-                    m.value        = PieceValue[captured] - (PieceValue[attacker] / 10);
+                    Value capValue = (type_of(captured) == KING) ? Value(100000) : PieceValue[captured];
+                    m.value = capValue - (PieceValue[attacker] / 10);
                 }
 
                 // Add significant bonus for promotions
