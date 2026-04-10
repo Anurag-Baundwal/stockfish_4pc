@@ -30,18 +30,9 @@
 #include <vector>
 
 #include "position.h"
+#include "search.h"
 
 namespace Stockfish {
-
-// Forward declarations to avoid circular dependencies
-namespace Search {
-    struct SharedState;
-    struct LimitsType;
-    class Worker;
-    class ISearchManager;
-    namespace SearchManager { struct UpdateContext; }
-    class SearchManager;
-}
 
 // Abstraction of a thread. It contains a pointer to the worker and a native thread.
 // After construction, the native thread is started with idle_loop()
