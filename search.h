@@ -1,3 +1,21 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+
+  Stockfish is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Stockfish is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
 #ifndef SEARCH_H_INCLUDED
 #define SEARCH_H_INCLUDED
 
@@ -57,7 +75,9 @@ struct Stack {
 
 // RootMove struct is used for moves at the root of the tree.
 struct RootMove {
-    explicit RootMove(Move m) : pv(1, m) {}
+    explicit RootMove(Move m) :
+        pv(1, m) {}
+    
     bool operator==(const Move& m) const { return pv[0] == m; }
     
     // Sort in descending order
@@ -81,12 +101,14 @@ using RootMoves = std::vector<RootMove>;
 
 // LimitsType struct stores information sent by the caller about the analysis required.
 struct LimitsType {
+
+    // Init explicitly due to broken value-initialization of non POD in MSVC
     LimitsType() {
         time[RED] = time[BLUE] = time[YELLOW] = time[GREEN] = 0;
-        inc[RED] = inc[BLUE] = inc[YELLOW] = inc[GREEN] = 0;
+        inc[RED]  = inc[BLUE]  = inc[YELLOW]  = inc[GREEN]  = 0;
         npmsec = movetime = 0;
         movestogo = depth = mate = perft = infinite = 0;
-        nodes = 0;
+        nodes      = 0;
         ponderMode = false;
     }
 
@@ -156,7 +178,8 @@ class SearchManager: public ISearchManager {
         UpdateBestmove onBestmove;
     };
 
-    SearchManager(const UpdateContext& updateContext) : updates(updateContext) {}
+    SearchManager(const UpdateContext& updateContext) :
+        updates(updateContext) {}
 
     void check_time(Search::Worker& worker) override;
 
@@ -165,12 +188,10 @@ class SearchManager: public ISearchManager {
             const TranspositionTable& tt,
             Depth                     depth);
 
-    TimeManagement tm;
-    double         originalTimeAdjust = -1;
-    int            callsCnt = 0;
-    
-    // Fixed atomic initialization
-    std::atomic_bool ponder{false};
+    TimeManagement       tm;
+    double               originalTimeAdjust = -1;
+    int                  callsCnt = 0;
+    std::atomic_bool     ponder;
 
     std::array<Value, 4> iterValue;
     double               previousTimeReduction = 0.85;
@@ -178,8 +199,7 @@ class SearchManager: public ISearchManager {
     Value                bestPreviousAverageScore = VALUE_INFINITE;
     bool                 stopOnPonderhit = false;
 
-    size_t id = 0;
-
+    size_t               id = 0;
     const UpdateContext& updates;
 };
 
@@ -224,25 +244,20 @@ class Worker {
 
     Value evaluate(const Position&);
 
-    LimitsType limits;
-
+    LimitsType            limits;
     size_t                pvIdx, pvLast;
-    // Fixed atomic initialization
-    std::atomic<uint64_t> nodes{0}, bestMoveChanges{0};
+    std::atomic<uint64_t> nodes, bestMoveChanges;
     int                   selDepth, nmpMinPly;
 
-    Position  rootPos;
-    StateInfo rootState;
-    RootMoves rootMoves;
-    Depth     rootDepth, completedDepth;
-    Value     rootDelta;
-
+    Position          rootPos;
+    StateInfo         rootState;
+    RootMoves         rootMoves;
+    Depth             rootDepth, completedDepth;
+    Value             rootDelta;
     std::vector<Move> lastIterationPV;
 
-    size_t threadIdx;
-
-    std::array<int, MAX_MOVES> reductions;
-
+    size_t                          threadIdx;
+    std::array<int, MAX_MOVES>      reductions;
     std::unique_ptr<ISearchManager> manager;
 
     ThreadPool&         threads;

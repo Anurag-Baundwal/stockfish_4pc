@@ -1,3 +1,21 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
+
+  Stockfish is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  Stockfish is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
 #ifndef THREAD_H_INCLUDED
 #define THREAD_H_INCLUDED
 
@@ -12,9 +30,18 @@
 #include <vector>
 
 #include "position.h"
-#include "search.h"
 
 namespace Stockfish {
+
+// Forward declarations to avoid circular dependencies
+namespace Search {
+    struct SharedState;
+    struct LimitsType;
+    class Worker;
+    class ISearchManager;
+    namespace SearchManager { struct UpdateContext; }
+    class SearchManager;
+}
 
 // Abstraction of a thread. It contains a pointer to the worker and a native thread.
 // After construction, the native thread is started with idle_loop()
@@ -31,7 +58,7 @@ class Thread {
     void clear_worker();
     void run_custom_job(std::function<void()> f);
 
-    void wait_for_search_finished();
+    void   wait_for_search_finished();
     size_t id() const { return idx; }
 
     std::unique_ptr<Search::Worker> worker;
@@ -41,9 +68,10 @@ class Thread {
     std::mutex              mutex;
     std::condition_variable cv;
     size_t                  idx;
-    bool                    exit = false, searching = true; // Set before starting std::thread
+    bool                    exit = false, searching = true;  // Set before starting std::thread
     std::thread             stdThread;
 };
+
 
 // ThreadPool struct handles all the threads-related stuff like init, starting,
 // parking and, most importantly, launching a thread. All the access to threads
@@ -54,7 +82,8 @@ class ThreadPool {
 
     ~ThreadPool() {
         // destroy any existing thread(s)
-        if (threads.size() > 0) {
+        if (threads.size() > 0)
+        {
             main_thread()->wait_for_search_finished();
             threads.clear();
         }
@@ -62,15 +91,16 @@ class ThreadPool {
 
     ThreadPool(const ThreadPool&) = delete;
     ThreadPool(ThreadPool&&)      = delete;
+
     ThreadPool& operator=(const ThreadPool&) = delete;
     ThreadPool& operator=(ThreadPool&&)      = delete;
 
-    void start_thinking(Position&, StateListPtr&, Search::LimitsType);
-    void run_on_thread(size_t threadId, std::function<void()> f);
-    void wait_on_thread(size_t threadId);
+    void   start_thinking(Position&, StateListPtr&, Search::LimitsType);
+    void   run_on_thread(size_t threadId, std::function<void()> f);
+    void   wait_on_thread(size_t threadId);
     size_t num_threads() const;
-    void clear();
-    void set(size_t requested, Search::SharedState&, const Search::SearchManager::UpdateContext&);
+    void   clear();
+    void   set(size_t requested, Search::SharedState&, const Search::SearchManager::UpdateContext&);
 
     Search::SearchManager* main_manager();
     Thread*                main_thread() const { return threads.front().get(); }
@@ -79,7 +109,7 @@ class ThreadPool {
     void                   start_searching();
     void                   wait_for_search_finished() const;
 
-    std::atomic_bool stop{false}, increaseDepth{false};
+    std::atomic_bool stop, increaseDepth;
 
     auto cbegin() const noexcept { return threads.cbegin(); }
     auto begin() noexcept { return threads.begin(); }
@@ -93,6 +123,7 @@ class ThreadPool {
     std::vector<std::unique_ptr<Thread>> threads;
 
     uint64_t accumulate(std::atomic<uint64_t> Search::Worker::* member) const {
+
         uint64_t sum = 0;
         for (auto&& th : threads)
             sum += (th->worker.get()->*member).load(std::memory_order_relaxed);
