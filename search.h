@@ -40,6 +40,7 @@ namespace Stockfish {
 
 class TranspositionTable;
 class ThreadPool;
+class OptionsMap;
 
 // Stub for TimeManagement if timeman.h is not present yet
 struct TimeManagement {
@@ -123,10 +124,12 @@ struct LimitsType {
 
 // Holds universally required data to forward to workers
 struct SharedState {
-    SharedState(ThreadPool& threadPool, TranspositionTable& transpositionTable) :
+    SharedState(const OptionsMap& optionsMap, ThreadPool& threadPool, TranspositionTable& transpositionTable) :
+        options(optionsMap),
         threads(threadPool),
         tt(transpositionTable) {}
 
+    const OptionsMap&   options;
     ThreadPool&         threads;
     TranspositionTable& tt;
 };
@@ -260,6 +263,7 @@ class Worker {
     std::array<int, MAX_MOVES>      reductions;
     std::unique_ptr<ISearchManager> manager;
 
+    const OptionsMap&   options;
     ThreadPool&         threads;
     TranspositionTable& tt;
 

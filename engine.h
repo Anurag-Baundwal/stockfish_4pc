@@ -16,6 +16,7 @@
 #include "thread.h"
 #include "tt.h"
 #include "types.h"
+#include "ucioption.h"
 
 namespace Stockfish {
 
@@ -48,9 +49,12 @@ class Engine {
     void set_position(const std::string& fen, const std::vector<std::string>& moves);
 
     // modifiers
-    void set_threads(size_t num);
+    void resize_threads();
     void set_tt_size(size_t mb);
     void search_clear();
+
+    const OptionsMap& get_options() const { return options; }
+    OptionsMap&       get_options()       { return options; }
 
     // utility functions
     const Position& position() const { return pos; }
@@ -65,13 +69,11 @@ class Engine {
    private:
     Position           pos;
     StateListPtr       states;
+    OptionsMap         options;
     TranspositionTable tt;
     ThreadPool         threads;
 
     Search::SearchManager::UpdateContext updateContext;
-    
-    // Cache the TT size so we can re-initialize it correctly when threads resize
-    size_t hashSizeMB = 16; 
 };
 
 } // namespace Stockfish

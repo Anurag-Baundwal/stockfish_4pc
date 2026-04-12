@@ -143,35 +143,8 @@ void UCIEngine::go(std::istringstream& is) {
 }
 
 void UCIEngine::setoption(std::istringstream& is) {
-    std::string token, name, value;
-
-    is >> std::skipws >> token; 
-
-    while (is >> token && token != "value") {
-        name += (name.empty() ? "" : " ") + token;
-    }
-
-    while (is >> token) {
-        value += (value.empty() ? "" : " ") + token;
-    }
-
-    if (name == "Hash") {
-        try {
-            int mb = std::stoi(value);
-            mb = std::max(1, mb);
-            engine.set_tt_size(mb);
-        } catch (...) {}
-    }
-    else if (name == "Threads") {
-        try {
-            int threads = std::stoi(value);
-            threads = std::max(1, threads);
-            engine.set_threads(threads);
-        } catch (...) {}
-    }
-    else if (name == "Clear Hash") {
-        engine.search_clear();
-    }
+    engine.wait_for_search_finished();
+    engine.get_options().setoption(is);
 }
 
 void UCIEngine::loop() {
@@ -194,9 +167,7 @@ void UCIEngine::loop() {
         }
         else if (token == "uci") { 
             sync_cout << "id name Stockfish 4PC\n"
-                      << "option name Hash type spin default 16 min 1 max 33554432\n"
-                      << "option name Threads type spin default 1 min 1 max 1024\n"
-                      << "option name Clear Hash type button\n"
+                      << engine.get_options()
                       << "uciok" << sync_endl; 
         }
         else if (token == "setoption")  { setoption(is); }

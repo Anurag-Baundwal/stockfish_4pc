@@ -15,7 +15,7 @@ void SearchManager::check_time(Search::Worker&) {
 }
 
 Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
-    : threadIdx(threadId), manager(std::move(sm)), threads(sharedState.threads), tt(sharedState.tt) {
+    : threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
     clear();
 }
 

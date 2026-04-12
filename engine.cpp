@@ -28,6 +28,9 @@ constexpr auto StartFEN =
     "x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/"
     "x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
 
+constexpr int MaxHashMB  = 33554432;
+constexpr int MaxThreads = 1024;
+
 Engine::Engine() :
     states(new std::deque<StateInfo>(1)) {
 
@@ -39,11 +42,27 @@ Engine::Engine() :
     updateContext.onIter          = [](const Search::InfoIteration&){};
     updateContext.onBestmove      = [](std::string_view, std::string_view){};
 
-    // Initialize the ThreadPool with 1 thread by default
-    Search::SharedState sharedState(threads, tt);
-    threads.set(1, sharedState, updateContext);
+    // Register Options & Callbacks
+    options.add("Threads", Option(1, 1, MaxThreads, [this](const Option&) {
+        resize_threads();
+        return std::nullopt;
+    }));
 
-    set_tt_size(hashSizeMB);
+    options.add("Hash", Option(16, 1, MaxHashMB, [this](const Option& o) {
+        set_tt_size(o);
+        return std::nullopt;
+    }));
+
+    options.add("Clear Hash", Option([this](const Option&) {
+        search_clear();
+        return std::nullopt;
+    }));
+
+    // Initialize the ThreadPool with initial option values
+    Search::SharedState sharedState(options, threads, tt);
+    threads.set(sharedState, updateContext);
+
+    set_tt_size(options["Hash"]);
 }
 
 Engine::~Engine() {
@@ -57,7 +76,7 @@ std::uint64_t Engine::perft(int depth) {
 void Engine::go(Search::LimitsType& limits) {
     threads.stop = true;
     wait_for_search_finished();
-    threads.start_thinking(pos, states, limits);
+    threads.start_thinking(options, pos, states, limits);
 }
 
 void Engine::stop() {
@@ -93,18 +112,17 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
 
 // modifiers
 
-void Engine::set_threads(size_t num) {
+void Engine::resize_threads() {
     wait_for_search_finished();
-    Search::SharedState sharedState(threads, tt);
-    threads.set(num, sharedState, updateContext);
+    Search::SharedState sharedState(options, threads, tt);
+    threads.set(sharedState, updateContext);
     
     // Re-clear TT with new thread count to optimize parallel memory alignment
-    set_tt_size(hashSizeMB); 
+    set_tt_size(options["Hash"]); 
 }
 
 void Engine::set_tt_size(size_t mb) {
     wait_for_search_finished();
-    hashSizeMB = mb;
     tt.resize(mb, threads); // Parallel Memory Clearing
 }
 

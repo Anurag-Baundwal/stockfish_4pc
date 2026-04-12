@@ -119,8 +119,7 @@ uint64_t ThreadPool::nodes_searched() const { return accumulate(&Search::Worker:
 
 // Creates/destroys threads to match the requested number.
 // Created and launched threads will immediately go to sleep in idle_loop.
-void ThreadPool::set(size_t                                      requested, 
-                     Search::SharedState&                        sharedState,
+void ThreadPool::set(Search::SharedState&                        sharedState,
                      const Search::SearchManager::UpdateContext& updateContext) {
 
     if (threads.size() > 0)  // destroy any existing thread(s)
@@ -128,6 +127,8 @@ void ThreadPool::set(size_t                                      requested,
         main_thread()->wait_for_search_finished();
         threads.clear();
     }
+
+    const size_t requested = sharedState.options["Threads"];
 
     if (requested > 0)  // create new thread(s)
     {
@@ -181,7 +182,7 @@ size_t ThreadPool::num_threads() const { return threads.size(); }
 
 // Wakes up main thread waiting in idle_loop() and returns immediately.
 // Main thread will wake up other threads and start the search.
-void ThreadPool::start_thinking(Position& pos, StateListPtr& states, Search::LimitsType limits) {
+void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateListPtr& states, Search::LimitsType limits) {
 
     main_thread()->wait_for_search_finished();
 
