@@ -49,6 +49,19 @@ constexpr auto StartFEN =
     "x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
 
 UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {
+    // Bind UCI Option Output Callback
+    engine.get_options().add_info_listener([](const std::optional<std::string>& str) {
+        if (str.has_value()) {
+            std::istringstream ss(*str);
+            std::string line;
+            while (std::getline(ss, line)) {
+                if (!line.empty()) {
+                    sync_cout << "info string " << line << sync_endl;
+                }
+            }
+        }
+    });
+
     // Bind UCI Output Callbacks
     engine.set_on_update_no_moves([](const Search::InfoShort& info) {
         // sync_cout << "info depth " << info.depth << sync_endl;

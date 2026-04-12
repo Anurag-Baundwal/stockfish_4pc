@@ -45,17 +45,19 @@ Engine::Engine() :
     // Register Options & Callbacks
     options.add("Threads", Option(1, 1, MaxThreads, [this](const Option&) {
         resize_threads();
-        return std::nullopt;
+        size_t n = threads.num_threads();
+        return std::make_optional<std::string>("Using " + std::to_string(n) + (n == 1 ? " thread" : " threads"));
     }));
 
     options.add("Hash", Option(16, 1, MaxHashMB, [this](const Option& o) {
         set_tt_size(o);
-        return std::nullopt;
+        int mb = o; // Triggers the implicit cast to int
+        return std::make_optional<std::string>("Using " + std::to_string(mb) + " MB for hash table");
     }));
 
     options.add("Clear Hash", Option([this](const Option&) {
         search_clear();
-        return std::nullopt;
+        return std::make_optional<std::string>("Transposition table cleared");
     }));
 
     // Initialize the ThreadPool with initial option values
