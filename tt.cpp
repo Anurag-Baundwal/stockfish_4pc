@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include "thread.h"
 
 namespace Stockfish {
 
@@ -142,17 +143,36 @@ TranspositionTable::~TranspositionTable() = default;
 // Sets the size of the transposition table,
 // measured in megabytes. Transposition table consists
 // of clusters and each cluster consists of ClusterSize number of TTEntry.
-void TranspositionTable::resize(size_t mbSize) {
+void TranspositionTable::resize(size_t mbSize, ThreadPool& threads) {
     size_t size = (mbSize * 1024 * 1024) / sizeof(Cluster);
     table.assign(size, Cluster{});
     clusterCount = size;
+    clear(threads);
 }
 
 
-// Initializes the entire transposition table to zero.
-void TranspositionTable::clear() {
-    std::memset(table.data(), 0, table.size() * sizeof(Cluster));
+// Initializes the entire transposition table to zero,
+// in a multi-threaded way.
+void TranspositionTable::clear(ThreadPool& threads) {
     generation8 = 0;
+    const size_t threadCount = threads.num_threads();
+    
+    if (threadCount == 0 || table.empty()) return;
+
+    for (size_t i = 0; i < threadCount; ++i) {
+        threads.run_on_thread(i, [this, i, threadCount]() {
+            // Each thread will zero its part of the hash table
+            const size_t stride = clusterCount / threadCount;
+            const size_t start  = stride * i;
+            const size_t len    = (i + 1 == threadCount) ? (clusterCount - start) : stride;
+
+            std::memset(&table[start], 0, len * sizeof(Cluster));
+        });
+    }
+
+    for (size_t i = 0; i < threadCount; ++i) {
+        threads.wait_on_thread(i);
+    }
 }
 
 

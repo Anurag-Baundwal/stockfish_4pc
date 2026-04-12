@@ -1,8 +1,8 @@
 CXX      = g++
 CXXFLAGS = -std=c++17 -O3 -march=native -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra
-LDFLAGS  = -O3 -march=native -flto=auto -static -static-libgcc -static-libstdc++
+LDFLAGS  = -O3 -march=native -flto=auto -static -static-libgcc -static-libstdc++ -lpthread
 
-SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp thread.cpp tt.cpp uci.cpp
+SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp search.cpp thread.cpp tt.cpp uci.cpp
 TARGET = stockfish_4pc.exe
 
 all:

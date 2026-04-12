@@ -32,14 +32,46 @@ Engine::Engine() :
     states(new std::deque<StateInfo>(1)) {
 
     pos.set(StartFEN, &states->back());
-    tt.resize(16);
+
+    // Initialize dummy callbacks to prevent null crashes before UCI maps them
+    updateContext.onUpdateNoMoves = [](const Search::InfoShort&){};
+    updateContext.onUpdateFull    = [](const Search::InfoFull&){};
+    updateContext.onIter          = [](const Search::InfoIteration&){};
+    updateContext.onBestmove      = [](std::string_view, std::string_view){};
+
+    // Initialize the ThreadPool with 1 thread by default
+    Search::SharedState sharedState(threads, tt);
+    threads.set(1, sharedState, updateContext);
+
+    set_tt_size(hashSizeMB);
+}
+
+Engine::~Engine() {
+    wait_for_search_finished();
 }
 
 std::uint64_t Engine::perft(int depth) {
     return Benchmark::perft<true>(pos, depth);
 }
 
+void Engine::go(Search::LimitsType& limits) {
+    threads.stop = true;
+    wait_for_search_finished();
+    threads.start_thinking(pos, states, limits);
+}
+
+void Engine::stop() {
+    threads.stop = true;
+}
+
+void Engine::wait_for_search_finished() {
+    if (threads.num_threads() > 0)
+        threads.main_thread()->wait_for_search_finished();
+}
+
 void Engine::set_position(const std::string& fen, const std::vector<std::string>& moves) {
+    wait_for_search_finished(); // Must not modify state while searching
+    
     // Drop the old state and create a new one
     states = StateListPtr(new std::deque<StateInfo>(1));
 
@@ -61,13 +93,40 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
 
 // modifiers
 
+void Engine::set_threads(size_t num) {
+    wait_for_search_finished();
+    Search::SharedState sharedState(threads, tt);
+    threads.set(num, sharedState, updateContext);
+    
+    // Re-clear TT with new thread count to optimize parallel memory alignment
+    set_tt_size(hashSizeMB); 
+}
+
 void Engine::set_tt_size(size_t mb) {
-    // Note: In multi-threaded Stockfish, we wait for search to finish here.
-    tt.resize(mb);
+    wait_for_search_finished();
+    hashSizeMB = mb;
+    tt.resize(mb, threads); // Parallel Memory Clearing
 }
 
 void Engine::search_clear() {
-    tt.clear();
+    wait_for_search_finished();
+    tt.clear(threads);
+    threads.clear();
+}
+
+// Callbacks
+
+void Engine::set_on_update_no_moves(std::function<void(const Search::InfoShort&)>&& f) { 
+    updateContext.onUpdateNoMoves = std::move(f); 
+}
+void Engine::set_on_update_full(std::function<void(const Search::InfoFull&)>&& f) { 
+    updateContext.onUpdateFull = std::move(f); 
+}
+void Engine::set_on_iter(std::function<void(const Search::InfoIteration&)>&& f) { 
+    updateContext.onIter = std::move(f); 
+}
+void Engine::set_on_bestmove(std::function<void(std::string_view, std::string_view)>&& f) { 
+    updateContext.onBestmove = std::move(f); 
 }
 
 } // namespace Stockfish

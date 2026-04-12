@@ -6,11 +6,14 @@
 #define ENGINE_H_INCLUDED
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "position.h"
+#include "search.h"
+#include "thread.h"
 #include "tt.h"
 #include "types.h"
 
@@ -26,33 +29,49 @@ class Engine {
     Engine& operator=(const Engine&) = delete;
     Engine& operator=(Engine&&)      = delete;
 
-    ~Engine() = default;
+    ~Engine();
 
     std::uint64_t perft(int depth);
+
+    // Search Execution
+    void go(Search::LimitsType& limits);
+    void stop();
+    void wait_for_search_finished();
+
+    // UCI Update Callbacks
+    void set_on_update_no_moves(std::function<void(const Search::InfoShort&)>&& f);
+    void set_on_update_full(std::function<void(const Search::InfoFull&)>&& f);
+    void set_on_iter(std::function<void(const Search::InfoIteration&)>&& f);
+    void set_on_bestmove(std::function<void(std::string_view, std::string_view)>&& f);
 
     // set a new position, moves are in UCI format
     void set_position(const std::string& fen, const std::vector<std::string>& moves);
 
     // modifiers
-
+    void set_threads(size_t num);
     void set_tt_size(size_t mb);
     void search_clear();
 
     // utility functions
-
     const Position& position() const { return pos; }
     Position&       position()       { return pos; }
 
     std::string fen() const { return pos.fen(); }
     int         get_hashfull() const { return tt.hashfull(); }
     
-    // Provide TT access for the upcoming Search implementation
+    // Provide TT access for the Search implementation
     TranspositionTable& get_tt() { return tt; }
 
    private:
     Position           pos;
     StateListPtr       states;
     TranspositionTable tt;
+    ThreadPool         threads;
+
+    Search::SearchManager::UpdateContext updateContext;
+    
+    // Cache the TT size so we can re-initialize it correctly when threads resize
+    size_t hashSizeMB = 16; 
 };
 
 } // namespace Stockfish

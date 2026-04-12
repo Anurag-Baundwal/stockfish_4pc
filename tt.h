@@ -30,6 +30,8 @@
 
 namespace Stockfish {
 
+class ThreadPool; // Forward Declaration
+
 // Utility to calculate the high 64 bits of a 128-bit multiplication.
 inline size_t mul_hi64(uint64_t a, uint64_t b) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -102,8 +104,8 @@ class TranspositionTable {
     TranspositionTable(const TranspositionTable&) = delete;
     TranspositionTable& operator=(const TranspositionTable&) = delete;
 
-    void resize(size_t mbSize);  // Set TT size
-    void clear();                // Re-initialize memory
+    void resize(size_t mbSize, ThreadPool& threads); // Set TT size
+    void clear(ThreadPool& threads);                 // Re-initialize memory, multithreaded
     int  hashfull(int maxAge = 0)
       const;  // Approximate what fraction of entries (permille) have been written to during this root search
 

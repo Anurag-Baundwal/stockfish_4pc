@@ -48,7 +48,26 @@ constexpr auto StartFEN =
     "x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/"
     "x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
 
-UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {}
+UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {
+    // Bind UCI Output Callbacks
+    engine.set_on_update_no_moves([](const Search::InfoShort& info) {
+        // sync_cout << "info depth " << info.depth << sync_endl;
+    });
+
+    engine.set_on_update_full([](const Search::InfoFull& info) {
+        // ... (Reserved for when Search is implemented)
+    });
+
+    engine.set_on_iter([](const Search::InfoIteration& info) {
+        // ... (Reserved for when Search is implemented)
+    });
+
+    engine.set_on_bestmove([](std::string_view bestmove, std::string_view ponder) {
+        sync_cout << "bestmove " << bestmove;
+        if (!ponder.empty()) sync_cout << " ponder " << ponder;
+        sync_cout << sync_endl;
+    });
+}
 
 std::string UCIEngine::move(Move m) {
     if (m == Move::none()) return "(none)";
@@ -115,7 +134,11 @@ void UCIEngine::go(std::istringstream& is) {
                   << sync_endl;
     }
     else {
-        sync_cout << "info string 'go " << token << "' not yet implemented" << sync_endl;
+        // Just trigger the newly integrated thread-pool searching logic.
+        // We will do proper UCI limits parsing in the future.
+        Search::LimitsType limits;
+        limits.startTime = now(); // Mark search start point
+        engine.go(limits);
     }
 }
 
@@ -139,6 +162,13 @@ void UCIEngine::setoption(std::istringstream& is) {
             engine.set_tt_size(mb);
         } catch (...) {}
     }
+    else if (name == "Threads") {
+        try {
+            int threads = std::stoi(value);
+            threads = std::max(1, threads);
+            engine.set_threads(threads);
+        } catch (...) {}
+    }
     else if (name == "Clear Hash") {
         engine.search_clear();
     }
@@ -158,16 +188,20 @@ void UCIEngine::loop() {
         token.clear();
         is >> std::skipws >> token;
 
-        if      (token == "quit" || token == "stop") { break; }
+        if      (token == "quit" || token == "stop") { 
+            engine.stop(); 
+            if (token == "quit") break; 
+        }
         else if (token == "uci") { 
             sync_cout << "id name Stockfish 4PC\n"
                       << "option name Hash type spin default 16 min 1 max 33554432\n"
+                      << "option name Threads type spin default 1 min 1 max 1024\n"
                       << "option name Clear Hash type button\n"
                       << "uciok" << sync_endl; 
         }
         else if (token == "setoption")  { setoption(is); }
         else if (token == "isready")    { sync_cout << "readyok" << sync_endl; }
-        else if (token == "ucinewgame") { engine.search_clear(); } // Added!
+        else if (token == "ucinewgame") { engine.search_clear(); }
         else if (token == "position")   { position(is); }
         else if (token == "go")         { go(is); }
         else if (token == "d")          { sync_cout << engine.position() << sync_endl; }
