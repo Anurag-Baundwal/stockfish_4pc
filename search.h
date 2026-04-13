@@ -23,13 +23,16 @@
 #include "timeman.h"
 #include "types.h"
 
+/*
+#include "history.h"
+#include "nnue/network.h"
+#include "nnue/nnue_accumulator.h"
+#include "numa.h"
+#include "score.h"
+#include "syzygy/tbprobe.h"
+*/
+
 namespace Stockfish {
-
-class TranspositionTable;
-class ThreadPool;
-class OptionsMap;
-
-namespace Search {
 
 // Different node types, used as a template parameter
 enum NodeType {
@@ -38,29 +41,43 @@ enum NodeType {
     Root
 };
 
+class TranspositionTable;
+class ThreadPool;
+class OptionsMap;
+
+namespace Search {
+
 // Stack struct keeps track of the information we need to remember from nodes
 // shallower and deeper in the tree during the search.
 struct Stack {
-    Move* pv;
-    int   ply;
-    Move  currentMove;
-    Move  excludedMove;
-    Value staticEval;
-    int   statScore;
-    int   moveCount;
-    bool  inCheck;
-    bool  ttPv;
-    bool  ttHit;
-    bool  followPV;
-    int   cutoffCnt;
-    int   reduction;
+    Move*                       pv;
+    /*
+    PieceToHistory*             continuationHistory;
+    CorrectionHistory<PieceTo>* continuationCorrectionHistory;
+    */
+    int                         ply;
+    Move                        currentMove;
+    /* Move                     excludedMove; */
+    Value                       staticEval;
+    /* int                      statScore; */
+    int                         moveCount;
+    bool                        inCheck;
+    /*
+    bool                        ttPv;
+    bool                        ttHit;
+    bool                        followPV;
+    int                         cutoffCnt;
+    int                         reduction;
+    */
 };
 
 // RootMove struct is used for moves at the root of the tree.
 struct RootMove {
+
     explicit RootMove(Move m) :
         pv(1, m) {}
-    
+        
+    /* bool extract_ponder_from_tt(const TranspositionTable& tt, Position& pos); */
     bool operator==(const Move& m) const { return pv[0] == m; }
     
     // Sort in descending order
@@ -77,6 +94,10 @@ struct RootMove {
     bool              scoreLowerbound  = false;
     bool              scoreUpperbound  = false;
     int               selDepth         = 0;
+    /*
+    int               tbRank           = 0;
+    Value             tbScore;
+    */
     std::vector<Move> pv;
 };
 
@@ -104,16 +125,23 @@ struct LimitsType {
     bool                     ponderMode;
 };
 
-// Holds universally required data to forward to workers
+// The UCI stores the uci options, thread pool, and transposition table.
+// This struct is used to easily forward data to the Search::Worker class.
 struct SharedState {
-    SharedState(const OptionsMap& optionsMap, ThreadPool& threadPool, TranspositionTable& transpositionTable) :
+    SharedState(const OptionsMap&           optionsMap,
+                ThreadPool&                 threadPool,
+                TranspositionTable&         transpositionTable) :
         options(optionsMap),
         threads(threadPool),
         tt(transpositionTable) {}
 
-    const OptionsMap&   options;
-    ThreadPool&         threads;
-    TranspositionTable& tt;
+    const OptionsMap&                                         options;
+    ThreadPool&                                               threads;
+    TranspositionTable&                                       tt;
+    /*
+    std::map<NumaIndex, SharedHistories>&                     sharedHistories;
+    const LazyNumaReplicatedSystemWide<Eval::NNUE::Networks>& networks;
+    */
 };
 
 class Worker;
@@ -138,6 +166,7 @@ struct InfoFull: InfoShort {
     size_t           timeMs;
     size_t           nodes;
     size_t           nps;
+    /* size_t        tbHits; */
     std::string_view pv;
     int              hashfull;
 };
@@ -193,31 +222,52 @@ class NullSearchManager: public ISearchManager {
     void check_time(Search::Worker&) override {}
 };
 
-// Worker is the class that does the actual search (instantiated once per thread)
+// Search::Worker is the class that does the actual search.
 class Worker {
    public:
-    Worker(SharedState&, std::unique_ptr<ISearchManager>, size_t);
+    Worker(SharedState&,
+           std::unique_ptr<ISearchManager>,
+           size_t /*,
+           size_t,
+           size_t,
+           NumaReplicatedAccessToken */);
 
     void clear();
     void start_searching();
+
     bool is_mainthread() const { return threadIdx == 0; }
+
+    /* void ensure_network_replicated(); */
+
+    // --- Search Histories ---
+    /*
+    ButterflyHistory mainHistory;
+    LowPlyHistory    lowPlyHistory;
+    CapturePieceToHistory           captureHistory;
+    ContinuationHistory             continuationHistory[2][2];
+    CorrectionHistory<Continuation> continuationCorrectionHistory;
+    TTMoveHistory    ttMoveHistory;
+    SharedHistories& sharedHistory;
+    */
 
    private:
     void iterative_deepening();
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
-    void do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss);
-    void do_null_move(Position& pos, StateInfo& st, Stack* const ss);
+    /* void do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss); */
+    /* void do_null_move(Position& pos, StateInfo& st, Stack* const ss); */
     void undo_move(Position& pos, const Move move);
-    void undo_null_move(Position& pos);
+    /* void undo_null_move(Position& pos); */
 
     template<NodeType nodeType>
     Value search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, bool cutNode);
 
+    /*
     template<NodeType nodeType>
     Value qsearch(Position& pos, Stack* ss, Value alpha, Value beta);
+    */
 
-    int reduction(bool i, Depth d, int mn, int delta) const;
+    /* int reduction(bool i, Depth d, int mn, int delta) const; */
 
     SearchManager* main_manager() const {
         assert(threadIdx == 0);
@@ -231,8 +281,10 @@ class Worker {
 
     LimitsType            limits;
     size_t                pvIdx, pvLast;
-    std::atomic<uint64_t> nodes, bestMoveChanges;
+    std::atomic<uint64_t> nodes, bestMoveChanges; /* tbHits */
     int                   selDepth, nmpMinPly;
+
+    /* Value optimism[COLOR_NB]; */
 
     Position          rootPos;
     StateInfo         rootState;
@@ -242,7 +294,16 @@ class Worker {
     std::vector<Move> lastIterationPV;
 
     size_t                          threadIdx;
+    /*
+    size_t numaThreadIdx, numaTotal;
+    NumaReplicatedAccessToken numaAccessToken;
     std::array<int, MAX_MOVES>      reductions;
+    Tablebases::Config tbConfig;
+    const LazyNumaReplicatedSystemWide<Eval::NNUE::Networks>& networks;
+    Eval::NNUE::AccumulatorStack  accumulatorStack;
+    Eval::NNUE::AccumulatorCaches refreshTable;
+    */
+
     std::unique_ptr<ISearchManager> manager;
 
     const OptionsMap&   options;

@@ -78,8 +78,8 @@ UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {
     engine.set_on_bestmove([](std::string_view bestmove, std::string_view ponder) {
         sync_cout << "bestmove " << bestmove;
         if (!ponder.empty())
-            sync_cout << " ponder " << ponder;
-        sync_cout << sync_endl;
+            std::cout << " ponder " << ponder;
+        std::cout << sync_endl;
     });
 }
 

@@ -1,48 +1,417 @@
 /*
-  Stockfish 4PC - Search Dummy/Stub
+  Stockfish 4PC - Search Implementation
 */
 
 #include "search.h"
-#include "thread.h"
-#include "uci.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <utility>
+
+#include "bitboard.h"
+#include "evaluate.h"
+#include "misc.h"
 #include "movegen.h"
+#include "movepick.h"
+#include "position.h"
+#include "thread.h"
+#include "timeman.h"
 #include "tt.h"
+#include "types.h"
+#include "uci.h"
+#include "ucioption.h"
 
-namespace Stockfish::Search {
+namespace Stockfish {
 
-void SearchManager::check_time(Search::Worker&) {
-    // Stub
+using namespace Search;
+
+namespace {
+
+// Add a small random component to draw evaluations to avoid 3-fold blindness
+Value value_draw(size_t nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
+
+// Adds current move and appends child pv[]
+void update_pv(Move* pv, Move move, const Move* childPv) {
+    for (*pv++ = move; childPv && *childPv != Move::none();)
+        *pv++ = *childPv++;
+    *pv = Move::none();
 }
+
+} // namespace
 
 Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
     : threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
     clear();
 }
 
+// Reset histories, usually before a new game
 void Worker::clear() {
-    // Stub for history tables / accumulators
+    // Structural parity with Stockfish for future history/stats implementation.
 }
 
+// Called when the program receives the UCI 'go' command.
+// It searches from the root position and outputs the "bestmove".
 void Worker::start_searching() {
-    // Age out old TT entries
-    if (is_mainthread()) {
-        tt.new_search(); 
+    lastIterationPV.clear();
+
+    // Non-main threads go directly to iterative_deepening()
+    if (!is_mainthread()) {
+        iterative_deepening();
+        return;
     }
 
-    // Only the main thread is responsible for outputting to UCI
-    if (!is_mainthread()) return;
-
-    Move bestMove = Move::none();
-    auto moves = MoveList<LEGAL>(rootPos);
+    // Initialize Time Management
+    main_manager()->tm.init(limits, rootPos.side_to_move(), rootPos.game_ply(), options,
+                            main_manager()->originalTimeAdjust);
     
-    // Fallback pseudo-logic: instantly pick the very first legal move
-    if (moves.size() > 0) {
-        bestMove = *moves.begin(); 
+    // Age out old TT entries
+    tt.new_search(); 
+
+    if (rootMoves.empty()) {
+        rootMoves.emplace_back(Move::none());
+        Value v = rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW;
+        main_manager()->updates.onUpdateNoMoves({0, make_score(v, v)});
+    } else {
+        threads.start_searching();  // start non-main threads
+        iterative_deepening();      // main thread starts searching
     }
 
-    // Pass the chosen string to the UCI updateContext
-    std::string bestmoveStr = UCIEngine::move(bestMove);
-    main_manager()->updates.onBestmove(bestmoveStr, "");
+    // Wait until the GUI sends a "stop" or "ponderhit" command.
+    while (!threads.stop && (main_manager()->ponder || limits.infinite)) {}
+
+    threads.stop = true;
+    threads.wait_for_search_finished();
+
+    // When playing in 'nodes as time' mode, subtract the searched nodes from the available ones
+    if (limits.npmsec)
+        main_manager()->tm.advance_nodes_time(threads.nodes_searched() - limits.inc[rootPos.side_to_move()]);
+
+    Worker* bestThread = this;
+    if (int(options["MultiPV"]) == 1 && !limits.depth && rootMoves[0].pv[0] != Move::none())
+        bestThread = threads.get_best_thread()->worker.get();
+
+    main_manager()->bestPreviousScore        = bestThread->rootMoves[0].score;
+    main_manager()->bestPreviousAverageScore = bestThread->rootMoves[0].averageScore;
+
+    std::string ponder = "";
+    if (bestThread->rootMoves[0].pv.size() > 1)
+        ponder = UCIEngine::move(bestThread->rootMoves[0].pv[1]);
+
+    if (bestThread != this)
+        main_manager()->pv(*bestThread, threads, tt, bestThread->completedDepth);
+
+    auto bestmove = UCIEngine::move(bestThread->rootMoves[0].pv[0]);
+    main_manager()->updates.onBestmove(bestmove, ponder);
 }
 
-} // namespace Stockfish::Search
+// Main iterative deepening loop. It calls search() repeatedly with increasing depth 
+// until the allocated thinking time has been consumed or the user stops the search.
+void Worker::iterative_deepening() {
+    SearchManager* mainThread = (is_mainthread() ? main_manager() : nullptr);
+    Move pv[MAX_PLY + 1];
+
+    Value alpha, beta, bestValue = -VALUE_INFINITE;
+    (void)bestValue; 
+
+    // Search stack setup
+    Stack stack[MAX_PLY + 10] = {};
+    Stack* ss = stack + 7;
+    for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
+    ss->pv = pv;
+
+    size_t multiPV = std::min(size_t(options["MultiPV"]), rootMoves.size());
+
+    // Iterative deepening loop until requested to stop or max depth is reached
+    while (++rootDepth < MAX_PLY && !threads.stop && !(limits.depth && mainThread && rootDepth > limits.depth)) {
+
+        // Save the last iteration's scores before searching the new PV line
+        for (RootMove& rm : rootMoves)
+            rm.previousScore = rm.score;
+
+        pvIdx = 0;
+        pvLast = 0;
+
+        // MultiPV loop. We perform a full root search for each PV line
+        for (pvIdx = 0; pvIdx < multiPV; ++pvIdx) {
+            selDepth = 0;
+            alpha = -VALUE_INFINITE;
+            beta = VALUE_INFINITE;
+
+            bestValue = search<Root>(rootPos, ss, alpha, beta, rootDepth, false);
+
+            // Bring the best move to the front
+            std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size());
+
+            if (threads.stop) break;
+        }
+
+        if (!threads.stop) {
+            completedDepth = rootDepth;
+            lastIterationPV = rootMoves[0].pv;
+        }
+
+        // Have we found a "mate in x" after a completed iteration?
+        if (limits.mate && !threads.stop
+            && ((rootMoves[0].score >= VALUE_MATE_IN_MAX_PLY && VALUE_MATE - rootMoves[0].score <= 2 * limits.mate)
+                || (rootMoves[0].score <= VALUE_MATED_IN_MAX_PLY && VALUE_MATE + rootMoves[0].score <= 2 * limits.mate)))
+            threads.stop = true;
+
+        if (!mainThread) continue;
+
+        // Provide UCI updates
+        if (!threads.stop || nodes > 10000000)
+            main_manager()->pv(*this, threads, tt, rootDepth);
+
+        // Do we have time for the next iteration? Can we stop searching now?
+        if (!threads.stop && !mainThread->stopOnPonderhit) {
+            auto elapsedTime = elapsed();
+
+            if (limits.use_time_management()) {
+                double totalTime = mainThread->tm.optimum(); 
+
+                if (elapsedTime > std::min(totalTime, (double)mainThread->tm.maximum())) {
+                    if (mainThread->ponder) mainThread->stopOnPonderhit = true;
+                    else threads.stop = true;
+                } else {
+                    threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.50;
+                }
+            } else if (limits.movetime && elapsedTime >= limits.movetime) {
+                if (mainThread->ponder) mainThread->stopOnPonderhit = true;
+                else threads.stop = true;
+            } else if (limits.nodes && threads.nodes_searched() >= limits.nodes) {
+                if (mainThread->ponder) mainThread->stopOnPonderhit = true;
+                else threads.stop = true;
+            }
+        }
+    }
+}
+
+void Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
+    // Preferable over fetch_add to avoid locking instructions
+    nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    
+    pos.do_move(move, st);
+    
+    if (ss != nullptr) ss->currentMove = move;
+}
+
+void Worker::undo_move(Position& pos, const Move move) {
+    pos.undo_move(move);
+}
+
+// Main search function for both PV and non-PV nodes. Currently implements
+// a stripped-down Alpha-Beta + Principal Variation Search (PVS) framework.
+template<NodeType nodeType>
+Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, bool cutNode) {
+    (void)cutNode; 
+    
+    constexpr bool PvNode   = nodeType != NonPV;
+    constexpr bool rootNode = nodeType == Root;
+
+    // Step 1. Terminal conditions (base depth evaluation)
+    if (depth <= 0)
+        return evaluate(pos); // Fallback: directly evaluate instead of Quiescence search 
+
+    // Limit the depth if extensions made it too large
+    depth = std::min(depth, MAX_PLY - 1);
+
+    // Step 2. Check for the available remaining time
+    // Explicitly invoked during search to ensure we stop immediately on movetime limits
+    if (is_mainthread())
+        main_manager()->check_time(*this);
+
+    if (!rootNode) {
+        // Step 3. Check for aborted search and immediate draw
+        if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+            return (ss->ply >= MAX_PLY && !pos.checkers()) ? evaluate(pos) : value_draw(nodes);
+
+        // Step 4. Mate distance pruning
+        alpha = std::max(mated_in(ss->ply), alpha);
+        beta  = std::min(mate_in(ss->ply + 1), beta);
+        if (alpha >= beta) return alpha;
+    }
+
+    Move pv[MAX_PLY + 1];
+    StateInfo st;
+
+    Value bestValue = -VALUE_INFINITE;
+    Value value;
+
+    // Initialize node
+    ss->inCheck = pos.checkers().operator bool();
+    ss->moveCount = 0;
+    
+    // Used to send selDepth info to GUI
+    if (PvNode && selDepth < ss->ply + 1) 
+        selDepth = ss->ply + 1;
+
+    // Step 5. 4PC: Check for immediate game end (King capture)
+    // In 4PC, kings can be left exposed to another player due to turn interleaving.
+    if (!rootNode) {
+        Value gameEndVal;
+        if (pos.is_immediate_game_end(gameEndVal, ss->ply)) {
+            return gameEndVal;
+        }
+    }
+
+    // Prepare to search the moves
+    MovePicker mp(pos, Move::none(), depth);
+    Move move, bestMove = Move::none();
+
+    if (PvNode) (ss + 1)->pv = pv;
+
+    // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
+    while ((move = mp.next_move()) != Move::none()) {
+        assert(move.is_ok());
+
+        // Check for legality
+        if (!pos.legal(move)) continue;
+
+        // At root obey the "searchmoves" option and skip moves not listed in Root Move List.
+        if (rootNode && !std::count(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size(), move))
+            continue;
+
+        ss->moveCount++;
+        
+        if (rootNode && is_mainthread() && nodes > 500000)
+            main_manager()->updates.onIter({depth, UCIEngine::move(move), ss->moveCount + pvIdx});
+
+        if (PvNode) (ss + 1)->pv[0] = Move::none();
+
+        // Step 7. Make the move
+        do_move(pos, move, st, ss);
+
+        // Step 8. Principal Variation Search (PVS)
+        if (PvNode && ss->moveCount > 1) {
+            value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, depth - 1, true);
+            if (value > alpha && value < beta) {
+                value = -search<PV>(pos, ss + 1, -beta, -alpha, depth - 1, false);
+            }
+        } else {
+            value = -search<PvNode ? PV : NonPV>(pos, ss + 1, -beta, -alpha, depth - 1, false);
+        }
+
+        // Step 9. Undo move
+        undo_move(pos, move);
+
+        // Finished searching the move. If a stop occurred, return immediately.
+        if (threads.stop.load(std::memory_order_relaxed))
+            return VALUE_ZERO;
+
+        // Step 10. Check for a new best move
+        if (rootNode) {
+            RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
+            rm.effort += 1;
+            
+            // PV move or new best move?
+            if (ss->moveCount == 1 || value > alpha) {
+                rm.score = rm.uciScore = value;
+                rm.selDepth = selDepth;
+                
+                rm.pv.resize(1);
+                for (Move* m = (ss + 1)->pv; *m != Move::none(); ++m)
+                    rm.pv.push_back(*m);
+                    
+                if (ss->moveCount > 1 && !pvIdx) ++bestMoveChanges;
+            } else {
+                rm.score = -VALUE_INFINITE;
+            }
+        }
+
+        if (value > bestValue) {
+            bestValue = value;
+            if (value > alpha) {
+                bestMove = move;
+                if (PvNode && !rootNode) update_pv(ss->pv, move, (ss + 1)->pv);
+                
+                alpha = value;
+                if (value >= beta) break; // Beta cutoff
+            }
+        }
+    }
+
+    // Step 11. Checkmate and stalemate resolution
+    if (ss->moveCount == 0) {
+        bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
+    }
+
+    return bestValue;
+}
+
+TimePoint Worker::elapsed() const {
+    return main_manager()->tm.elapsed([this]() { return threads.nodes_searched(); });
+}
+
+TimePoint Worker::elapsed_time() const { 
+    return main_manager()->tm.elapsed_time(); 
+}
+
+Value Worker::evaluate(const Position& pos) {
+    return Eval::evaluate(pos);
+}
+
+// Used to detect when we are out of available time and thus stop the search.
+void SearchManager::check_time(Search::Worker& worker) {
+    if (--callsCnt > 0) return;
+
+    // Adjust check rate based on nodes or default to 512
+    callsCnt = worker.limits.nodes ? std::min(512, int(worker.limits.nodes / 1024)) : 512;
+
+    if (ponder) return;
+
+    TimePoint elapsed = tm.elapsed([&worker]() { return worker.threads.nodes_searched(); });
+
+    if (worker.completedDepth >= 1
+        && ((worker.limits.use_time_management() && (elapsed > tm.maximum() || stopOnPonderhit))
+            || (worker.limits.movetime && elapsed >= worker.limits.movetime)
+            || (worker.limits.nodes && worker.threads.nodes_searched() >= worker.limits.nodes)))
+        worker.threads.stop = true;
+}
+
+void SearchManager::pv(Search::Worker& worker, const ThreadPool& threads, const TranspositionTable& tt, Depth depth) {
+    const auto nodes = threads.nodes_searched();
+    auto& rootMoves = worker.rootMoves;
+    
+    (void)worker.pvIdx; 
+
+    size_t multiPV = std::min(size_t(worker.options["MultiPV"]), rootMoves.size());
+
+    for (size_t i = 0; i < multiPV; ++i) {
+        bool updated = rootMoves[i].score != -VALUE_INFINITE;
+        if (depth == 1 && !updated && i > 0) continue;
+
+        Depth d = updated ? depth : std::max(1, depth - 1);
+        Value v = updated ? rootMoves[i].uciScore : rootMoves[i].previousScore;
+
+        if (v == -VALUE_INFINITE) v = VALUE_ZERO;
+
+        std::string pv;
+        for (Move m : rootMoves[i].pv)
+            pv += UCIEngine::move(m) + " ";
+        if (!pv.empty()) pv.pop_back();
+
+        InfoFull info;
+        info.depth    = d;
+        info.selDepth = rootMoves[i].selDepth;
+        info.multiPV  = i + 1;
+        info.score    = make_score(v, v);
+
+        TimePoint time = std::max(TimePoint(1), tm.elapsed_time());
+        info.timeMs    = time;
+        info.nodes     = nodes;
+        info.nps       = nodes * 1000 / time;
+        info.pv        = pv;
+        info.hashfull  = tt.hashfull();
+
+        updates.onUpdateFull(info);
+    }
+}
+
+}  // namespace Stockfish

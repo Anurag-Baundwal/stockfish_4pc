@@ -184,6 +184,9 @@ size_t ThreadPool::num_threads() const { return threads.size(); }
 // Main thread will wake up other threads and start the search.
 void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateListPtr& states, Search::LimitsType limits) {
 
+    // Silence unused parameter warning
+    (void)options;
+
     main_thread()->wait_for_search_finished();
 
     main_manager()->stopOnPonderhit = stop = false;
