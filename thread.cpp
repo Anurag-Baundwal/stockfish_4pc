@@ -158,13 +158,7 @@ void ThreadPool::clear() {
     for (auto&& th : threads)
         th->wait_for_search_finished();
 
-    // These two affect the time taken on the first move of a game:
-    main_manager()->bestPreviousAverageScore = VALUE_INFINITE;
-    main_manager()->previousTimeReduction    = 0.85;
-
-    main_manager()->callsCnt           = 0;
-    main_manager()->bestPreviousScore  = VALUE_INFINITE;
-    main_manager()->originalTimeAdjust = -1;
+    main_manager()->callsCnt = 0;
     main_manager()->tm.clear();
 }
 
@@ -182,7 +176,7 @@ size_t ThreadPool::num_threads() const { return threads.size(); }
 
 // Wakes up main thread waiting in idle_loop() and returns immediately.
 // Main thread will wake up other threads and start the search.
-void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateListPtr& states, Search::LimitsType limits) {
+void ThreadPool::start_thinking(const OptionsMap& /*options*/, Position& pos, StateListPtr& states, Search::LimitsType limits) {
 
     main_thread()->wait_for_search_finished();
 
@@ -223,8 +217,7 @@ void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateL
         // Capture tptr by value to avoid data races as the loop advances
         th->run_custom_job([&, tptr = th.get()]() {
             tptr->worker->limits = limits;
-            tptr->worker->nodes = tptr->worker->bestMoveChanges = 0;
-            tptr->worker->nmpMinPly                             = 0;
+            tptr->worker->nodes  = 0;
             tptr->worker->rootDepth = tptr->worker->completedDepth = 0;
             tptr->worker->rootMoves                             = rootMoves;
             tptr->worker->rootPos.set(pos.fen(), &tptr->worker->rootState);
@@ -244,7 +237,6 @@ Thread* ThreadPool::get_best_thread() const {
     Value   maxScore   = -VALUE_INFINITE;
 
     // Simplified thread voting: We select the absolute highest score.
-    // (Note: Official Stockfish uses a complex heuristic factoring in depth/pv size here)
     for (auto&& th : threads)
     {
         if (th->worker->rootMoves[0].score > maxScore)
