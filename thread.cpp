@@ -182,7 +182,7 @@ size_t ThreadPool::num_threads() const { return threads.size(); }
 
 // Wakes up main thread waiting in idle_loop() and returns immediately.
 // Main thread will wake up other threads and start the search.
-void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateListPtr& states, Search::LimitsType limits) {
+void ThreadPool::start_thinking(const OptionsMap& /*options*/, Position& pos, StateListPtr& states, Search::LimitsType limits) {
 
     main_thread()->wait_for_search_finished();
 

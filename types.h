@@ -145,6 +145,11 @@ constexpr Value convert_mate_value(Value v, int ply) {
           : v;
 }
 
+constexpr bool is_valid(Value v) { return v > -VALUE_NONE && v < VALUE_NONE; }
+constexpr bool is_win(Value v) { return v >= VALUE_MATE_IN_MAX_PLY && v <= VALUE_MATE; }
+constexpr bool is_loss(Value v) { return v <= VALUE_MATED_IN_MAX_PLY && v >= -VALUE_MATE; }
+constexpr bool is_decisive(Value v) { return is_win(v) || is_loss(v); }
+
 // HCE Material Values
 constexpr Value PawnValueMg   = 128,   PawnValueEg   = 213;
 constexpr Value KnightValueMg = 781,   KnightValueEg = 854;
