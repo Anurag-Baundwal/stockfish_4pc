@@ -60,6 +60,14 @@ Engine::Engine() :
         return std::make_optional<std::string>("Transposition table cleared");
     }));
 
+    options.add("Ponder", Option(false));
+
+    options.add("MultiPV", Option(1, 1, MAX_MOVES));
+
+    options.add("Move Overhead", Option(10, 0, 5000));
+
+    options.add("nodestime", Option(0, 0, 10000));
+
     // Initialize the ThreadPool with initial option values
     Search::SharedState sharedState(options, threads, tt);
     threads.set(sharedState, updateContext);

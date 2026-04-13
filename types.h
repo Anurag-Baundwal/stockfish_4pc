@@ -1,5 +1,5 @@
 /*
-  Stockfish 4PC - Derived from Stockfish 17 & 11
+  Stockfish 4PC - Types Header
 */
 
 #ifndef TYPES_H_INCLUDED
@@ -144,6 +144,20 @@ constexpr Value convert_mate_value(Value v, int ply) {
           : v == -VALUE_MATE ? mated_in(ply)
           : v;
 }
+
+constexpr bool is_valid(Value value) { return value != VALUE_NONE; }
+
+constexpr bool is_win(Value value) {
+    assert(is_valid(value));
+    return value >= VALUE_MATE_IN_MAX_PLY && value <= VALUE_MATE;
+}
+
+constexpr bool is_loss(Value value) {
+    assert(is_valid(value));
+    return value <= VALUE_MATED_IN_MAX_PLY && value >= -VALUE_MATE;
+}
+
+constexpr bool is_decisive(Value value) { return is_win(value) || is_loss(value); }
 
 // HCE Material Values
 constexpr Value PawnValueMg   = 128,   PawnValueEg   = 213;

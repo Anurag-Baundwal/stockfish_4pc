@@ -1,19 +1,5 @@
 /*
-  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
-  Copyright (C) 2004-2026 The Stockfish developers (see AUTHORS file)
-
-  Stockfish is free software: you can redistribute it and/or modify
-  it under the terms of the GNU General Public License as published by
-  the Free Software Foundation, either version 3 of the License, or
-  (at your option) any later version.
-
-  Stockfish is distributed in the hope that it will be useful,
-  but WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-  GNU General Public License for more details.
-
-  You should have received a copy of the GNU General Public License
-  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+  Stockfish 4PC - UCI Implementation
 */
 
 #include "uci.h"
@@ -27,7 +13,9 @@
 
 #include "misc.h"
 #include "movegen.h"
+#include "position.h"
 #include "types.h"
+#include "ucioption.h"
 
 namespace Stockfish {
 
@@ -51,35 +39,64 @@ constexpr auto StartFEN =
 UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {
     // Bind UCI Option Output Callback
     engine.get_options().add_info_listener([](const std::optional<std::string>& str) {
-        if (str.has_value()) {
+        if (str.has_value())
+        {
             std::istringstream ss(*str);
-            std::string line;
-            while (std::getline(ss, line)) {
-                if (!line.empty()) {
+            std::string        line;
+            while (std::getline(ss, line))
+            {
+                if (!line.empty())
                     sync_cout << "info string " << line << sync_endl;
-                }
             }
         }
     });
 
     // Bind UCI Output Callbacks
     engine.set_on_update_no_moves([](const Search::InfoShort& info) {
-        // sync_cout << "info depth " << info.depth << sync_endl;
+        sync_cout << "info depth " << info.depth 
+                  << " score " << format_score(mg_value(info.score)) << sync_endl;
     });
 
     engine.set_on_update_full([](const Search::InfoFull& info) {
-        // ... (Reserved for when Search is implemented)
+        sync_cout << "info depth " << info.depth
+                  << " seldepth " << info.selDepth
+                  << " multipv " << info.multiPV
+                  << " score " << format_score(mg_value(info.score))
+                  << " nodes " << info.nodes
+                  << " nps " << info.nps
+                  << " hashfull " << info.hashfull
+                  << " time " << info.timeMs
+                  << " pv " << info.pv << sync_endl;
     });
 
     engine.set_on_iter([](const Search::InfoIteration& info) {
-        // ... (Reserved for when Search is implemented)
+        sync_cout << "info depth " << info.depth 
+                  << " currmove " << info.currmove 
+                  << " currmovenumber " << info.currmovenumber << sync_endl;
     });
 
     engine.set_on_bestmove([](std::string_view bestmove, std::string_view ponder) {
         sync_cout << "bestmove " << bestmove;
-        if (!ponder.empty()) sync_cout << " ponder " << ponder;
+        if (!ponder.empty())
+            sync_cout << " ponder " << ponder;
         sync_cout << sync_endl;
     });
+}
+
+std::string UCIEngine::format_score(Value v) {
+    std::stringstream ss;
+    if (std::abs(v) >= VALUE_MATE_IN_MAX_PLY)
+    {
+        // Distance to mate calculation
+        int mate_dist = (v > 0 ? VALUE_MATE - v + 1 : -VALUE_MATE - v) / 2;
+        ss << "mate " << mate_dist;
+    }
+    else
+    {
+        // Convert internal value to standard centipawns (1 Pawn = PawnValueMg)
+        ss << "cp " << (v * 100 / PawnValueMg);
+    }
+    return ss.str();
 }
 
 std::string UCIEngine::move(Move m) {
@@ -109,12 +126,14 @@ void UCIEngine::position(std::istringstream& is) {
 
     if (token == "startpos")
     {
-        fen   = StartFEN;
+        fen = StartFEN;
         is >> token;
     }
     else if (token == "fen")
+    {
         while (is >> token && token != "moves")
             fen += token + " ";
+    }
     else
         return;
 
@@ -125,34 +144,82 @@ void UCIEngine::position(std::istringstream& is) {
     engine.set_position(fen, moves);
 }
 
+Search::LimitsType UCIEngine::parse_limits(std::istringstream& is) {
+    Search::LimitsType limits;
+    std::string        token;
+    
+    limits.startTime = now(); // Mark search start point
+
+    while (is >> token)
+    {
+        if (token == "searchmoves")
+        {
+            while (is >> token)
+                limits.searchmoves.push_back(token);
+        }
+        else if (token == "wtime" || token == "rtime")
+            is >> limits.time[RED];
+        else if (token == "btime")
+            is >> limits.time[BLUE];
+        else if (token == "ytime")
+            is >> limits.time[YELLOW];
+        else if (token == "gtime")
+            is >> limits.time[GREEN];
+        else if (token == "winc" || token == "rinc")
+            is >> limits.inc[RED];
+        else if (token == "binc")
+            is >> limits.inc[BLUE];
+        else if (token == "yinc")
+            is >> limits.inc[YELLOW];
+        else if (token == "ginc")
+            is >> limits.inc[GREEN];
+        else if (token == "movestogo")
+            is >> limits.movestogo;
+        else if (token == "depth")
+            is >> limits.depth;
+        else if (token == "nodes")
+            is >> limits.nodes;
+        else if (token == "movetime")
+            is >> limits.movetime;
+        else if (token == "mate")
+            is >> limits.mate;
+        else if (token == "perft")
+            is >> limits.perft;
+        else if (token == "infinite")
+            limits.infinite = 1;
+        else if (token == "ponder")
+            limits.ponderMode = true;
+    }
+
+    return limits;
+}
+
 void UCIEngine::go(std::istringstream& is) {
-    std::string token;
-    is >> token;
+    
+    Search::LimitsType limits = parse_limits(is);
 
-    if (token == "perft") {
-        int depth = 1;
-        is >> depth;
-
-        auto start  = std::chrono::steady_clock::now();
-        uint64_t nodes = engine.perft(depth);
-        auto end    = std::chrono::steady_clock::now();
-
-        std::chrono::duration<double> diff = end - start;
-        double   seconds = diff.count();
-        uint64_t nps     = (seconds > 0) ? static_cast<uint64_t>(nodes / seconds) : 0;
-
-        sync_cout << "\nNodes searched: "         << nodes
-                  << "\nTime taken: "             << seconds << "s"
-                  << "\nNodes per second (NPS): " << nps
-                  << sync_endl;
-    }
-    else {
-        // Just trigger the newly integrated thread-pool searching logic.
-        // We will do proper UCI limits parsing in the future.
-        Search::LimitsType limits;
-        limits.startTime = now(); // Mark search start point
+    if (limits.perft)
+        perft(limits);
+    else
         engine.go(limits);
-    }
+}
+
+std::uint64_t UCIEngine::perft(const Search::LimitsType& limits) {
+
+    auto start = std::chrono::steady_clock::now();
+    uint64_t nodes = engine.perft(limits.perft);
+    auto end = std::chrono::steady_clock::now();
+
+    std::chrono::duration<double> diff = end - start;
+    double   seconds = diff.count();
+    uint64_t nps     = (seconds > 0) ? static_cast<uint64_t>(nodes / seconds) : 0;
+
+    sync_cout << "\nNodes searched: "         << nodes
+              << "\nTime taken: "             << seconds << "s"
+              << "\nNodes per second (NPS): " << nps
+              << sync_endl;
+
+    return nodes;
 }
 
 void UCIEngine::setoption(std::istringstream& is) {
@@ -174,21 +241,30 @@ void UCIEngine::loop() {
         token.clear();
         is >> std::skipws >> token;
 
-        if      (token == "quit" || token == "stop") { 
+        if (token == "quit" || token == "stop")
+        {
             engine.stop(); 
-            if (token == "quit") break; 
+            if (token == "quit")
+                break; 
         }
-        else if (token == "uci") { 
+        else if (token == "uci")
+        { 
             sync_cout << "id name Stockfish 4PC\n"
                       << engine.get_options()
                       << "uciok" << sync_endl; 
         }
-        else if (token == "setoption")  { setoption(is); }
-        else if (token == "isready")    { sync_cout << "readyok" << sync_endl; }
-        else if (token == "ucinewgame") { engine.search_clear(); }
-        else if (token == "position")   { position(is); }
-        else if (token == "go")         { go(is); }
-        else if (token == "d")          { sync_cout << engine.position() << sync_endl; }
+        else if (token == "setoption")
+            setoption(is);
+        else if (token == "isready")
+            sync_cout << "readyok" << sync_endl;
+        else if (token == "ucinewgame")
+            engine.search_clear();
+        else if (token == "position")
+            position(is);
+        else if (token == "go")
+            go(is);
+        else if (token == "d")
+            sync_cout << engine.position() << sync_endl;
         else if (!token.empty() && token[0] != '#')
             sync_cout << "Unknown command: '" << cmd << "'" << sync_endl;
 
