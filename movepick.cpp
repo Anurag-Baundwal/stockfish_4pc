@@ -174,13 +174,15 @@ top:
 
     case GOOD_CAPTURE :
         if (select([&]() {
-                // Filter out bad captures using Static Exchange Evaluation (SEE). 
-                // We keep bad captures for the BAD_CAPTURE stage.
+                // TEMPORARY: Disable SEE by assuming every capture is "good" (>= 0)
+                return true; 
+                
+                /* Original logic commented out:
                 if (pos.see_ge(*cur, 0))
                     return true;
-
                 std::swap(*endBadCaptures++, *cur);
                 return false;
+                */
             }))
             return *(cur - 1);
 
