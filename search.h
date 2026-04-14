@@ -25,11 +25,7 @@
 
 /*
 #include "history.h"
-#include "nnue/network.h"
-#include "nnue/nnue_accumulator.h"
-#include "numa.h"
 #include "score.h"
-#include "syzygy/tbprobe.h"
 */
 
 namespace Stockfish {
@@ -94,10 +90,6 @@ struct RootMove {
     bool              scoreLowerbound  = false;
     bool              scoreUpperbound  = false;
     int               selDepth         = 0;
-    /*
-    int               tbRank           = 0;
-    Value             tbScore;
-    */
     std::vector<Move> pv;
 };
 
@@ -128,19 +120,20 @@ struct LimitsType {
 // The UCI stores the uci options, thread pool, and transposition table.
 // This struct is used to easily forward data to the Search::Worker class.
 struct SharedState {
-    SharedState(const OptionsMap&           optionsMap,
-                ThreadPool&                 threadPool,
-                TranspositionTable&         transpositionTable) :
+    SharedState(const OptionsMap&   optionsMap,
+                ThreadPool&         threadPool,
+                TranspositionTable& transpositionTable/*,
+                SharedHistories&    sh*/) :
         options(optionsMap),
         threads(threadPool),
-        tt(transpositionTable) {}
+        tt(transpositionTable)/*,
+        sharedHistory(sh)*/ {}
 
-    const OptionsMap&                                         options;
-    ThreadPool&                                               threads;
-    TranspositionTable&                                       tt;
+    const OptionsMap&   options;
+    ThreadPool&         threads;
+    TranspositionTable& tt;
     /*
-    std::map<NumaIndex, SharedHistories>&                     sharedHistories;
-    const LazyNumaReplicatedSystemWide<Eval::NNUE::Networks>& networks;
+    SharedHistories&    sharedHistory;
     */
 };
 
@@ -166,7 +159,6 @@ struct InfoFull: InfoShort {
     size_t           timeMs;
     size_t           nodes;
     size_t           nps;
-    /* size_t        tbHits; */
     std::string_view pv;
     int              hashfull;
 };
@@ -226,18 +218,13 @@ class NullSearchManager: public ISearchManager {
 class Worker {
    public:
     Worker(SharedState&,
-           std::unique_ptr<ISearchManager>,
-           size_t /*,
-           size_t,
-           size_t,
-           NumaReplicatedAccessToken */);
+           std::unique_ptr<ISearchManager> sm,
+           size_t threadId);
 
     void clear();
     void start_searching();
 
     bool is_mainthread() const { return threadIdx == 0; }
-
-    /* void ensure_network_replicated(); */
 
     // --- Search Histories ---
     /*
@@ -281,7 +268,7 @@ class Worker {
 
     LimitsType            limits;
     size_t                pvIdx, pvLast;
-    std::atomic<uint64_t> nodes, bestMoveChanges; /* tbHits */
+    std::atomic<uint64_t> nodes, bestMoveChanges;
     int                   selDepth, nmpMinPly;
 
     /* Value optimism[COLOR_NB]; */
@@ -295,13 +282,7 @@ class Worker {
 
     size_t                          threadIdx;
     /*
-    size_t numaThreadIdx, numaTotal;
-    NumaReplicatedAccessToken numaAccessToken;
-    std::array<int, MAX_MOVES>      reductions;
-    Tablebases::Config tbConfig;
-    const LazyNumaReplicatedSystemWide<Eval::NNUE::Networks>& networks;
-    Eval::NNUE::AccumulatorStack  accumulatorStack;
-    Eval::NNUE::AccumulatorCaches refreshTable;
+    std::array<int, MAX_MOVES> reductions;
     */
 
     std::unique_ptr<ISearchManager> manager;
