@@ -10,9 +10,27 @@
 
 using namespace Stockfish;
 
+// --- Helpers for the test output ---
+
+static std::string color_to_string(Color c) {
+    switch (c) {
+        case RED:    return "Red";
+        case BLUE:   return "Blue";
+        case YELLOW: return "Yellow";
+        case GREEN:  return "Green";
+        default:     return "Unknown";
+    }
+}
+
+static std::string piece_to_string(Piece p) {
+    if (p == NO_PIECE) return "None";
+    std::string typeNames[] = { "None", "Pawn", "Knight", "Bishop", "Rook", "Queen", "King" };
+    return color_to_string(color_of(p)) + " " + typeNames[type_of(p)];
+}
+
 // Helper to find the exact SEE value by probing see_ge with different thresholds
 int get_see_value(const Position& pos, Move m) {
-    // We check thresholds from +2500 down to -2500
+    // We check thresholds from +3000 down to -3000
     for (int v = 3000; v > -3000; --v) {
         if (pos.see_ge(m, v)) return v;
     }
@@ -27,7 +45,7 @@ void run_see_test() {
 
     // Custom 4PC FEN
     std::string testFen = 
-    "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,1,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,1,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/1,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,7,yP,1,gP,1,gB/bN,bP,3,bQ,4,gP,2,gN/bR,bP,3,rP,6,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,1,rP,rB,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,1,rN,rR,x,x,x";
+    "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,1,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,3,yN,6,gP,gQ/bB,bP,bN,9,gP,gB/1,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
 
     StateInfo st;
     Position pos;
@@ -36,18 +54,15 @@ void run_see_test() {
     std::cout << "Board state initialized." << std::endl;
     std::cout << pos << std::endl;
 
-    // Find the Bishop takes Pawn move
-    Move testMove = Move::none();
-    for (const auto& m : MoveList<CAPTURES>(pos)) {
-        if (type_of(pos.piece_on(m.from_sq())) == BISHOP && 
-            type_of(pos.piece_on(m.to_sq())) == PAWN) {
-            testMove = m;
-            break;
-        }
-    }
+    // --- The move for which you want to calculate SEE ---
+    std::string targetMoveStr = "i1e5"; 
+    // ---------------------------------------
+
+    Move testMove = UCIEngine::to_move(pos, targetMoveStr);
 
     if (testMove == Move::none()) {
-        std::cout << "Error: Could not find the capture move in the generator!" << std::endl;
+        std::cout << "Error: Move " << targetMoveStr << " is not a legal move for " 
+                  << color_to_string(pos.side_to_move()) << "!" << std::endl;
         return;
     }
 
@@ -55,9 +70,13 @@ void run_see_test() {
     int value = get_see_value(pos, testMove);
     bool isGood = pos.see_ge(testMove, 0);
 
-    std::cout << "Move: " << UCIEngine::move(testMove) << " (Red Bishop takes Green Pawn)" << std::endl;
+    Piece pc = pos.piece_on(testMove.from_sq());
+    Piece target = pos.piece_on(testMove.to_sq());
+
+    std::cout << "Move: " << targetMoveStr << " (" << piece_to_string(pc) << " to " 
+              << (target == NO_PIECE ? "Empty Square" : piece_to_string(target)) << ")" << std::endl;
     std::cout << "Calculated SEE Value: " << value << std::endl;
-    std::cout << "Is it a 'Good' capture (Value >= 0)? " << (isGood ? "YES" : "NO") << std::endl;
+    std::cout << "Is it a 'Good' move (Value >= 0)? " << (isGood ? "YES" : "NO") << std::endl;
 }
 
 int main(int argc, char* argv[]) {
