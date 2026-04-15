@@ -1053,11 +1053,13 @@ bool Position::see_ge(Move m, int threshold) const {
 
         bool      found   = false;
         Color     nextStm = stm;
-        PieceType nextPt  = NO_PIECE_TYPE;
+        PieceType nextPt = PieceType(KING + 1); // Use a value higher than KING to initialize
         Bitboard  nextBb  = 0;
 
-        // 4PC: Locate the next player to recapture in the 4-player turn cycle.
-        // We loop from 1 to 3 (the next 3 players in order).
+        // 4PC: Evaluate all opponents and find the absolute Least Valuable Attacker (LVA)
+        // for the defending team. Even if Blue is next to move, if Blue only has a Queen 
+        // and Green has a Pawn, Blue will pass, Yellow will pass (because he can't capture
+        // his teammate's piece), and Green will take.
         for (int i = 1; i <= 3; ++i) {
             Color next = Color((stm + i) % 4);
 
@@ -1077,22 +1079,24 @@ bool Position::see_ge(Move m, int threshold) const {
                     continue;
             }
 
-            // Locate the least valuable attacker for this specific opponent.
-            if      ((nextBb = nextAttackers & pieces(PAWN)))   nextPt = PAWN;
-            else if ((nextBb = nextAttackers & pieces(KNIGHT))) nextPt = KNIGHT;
-            else if ((nextBb = nextAttackers & pieces(BISHOP))) nextPt = BISHOP;
-            else if ((nextBb = nextAttackers & pieces(ROOK)))   nextPt = ROOK;
-            else if ((nextBb = nextAttackers & pieces(QUEEN)))  nextPt = QUEEN;
-            else    { nextBb = nextAttackers & pieces(KING);    nextPt = KING; }
+            PieceType pt = NO_PIECE_TYPE;
+            Bitboard bb = 0;
 
-            nextStm = next;
-            found   = true;
+            // Find the least valuable attacker for this specific opponent
+            if      ((bb = nextAttackers & pieces(PAWN)))   pt = PAWN;
+            else if ((bb = nextAttackers & pieces(KNIGHT))) pt = KNIGHT;
+            else if ((bb = nextAttackers & pieces(BISHOP))) pt = BISHOP;
+            else if ((bb = nextAttackers & pieces(ROOK)))   pt = ROOK;
+            else if ((bb = nextAttackers & pieces(QUEEN)))  pt = QUEEN;
+            else    { bb = nextAttackers & pieces(KING);    pt = KING; }
 
-            // 4PC: Break immediately on the FIRST opponent in the turn cycle who can recapture.
-            // Because turns are interleaved (e.g., Red -> Blue -> Yellow -> Green), Blue cannot 
-            // safely "pass" a recapture to their teammate Green. Yellow gets a turn in between 
-            // and could move the captured piece away or interfere. The threat must be answered immediately.
-            break;
+            // If this piece is lower value than the best one we've found so far for the team
+            if (pt < nextPt) {
+                nextPt  = pt;
+                nextBb  = bb;
+                nextStm = next;
+                found   = true;
+            }
         }
 
         // If stm (or their team) has no more attackers then give up: stm loses
