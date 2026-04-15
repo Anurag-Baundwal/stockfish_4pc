@@ -249,10 +249,8 @@ class Worker {
     template<NodeType nodeType>
     Value search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, bool cutNode);
 
-    /*
     template<NodeType nodeType>
     Value qsearch(Position& pos, Stack* ss, Value alpha, Value beta);
-    */
 
     /* int reduction(bool i, Depth d, int mn, int delta) const; */
 

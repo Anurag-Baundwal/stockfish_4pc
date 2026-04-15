@@ -149,12 +149,12 @@ constexpr bool is_valid(Value value) { return value != VALUE_NONE; }
 
 constexpr bool is_win(Value value) {
     assert(is_valid(value));
-    return value >= VALUE_MATE_IN_MAX_PLY && value <= VALUE_MATE;
+    return value >= VALUE_MATE_IN_MAX_PLY;
 }
 
 constexpr bool is_loss(Value value) {
     assert(is_valid(value));
-    return value <= VALUE_MATED_IN_MAX_PLY && value >= -VALUE_MATE;
+    return value <= VALUE_MATED_IN_MAX_PLY;
 }
 
 constexpr bool is_decisive(Value value) { return is_win(value) || is_loss(value); }
@@ -313,7 +313,7 @@ class Move {
 
     constexpr bool is_ok() const { return none().data != data && null().data != data; }
 
-    static constexpr Move null() { return Move(65); } // Placeholder
+    static constexpr Move null() { return Move(257); }
     static constexpr Move none() { return Move(0); }
 
     constexpr bool operator==(const Move& m) const { return data == m.data; }

@@ -217,7 +217,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
     // Step 1. Terminal conditions (base depth evaluation)
     if (depth <= 0)
-        return evaluate(pos); // Fallback: directly evaluate instead of Quiescence search 
+        return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
 
     // Limit the depth if extensions made it too large
     depth = std::min(depth, MAX_PLY - 1);
@@ -341,6 +341,171 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     if (ss->moveCount == 0) {
         bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
     }
+
+    return bestValue;
+}
+
+// Quiescence search function, which is called by the main search function with
+// depth zero, or recursively with further decreasing depth. With depth <= 0, we
+// "should" be using static eval only, but tactical moves may confuse the static eval.
+// To fight this horizon effect, we implement this qsearch of tactical moves.
+template<NodeType nodeType>
+Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
+
+    static_assert(nodeType != Root);
+    constexpr bool PvNode = nodeType == PV;
+
+    assert(alpha >= -VALUE_INFINITE && alpha < beta && beta <= VALUE_INFINITE);
+    assert(PvNode || (alpha == beta - 1));
+
+    // Check if we have an upcoming move that draws by repetition
+    if (alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply)) {
+        alpha = value_draw(nodes);
+        if (alpha >= beta)
+            return alpha;
+    }
+
+    Move pv[MAX_PLY + 1];
+    StateInfo st;
+
+    Move move, bestMove;
+    Value bestValue, value, futilityBase;
+    bool givesCheck, capture;
+    int moveCount;
+
+    // Step 1. Initialize node
+    if (PvNode) {
+        (ss + 1)->pv = pv;
+        ss->pv[0] = Move::none();
+    }
+
+    bestMove = Move::none();
+    ss->inCheck = pos.checkers().operator bool();
+    moveCount = 0;
+
+    // Used to send selDepth info to GUI
+    if (PvNode && selDepth < ss->ply + 1)
+        selDepth = ss->ply + 1;
+
+    // Step 2. Check for an immediate draw or maximum ply reached
+    if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
+
+    assert(0 <= ss->ply && ss->ply < MAX_PLY);
+
+    // Step 3. 4PC: Check for immediate game end (King capture)
+    Value gameEndVal;
+    if (pos.is_immediate_game_end(gameEndVal, ss->ply)) {
+        return gameEndVal;
+    }
+
+    // Step 4. Static evaluation of the position
+    if (ss->inCheck) {
+        ss->staticEval = bestValue = futilityBase = -VALUE_INFINITE;
+    } else {
+        ss->staticEval = bestValue = evaluate(pos);
+
+        // Stand pat. Return immediately if static value is at least beta
+        if (bestValue >= beta) {
+            if (!is_decisive(bestValue))
+                bestValue = (bestValue + beta) / 2;
+            return bestValue;
+        }
+
+        if (bestValue > alpha)
+            alpha = bestValue;
+
+        futilityBase = ss->staticEval + 328;
+    }
+
+    Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
+
+    // Initialize a MovePicker object for the current position
+    MovePicker mp(pos, Move::none(), DEPTH_QS);
+
+    // Step 5. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
+    while ((move = mp.next_move()) != Move::none()) {
+        assert(move.is_ok());
+
+        if (!pos.legal(move))
+            continue;
+
+        givesCheck = pos.gives_check(move);
+        capture = pos.capture_stage(move);
+
+        moveCount++;
+
+        // Step 6. Pruning
+        if (!is_loss(bestValue)) {
+            // Futility pruning and moveCount pruning
+            if (!givesCheck 
+                && move.to_sq() != prevSq 
+                && !is_loss(futilityBase)
+                && move.type_of() != PROMOTION
+                && type_of(pos.piece_on(move.to_sq())) != KING) {
+                if (moveCount > 2)
+                    continue;
+
+                Value futilityValue = futilityBase + PieceValue[pos.piece_on(move.to_sq())];
+
+                if (futilityValue <= alpha) {
+                    bestValue = std::max(bestValue, futilityValue);
+                    continue;
+                }
+
+                if (!pos.see_ge(move, alpha - futilityBase)) {
+                    bestValue = std::max(bestValue, std::min(alpha, futilityBase));
+                    continue;
+                }
+            }
+
+            // Skip non-captures
+            if (!capture)
+                continue;
+
+            // Do not search moves with bad enough SEE values
+            if (!pos.see_ge(move, -73))
+                continue;
+        }
+
+        // Step 7. Make and search the move
+        do_move(pos, move, st, ss);
+
+        value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
+        
+        undo_move(pos, move);
+
+        // Finished searching the move. If a stop occurred, return immediately.
+        if (threads.stop.load(std::memory_order_relaxed))
+            return VALUE_ZERO;
+
+        assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
+
+        // Step 8. Check for a new best move
+        if (value > bestValue) {
+            bestValue = value;
+
+            if (value > alpha) {
+                bestMove = move;
+
+                if (PvNode) // Update pv even in fail-high case
+                    update_pv(ss->pv, move, (ss + 1)->pv);
+
+                if (value < beta) // Update alpha here!
+                    alpha = value;
+                else
+                    break; // Fail high
+            }
+        }
+    }
+
+    // Step 9. Check for mate
+    if (ss->inCheck && bestValue == -VALUE_INFINITE) {
+        return mated_in(ss->ply);
+    }
+
+    if (!is_decisive(bestValue) && bestValue > beta)
+        bestValue = (bestValue + beta) / 2;
 
     return bestValue;
 }
