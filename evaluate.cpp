@@ -178,39 +178,75 @@ namespace {
         }
     }
 
-    Value score = VALUE_ZERO;
+    Value teamMg = VALUE_ZERO;
+    Value teamEg = VALUE_ZERO;
+    Value enemyMg = VALUE_ZERO;
+    Value enemyEg = VALUE_ZERO;
+
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
     // 1. Calculate material and mobility for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
-        Value mat = pos.non_pawn_material(col) + pos.count<PAWN>(col) * PawnValueMg;
+        
+        // Calculate MG/EG material explicitly to support tapered evaluation
+        Value matMg = pos.non_pawn_material(col) + pos.count<PAWN>(col) * PawnValueMg;
+        Value matEg = pos.count<KNIGHT>(col) * KnightValueEg
+                    + pos.count<BISHOP>(col) * BishopValueEg
+                    + pos.count<ROOK>(col)   * RookValueEg
+                    + pos.count<QUEEN>(col)  * QueenValueEg
+                    + pos.count<PAWN>(col)   * PawnValueEg;
 
-        // Extract the middlegame component (scaling phases not yet fully implemented)
-        Value mob = mg_value(mobility[col]);
+        Value mobMg = mg_value(mobility[col]);
+        Value mobEg = eg_value(mobility[col]);
+
+        Value colMg = matMg + mobMg;
+        Value colEg = matEg + mobEg;
 
         if constexpr (T) {
-            Trace::add(MATERIAL, col, mat);
-            Trace::add(MOBILITY, col, mob);
+            Trace::add(MATERIAL, col, matMg);
+            Trace::add(MOBILITY, col, mobMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
-        if (team_of(col) == usTeam) score += (mat + mob);
-        else                        score -= (mat + mob);
+        // We use pure 32-bit Value additions instead of `Score` additions here to prevent 
+        // 4PC's massive team material sums from overflowing the packed 16-bit integers
+        if (team_of(col) == usTeam) {
+            teamMg += colMg;
+            teamEg += colEg;
+        } else {
+            enemyMg += colMg;
+            enemyEg += colEg;
+        }
     }
 
-    // 2. Add tempo bonus for the side to move
-    score += Eval::Tempo;
+    // 2. Game Phase Interpolation
+    // Map total non-pawn material into [0, 128] phase range.
+    // 4PC: Limits are scaled by 2 to account for the additional players.
+    const Value totalNonPawnMat = pos.non_pawn_material();
+    constexpr Value MidgameLimit = Value(30516); // 15258 * 2
+    constexpr Value EndgameLimit = Value(7830);  // 3915 * 2
+
+    int phase = totalNonPawnMat >= MidgameLimit ? 128
+              : totalNonPawnMat <= EndgameLimit ? 0
+              : ((totalNonPawnMat - EndgameLimit) * 128) / (MidgameLimit - EndgameLimit);
+
+    Value totalMg = teamMg - enemyMg;
+    Value totalEg = teamEg - enemyEg;
+    Value v = (totalMg * phase + totalEg * (128 - phase)) / 128;
+
+    // 3. Add tempo bonus for the side to move
+    v += Eval::Tempo;
 
     if constexpr (T) {
-        Trace::add(TOTAL, stm, score);
+        Trace::add(TOTAL, stm, v);
     }
 
-    // 3. Guarantee evaluation stays within the non-mate bounds
-    score = std::clamp(score, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
+    // 4. Guarantee evaluation stays within the non-mate bounds
+    v = std::clamp(v, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
 
-    return score;
+    return v;
   }
 
 } // namespace
