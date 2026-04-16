@@ -44,6 +44,44 @@ void update_pv(Move* pv, Move move, const Move* childPv) {
     *pv = Move::none();
 }
 
+// Adjusts a mate score from "plies to mate from the root" to
+// "plies to mate from the current position". Standard scores are unchanged.
+// The function is called before storing a value in the transposition table.
+Value value_to_tt(Value v, int ply) { return is_win(v) ? v + ply : is_loss(v) ? v - ply : v; }
+
+// Inverse of value_to_tt(): it adjusts a mate score from the transposition
+// table (which refers to the plies to mate/be mated from current position) to
+// "plies to mate/be mated from the root". However, to avoid
+// potentially false mate scores related to the 50 moves rule and the
+// graph history interaction, we return the highest non-mate score instead.
+Value value_from_tt(Value v, int ply, int r50c) {
+
+    if (!is_valid(v))
+        return VALUE_NONE;
+
+    // handle win or better
+    if (is_win(v))
+    {
+        // Downgrade a potentially false mate score
+        if (v >= VALUE_MATE_IN_MAX_PLY && VALUE_MATE - v > 100 - r50c)
+            return VALUE_MATE_IN_MAX_PLY - 1;
+
+        return v - ply;
+    }
+
+    // handle loss or worse
+    if (is_loss(v))
+    {
+        // Downgrade a potentially false mate score.
+        if (v <= VALUE_MATED_IN_MAX_PLY && VALUE_MATE + v > 100 - r50c)
+            return VALUE_MATED_IN_MAX_PLY + 1;
+
+        return v + ply;
+    }
+
+    return v;
+}
+
 } // namespace
 
 Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
@@ -199,6 +237,13 @@ void Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const
     
     pos.do_move(move, st);
     
+    // Prefetch the TT entry to hide memory latency
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_prefetch(tt.first_entry(st.key));
+#elif defined(_MSC_VER) && defined(_M_X64)
+    _mm_prefetch((char*)tt.first_entry(st.key), _MM_HINT_T0);
+#endif
+
     if (ss != nullptr) ss->currentMove = move;
 }
 
@@ -210,7 +255,6 @@ void Worker::undo_move(Position& pos, const Move move) {
 // a stripped-down Alpha-Beta + Principal Variation Search (PVS) framework.
 template<NodeType nodeType>
 Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, bool cutNode) {
-    (void)cutNode; 
     
     constexpr bool PvNode   = nodeType != NonPV;
     constexpr bool rootNode = nodeType == Root;
@@ -261,13 +305,73 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         }
     }
 
+    // Step 6. Transposition table lookup
+    Key posKey = pos.key();
+    auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
+
+    ss->ttHit = ttHit;
+    ttData.move = rootNode ? rootMoves[pvIdx].pv[0] : ttHit ? ttData.move : Move::none();
+    ttData.value = ttHit ? value_from_tt(ttData.value, ss->ply, pos.rule50_count()) : VALUE_NONE;
+    ss->ttPv = PvNode || (ttHit && ttData.is_pv);
+
+    // Step 7. Static evaluation of the position
+    Value unadjustedStaticEval = VALUE_NONE;
+    Value eval;
+
+    if (ss->inCheck) {
+        ss->staticEval = eval = VALUE_NONE;
+    } else if (ss->ttHit) {
+        unadjustedStaticEval = ttData.eval;
+        if (!is_valid(unadjustedStaticEval))
+            unadjustedStaticEval = evaluate(pos);
+        
+        ss->staticEval = eval = unadjustedStaticEval;
+
+        if (is_valid(ttData.value) && (ttData.bound & (ttData.value > eval ? BOUND_LOWER : BOUND_UPPER)))
+            eval = ttData.value;
+    } else {
+        unadjustedStaticEval = evaluate(pos);
+        ss->staticEval = eval = unadjustedStaticEval;
+
+        ttWriter.write(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_UNSEARCHED, Move::none(), unadjustedStaticEval, tt.generation());
+    }
+
+    // At non-PV nodes we check for an early TT cutoff
+    if (!PvNode && ttData.depth > depth - (ttData.value <= beta)
+        && is_valid(ttData.value)
+        && (ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER))
+        && (cutNode == (ttData.value >= beta) || depth > 5))
+    {
+        // Partial workaround for the graph history interaction problem
+        // For high rule50 counts don't produce transposition table cutoffs.
+        if (pos.rule50_count() < 96)
+        {
+            if (depth >= 7 && ttData.move && pos.pseudo_legal(ttData.move) && pos.legal(ttData.move)
+                && !is_decisive(ttData.value))
+            {
+                pos.do_move(ttData.move, st);
+                Key nextPosKey = pos.key();
+                auto [ttHitNext, ttDataNext, ttWriterNext] = tt.probe(nextPosKey);
+                pos.undo_move(ttData.move);
+
+                if (!is_valid(ttDataNext.value))
+                    return ttData.value;
+
+                if ((ttData.value >= beta) == (-ttDataNext.value >= beta))
+                    return ttData.value;
+            }
+            else
+                return ttData.value;
+        }
+    }
+
     // Prepare to search the moves
-    MovePicker mp(pos, Move::none(), depth);
+    MovePicker mp(pos, ttData.move, depth);
     Move move, bestMove = Move::none();
 
     if (PvNode) (ss + 1)->pv = pv;
 
-    // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
+    // Step 8. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
 
@@ -285,27 +389,27 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
 
-        // Step 7. Make the move
+        // Step 9. Make the move
         do_move(pos, move, st, ss);
 
-        // Step 8. Principal Variation Search (PVS)
+        // Step 10. Principal Variation Search (PVS)
         if (PvNode && ss->moveCount > 1) {
             value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, depth - 1, true);
             if (value > alpha && value < beta) {
                 value = -search<PV>(pos, ss + 1, -beta, -alpha, depth - 1, false);
             }
         } else {
-            value = -search<PvNode ? PV : NonPV>(pos, ss + 1, -beta, -alpha, depth - 1, false);
+            value = -search<PvNode ? PV : NonPV>(pos, ss + 1, -beta, -alpha, depth - 1, PvNode ? false : !cutNode);
         }
 
-        // Step 9. Undo move
+        // Step 11. Undo move
         undo_move(pos, move);
 
         // Finished searching the move. If a stop occurred, return immediately.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
 
-        // Step 10. Check for a new best move
+        // Step 12. Check for a new best move
         if (rootNode) {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
             rm.effort += 1;
@@ -337,10 +441,24 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         }
     }
 
-    // Step 11. Checkmate and stalemate resolution
+    // Step 13. Checkmate and stalemate resolution
     if (ss->moveCount == 0) {
         bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
     }
+
+    // If no good move is found and the previous position was ttPv, 
+    // the previous opponent move is probably good and the new position is added to the search tree.
+    if (bestValue <= alpha)
+        ss->ttPv = ss->ttPv || (ss - 1)->ttPv;
+
+    // Step 14. Save gathered info in transposition table.
+    if (!(rootNode && pvIdx))
+        ttWriter.write(posKey, value_to_tt(bestValue, ss->ply), ss->ttPv,
+                       bestValue >= beta    ? BOUND_LOWER
+                       : PvNode && bestMove ? BOUND_EXACT
+                                            : BOUND_UPPER,
+                       ss->moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
+                       unadjustedStaticEval, tt.generation());
 
     return bestValue;
 }
@@ -368,9 +486,10 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     Move pv[MAX_PLY + 1];
     StateInfo st;
 
+    Key posKey;
     Move move, bestMove;
     Value bestValue, value, futilityBase;
-    bool givesCheck, capture;
+    bool pvHit, givesCheck, capture;
     int moveCount;
 
     // Step 1. Initialize node
@@ -399,16 +518,50 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
         return gameEndVal;
     }
 
-    // Step 4. Static evaluation of the position
+    // Step 4. Transposition table lookup
+    posKey = pos.key();
+    auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
+
+    ss->ttHit = ttHit;
+    ttData.move = ttHit ? ttData.move : Move::none();
+    ttData.value = ttHit ? value_from_tt(ttData.value, ss->ply, pos.rule50_count()) : VALUE_NONE;
+    pvHit = ttHit && ttData.is_pv;
+
+    // At non-PV nodes we check for an early TT cutoff
+    if (!PvNode && ttData.depth >= DEPTH_QS
+        && is_valid(ttData.value)
+        && (ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER)))
+        return ttData.value;
+
+    // Step 5. Static evaluation of the position
+    Value unadjustedStaticEval = VALUE_NONE;
+
     if (ss->inCheck) {
         ss->staticEval = bestValue = futilityBase = -VALUE_INFINITE;
     } else {
-        ss->staticEval = bestValue = evaluate(pos);
+        if (ss->ttHit) {
+            unadjustedStaticEval = ttData.eval;
+            if (!is_valid(unadjustedStaticEval))
+                unadjustedStaticEval = evaluate(pos);
+            
+            ss->staticEval = bestValue = unadjustedStaticEval;
+
+            if (is_valid(ttData.value) && !is_decisive(ttData.value)
+                && (ttData.bound & (ttData.value > bestValue ? BOUND_LOWER : BOUND_UPPER)))
+                bestValue = ttData.value;
+        } else {
+            unadjustedStaticEval = evaluate(pos);
+            ss->staticEval = bestValue = unadjustedStaticEval;
+        }
 
         // Stand pat. Return immediately if static value is at least beta
         if (bestValue >= beta) {
             if (!is_decisive(bestValue))
                 bestValue = (bestValue + beta) / 2;
+            
+            if (!ss->ttHit)
+                ttWriter.write(posKey, VALUE_NONE, false, BOUND_LOWER, DEPTH_UNSEARCHED,
+                               Move::none(), unadjustedStaticEval, tt.generation());
             return bestValue;
         }
 
@@ -421,9 +574,9 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
 
     // Initialize a MovePicker object for the current position
-    MovePicker mp(pos, Move::none(), DEPTH_QS);
+    MovePicker mp(pos, ttData.move, DEPTH_QS);
 
-    // Step 5. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
+    // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
 
@@ -435,7 +588,7 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
 
         moveCount++;
 
-        // Step 6. Pruning
+        // Step 7. Pruning
         if (!is_loss(bestValue)) {
             // Futility pruning and moveCount pruning
             if (!givesCheck 
@@ -468,7 +621,7 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
                 continue;
         }
 
-        // Step 7. Make and search the move
+        // Step 8. Make and search the move
         do_move(pos, move, st, ss);
 
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
@@ -481,7 +634,7 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
 
         assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
 
-        // Step 8. Check for a new best move
+        // Step 9. Check for a new best move
         if (value > bestValue) {
             bestValue = value;
 
@@ -499,13 +652,18 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
         }
     }
 
-    // Step 9. Check for mate
+    // Step 10. Check for mate
     if (ss->inCheck && bestValue == -VALUE_INFINITE) {
         return mated_in(ss->ply);
     }
 
     if (!is_decisive(bestValue) && bestValue > beta)
         bestValue = (bestValue + beta) / 2;
+
+    // Save gathered info in transposition table.
+    ttWriter.write(posKey, value_to_tt(bestValue, ss->ply), pvHit,
+                   bestValue >= beta ? BOUND_LOWER : BOUND_UPPER, DEPTH_QS, bestMove,
+                   unadjustedStaticEval, tt.generation());
 
     return bestValue;
 }

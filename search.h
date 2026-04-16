@@ -58,9 +58,9 @@ struct Stack {
     /* int                      statScore; */
     int                         moveCount;
     bool                        inCheck;
-    /*
     bool                        ttPv;
     bool                        ttHit;
+    /*
     bool                        followPV;
     int                         cutoffCnt;
     int                         reduction;
