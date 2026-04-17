@@ -691,10 +691,9 @@ void SearchManager::check_time(Search::Worker& worker) {
 
     TimePoint elapsed = tm.elapsed([&worker]() { return worker.threads.nodes_searched(); });
 
-    if (worker.completedDepth >= 1
-        && ((worker.limits.use_time_management() && (elapsed > tm.maximum() || stopOnPonderhit))
-            || (worker.limits.movetime && elapsed >= worker.limits.movetime)
-            || (worker.limits.nodes && worker.threads.nodes_searched() >= worker.limits.nodes)))
+    if ((worker.limits.use_time_management() && (elapsed > tm.maximum() || stopOnPonderhit))
+        || (worker.limits.movetime && elapsed >= worker.limits.movetime)
+        || (worker.limits.nodes && worker.threads.nodes_searched() >= worker.limits.nodes))
         worker.threads.stop = true;
 }
 
