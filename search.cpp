@@ -682,12 +682,15 @@ Value Worker::evaluate(const Position& pos) {
 
 // Used to detect when we are out of available time and thus stop the search.
 void SearchManager::check_time(Search::Worker& worker) {
-    if (--callsCnt > 0) return;
+    if (--callsCnt > 0)
+        return;
 
-    // Adjust check rate based on nodes or default to 512
+    // When using nodes, ensure checking rate is not lower than 0.1% of nodes
     callsCnt = worker.limits.nodes ? std::min(512, int(worker.limits.nodes / 1024)) : 512;
 
-    if (ponder) return;
+    // We should not stop pondering until told so by the GUI
+    if (ponder)
+        return;
 
     TimePoint elapsed = tm.elapsed([&worker]() { return worker.threads.nodes_searched(); });
 
