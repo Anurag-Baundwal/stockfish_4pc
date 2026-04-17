@@ -502,6 +502,10 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     ss->inCheck = pos.checkers().operator bool();
     moveCount = 0;
 
+    // Check for the available remaining time
+    if (is_mainthread())
+        main_manager()->check_time(*this);
+
     // Used to send selDepth info to GUI
     if (PvNode && selDepth < ss->ply + 1)
         selDepth = ss->ply + 1;
@@ -691,10 +695,9 @@ void SearchManager::check_time(Search::Worker& worker) {
 
     TimePoint elapsed = tm.elapsed([&worker]() { return worker.threads.nodes_searched(); });
 
-    if (worker.completedDepth >= 1
-        && ((worker.limits.use_time_management() && (elapsed > tm.maximum() || stopOnPonderhit))
-            || (worker.limits.movetime && elapsed >= worker.limits.movetime)
-            || (worker.limits.nodes && worker.threads.nodes_searched() >= worker.limits.nodes)))
+    if ((worker.limits.use_time_management() && (elapsed > tm.maximum() || stopOnPonderhit))
+        || (worker.limits.movetime && elapsed >= worker.limits.movetime)
+        || (worker.limits.nodes && worker.threads.nodes_searched() >= worker.limits.nodes))
         worker.threads.stop = true;
 }
 
