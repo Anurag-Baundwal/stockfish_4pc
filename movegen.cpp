@@ -48,21 +48,30 @@ namespace {
         movegen_initialized = true;
     }
 
-    template<GenType Type, Direction D, bool Enemy>
+    // Generates promotion moves landing on square 'to'.
+    //
+    // MType controls the move type stored in the move word:
+    //   - PROMOTION   : standard promotion (quiet or capture)
+    //   - EN_PASSANT  : en passant capture that also promotes
+    //
+    // The template parameter lets us reuse the same helper for both cases
+    // without duplicating code. From the caller's perspective, the only
+    // difference is which MoveType gets stamped into the move.
+    template<GenType Type, Direction D, bool Enemy, MoveType MType = PROMOTION>
     ExtMove* make_promotions(ExtMove* moveList, Square to) {
         
         constexpr bool all = Type == EVASIONS || Type == NON_EVASIONS;
 
         // Queen promotions are always generated in CAPTURES (even if quiet)
         if constexpr (Type == CAPTURES || all) {
-            *moveList++ = Move::make<PROMOTION>(to - D, to, QUEEN);
+            *moveList++ = Move::make<MType>(to - D, to, QUEEN);
         }
 
         // Underpromotions split between CAPTURES and QUIETS
         if constexpr ((Type == CAPTURES && Enemy) || (Type == QUIETS && !Enemy) || all) {
-            *moveList++ = Move::make<PROMOTION>(to - D, to, ROOK);
-            *moveList++ = Move::make<PROMOTION>(to - D, to, BISHOP);
-            *moveList++ = Move::make<PROMOTION>(to - D, to, KNIGHT);
+            *moveList++ = Move::make<MType>(to - D, to, ROOK);
+            *moveList++ = Move::make<MType>(to - D, to, BISHOP);
+            *moveList++ = Move::make<MType>(to - D, to, KNIGHT);
         }
 
         return moveList;
@@ -116,6 +125,11 @@ namespace {
 
         // 2. Captures
         if constexpr (Type != QUIETS) {
+            // Build a mask of all active EP target squares belonging to enemies.
+            // We exclude them from normal capture generation so that pawns on
+            // the EP target square are handled exclusively by the EP loop below,
+            // which correctly generates EP (possibly with promotion) rather than
+            // a plain NORMAL capture.
             Bitboard epSquaresBB = Bitboard::zero();
             for (int c = 0; c < COLOR_NB; ++c) {
                 if (team_of(Color(c)) != team_of(Us)) {
@@ -156,6 +170,14 @@ namespace {
             }
 
             // En Passant
+            // Each enemy color may have set an EP target square. We iterate them
+            // and look for our pawns that can reach that square diagonally.
+            //
+            // If the EP target square also falls on our promotion rank, the pawn
+            // promotes upon landing there. We generate these as EN_PASSANT moves
+            // that carry a promotion piece type (handled by make_promotions with
+            // MType=EN_PASSANT). do_move detects m.is_promotion() and runs the
+            // promotion logic on top of the EP removal.
             for (int c = 0; c < COLOR_NB; ++c) {
                 if (team_of(Color(c)) == team_of(Us)) continue; 
                 
@@ -168,15 +190,26 @@ namespace {
                     Square victimSq = Square(epSq + pawn_push(Color(c)));
                     if (!target.test(victimSq) && !target.test(epSq)) continue;
                 }
+
+                bool epIsPromo = PromotionMasks[Us].test(epSq);
                 
                 Square from1 = Square(epSq - Left);
                 Square from2 = Square(epSq - Right);
                 
                 if (is_ok(from1) && (usPawns & square_bb(from1))) {
-                    *moveList++ = Move::make<EN_PASSANT>(from1, epSq);
+                    if (epIsPromo)
+                        // EP capture that lands on a promotion square: stamp as
+                        // EN_PASSANT but carry the promotion piece type so that
+                        // do_move promotes the pawn after executing the EP.
+                        moveList = make_promotions<Type, Left, true, EN_PASSANT>(moveList, epSq);
+                    else
+                        *moveList++ = Move::make<EN_PASSANT>(from1, epSq);
                 }
                 if (is_ok(from2) && (usPawns & square_bb(from2))) {
-                    *moveList++ = Move::make<EN_PASSANT>(from2, epSq);
+                    if (epIsPromo)
+                        moveList = make_promotions<Type, Right, true, EN_PASSANT>(moveList, epSq);
+                    else
+                        *moveList++ = Move::make<EN_PASSANT>(from2, epSq);
                 }
             }
         }
@@ -357,7 +390,8 @@ ExtMove* generate<LEGAL>(const Position& pos, ExtMove* moveList) {
         // We only check legality if there is a risk of illegality:
         // 1. Pinned piece moving (might expose the king to a new slider)
         // 2. King moving (destination square might be under attack)
-        // 3. En Passant (complex geometry can expose the king on a rank/file)
+        // 3. En Passant (complex geometry can expose the king on a rank/file),
+        //    including EP-promotion moves which share type_of() == EN_PASSANT.
         if (pinned.test(cur->from_sq()) 
             || cur->from_sq() == ksq 
             || cur->type_of() == EN_PASSANT) 

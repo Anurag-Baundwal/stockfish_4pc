@@ -837,15 +837,22 @@ void Position::do_move(Move m, StateInfo& newSt) {
             Square skipped = Square(from + up);
             st->epSquares[us] = skipped;
             st->key ^= Zobrist::enpassant[skipped];
-        } else if (type == PROMOTION) {
+        } else if (m.is_promotion()) {
+            // Handle promotion. This branch is taken for both:
+            //   - type == PROMOTION  (standard quiet or capture promotion)
+            //   - type == EN_PASSANT with m.is_promotion() (EP-promotion combo)
+            //
+            // At this point the pawn has already been moved to 'to' by move_piece()
+            // above, and the EP victim (if any) has been removed by the EN_PASSANT
+            // block. We now replace the pawn on 'to' with the promoted piece.
             Piece promo = make_piece(us, m.promotion_type());
             
-            remove_piece(to);     
+            remove_piece(to);     // Remove pawn from 'to'; unhashes psq[pc][to]
             st->key ^= Zobrist::psq[pc][to];
             st->pawnKey ^= Zobrist::psq[pc][to];
             st->materialKey ^= Zobrist::psq[pc][pieceCount[pc]];
             
-            put_piece(promo, to); 
+            put_piece(promo, to); // Place promoted piece on 'to'
             
             // Update hash keys and material for the promoted piece
             st->key ^= Zobrist::psq[promo][to];
@@ -913,7 +920,10 @@ void Position::undo_move(Move m) {
     MoveType type = m.type_of();
     
     // 1. Revert Promotion
-    if (type == PROMOTION) {
+    // Use m.is_promotion() so that EN_PASSANT moves that also promote are
+    // correctly handled here (their promoted piece on 'to' must be replaced
+    // with a pawn before the subsequent move_piece call restores it to 'from').
+    if (m.is_promotion()) {
         remove_piece(to); // Removes the promoted piece (Queen, Rook, etc.)
         put_piece(make_piece(sideToMove, PAWN), to); // Temporarily put pawn back on 'to'
     }
@@ -944,7 +954,7 @@ void Position::undo_move(Move m) {
     }
 
     // 3. Move the primary piece back
-    // (If PROMOTION, this moves the restored pawn. If CASTLING, this moves the king).
+    // (If is_promotion(), this moves the restored pawn. If CASTLING, this moves the king).
     move_piece(to, from);
 
     // 4. Restore captured pieces
@@ -1171,7 +1181,11 @@ bool Position::gives_check(Move m) const {
     if (k1 == SQ_NONE && k2 == SQ_NONE) return false;
 
     // 1. Direct Check
-    if (m.type_of() != PROMOTION) {
+    // Skip for promotions: the landing piece type differs from pc (the pawn), so
+    // checkSquares[PAWN] is irrelevant. The promoted piece's checks are handled
+    // in the PROMOTION case of the switch below, or in the EN_PASSANT case for
+    // EP-promotion combos.
+    if (!m.is_promotion()) {
         if (check_squares(type_of(pc)).test(to)) return true;
     }
 
@@ -1197,6 +1211,7 @@ bool Position::gives_check(Move m) const {
         }
 
         case EN_PASSANT: {
+            // Find the EP victim square (the pawn being captured en passant).
             Square victimSq = SQ_NONE;
             for (int c = 0; c < COLOR_NB; ++c) {
                 if (st->epSquares[c] == to) {
@@ -1205,6 +1220,8 @@ bool Position::gives_check(Move m) const {
                 }
             }
             if (victimSq != SQ_NONE) {
+                // Build occupancy after the EP move: pawn leaves 'from', victim
+                // leaves 'victimSq', and the pawn (or promoted piece) lands on 'to'.
                 Bitboard occ = pieces();
                 occ.clear_bit(from);
                 occ.clear_bit(victimSq);
@@ -1214,14 +1231,27 @@ bool Position::gives_check(Move m) const {
                 Bitboard rookQueens = teamPieces & (pieces(ROOK) | pieces(QUEEN));
                 Bitboard bishopQueens = teamPieces & (pieces(BISHOP) | pieces(QUEEN));
 
-                if (k1 != SQ_NONE) {
-                    if ((attacks_bb<ROOK>(k1, occ) & rookQueens).operator bool() ||
-                        (attacks_bb<BISHOP>(k1, occ) & bishopQueens).operator bool()) return true;
-                }
-                if (k2 != SQ_NONE) {
-                    if ((attacks_bb<ROOK>(k2, occ) & rookQueens).operator bool() ||
-                        (attacks_bb<BISHOP>(k2, occ) & bishopQueens).operator bool()) return true;
-                }
+                // Helper: does the landing piece (pawn or promoted) check king k?
+                // Also checks for slider discovered checks opened by removing the
+                // pawn from 'from' and the victim from 'victimSq'.
+                auto check_k = [&](Square k) -> bool {
+                    if (k == SQ_NONE) return false;
+
+                    // Sliding discovered checks from our rooks/queens/bishops
+                    if ((attacks_bb<ROOK>  (k, occ) & rookQueens  ).operator bool()) return true;
+                    if ((attacks_bb<BISHOP>(k, occ) & bishopQueens).operator bool()) return true;
+
+                    // Direct check by the piece that lands on 'to'.
+                    // For a plain EP this is a pawn; for an EP-promotion it is the
+                    // promoted piece type. Use is_promotion() to distinguish.
+                    if (m.is_promotion()) {
+                        return attacks_bb(m.promotion_type(), to, occ).test(k);
+                    } else {
+                        return PawnAttacks[sideToMove][to].test(k);
+                    }
+                };
+
+                if (check_k(k1) || check_k(k2)) return true;
             }
             return false;
         }

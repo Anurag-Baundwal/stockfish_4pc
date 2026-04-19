@@ -288,7 +288,11 @@ enum MoveType {
 // 4PC Move: Needs 32 bits.
 // 0-7:   To (8 bits)
 // 8-15:  From (8 bits)
-// 16-19: Promotion Piece Type (4 bits) - or special flags
+// 16-19: Promotion Piece Type (4 bits)
+//        0 = NO_PIECE_TYPE = not a promotion
+//        Non-zero = PieceType of the promotion piece (KNIGHT=2..QUEEN=5)
+//        This field is valid for both PROMOTION and EN_PASSANT move types,
+//        enabling EP-promotion combos.
 // 20-21: MoveType flags (2 bits)
 // 22-31: Unused/Reserved
 class Move {
@@ -298,17 +302,28 @@ class Move {
 
     constexpr Move(Square from, Square to) : data((from << 8) | to) {}
 
+    // pt defaults to NO_PIECE_TYPE (0) so non-promotion moves store 0 in bits 16-19.
+    // Both PROMOTION and EN_PASSANT moves may carry a non-zero pt.
     template<MoveType T>
-    static constexpr Move make(Square from, Square to, PieceType pt = KNIGHT) {
-        return Move(T + ((pt - KNIGHT) << 16) + (from << 8) + to);
+    static constexpr Move make(Square from, Square to, PieceType pt = NO_PIECE_TYPE) {
+        return Move(T + (pt << 16) + (from << 8) + to);
     }
 
-    constexpr Square from_sq() const { return Square((data >> 8) & 0xFF); }
-    constexpr Square to_sq() const   { return Square(data & 0xFF); }
-    constexpr MoveType type_of() const { return MoveType(data & (3 << 20)); }
-    
-    constexpr PieceType promotion_type() const { 
-        return PieceType(((data >> 16) & 0xF) + KNIGHT); 
+    constexpr Square from_sq()        const { return Square((data >> 8) & 0xFF); }
+    constexpr Square to_sq()          const { return Square(data & 0xFF); }
+    constexpr MoveType type_of()      const { return MoveType(data & (3 << 20)); }
+
+    // Returns the promotion piece type, or NO_PIECE_TYPE (0) if not a promotion.
+    // Valid for both PROMOTION and EN_PASSANT move types.
+    constexpr PieceType promotion_type() const {
+        return PieceType((data >> 16) & 0xF);
+    }
+
+    // True if this move results in a pawn promotion (regardless of whether
+    // it is also an en passant capture). Prefer this over checking
+    // type_of() == PROMOTION so that EP-promotion combos are covered.
+    constexpr bool is_promotion() const {
+        return (data >> 16) & 0xF;
     }
 
     constexpr bool is_ok() const { return none().data != data && null().data != data; }
@@ -425,19 +440,16 @@ inline std::ostream& operator<<(std::ostream& os, Square s) {
 inline std::ostream& operator<<(std::ostream& os, Move m) {
     if (m == Move::none()) return os << "(none)";
     if (m == Move::null()) return os << "0000";
-    
+
     os << m.from_sq() << m.to_sq();
-    
-    if (m.type_of() == PROMOTION) {
-        char promo = ' ';
-        switch(m.promotion_type()) {
-            case KNIGHT: promo = 'n'; break;
-            case BISHOP: promo = 'b'; break;
-            case ROOK:   promo = 'r'; break;
-            case QUEEN:  promo = 'q'; break;
-            default: break;
-        }
-        if (promo != ' ') os << promo;
+
+    // Print promotion suffix for any move carrying a promotion piece type,
+    // including EN_PASSANT moves that also promote.
+    if (m.is_promotion()) {
+        const char promoChar[] = {' ', ' ', 'n', 'b', 'r', 'q', 'k'};
+        PieceType pt = m.promotion_type();
+        if (pt >= KNIGHT && pt <= KING)
+            os << promoChar[pt];
     }
     return os;
 }
