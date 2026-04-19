@@ -616,9 +616,11 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
             if (!capture)
                 continue;
 
+            /*
             // Do not search moves with bad enough SEE values
             if (!pos.see_ge(move, -73))
                 continue;
+            */
         }
 
         // Step 8. Make and search the move
