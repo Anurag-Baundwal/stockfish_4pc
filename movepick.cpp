@@ -103,7 +103,18 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
                 if (m.type_of() == EN_PASSANT)
                 {
-                    m.value = PawnValueMg - (PieceValue[attacker] / 10);
+                    // An EN_PASSANT move always removes the victim pawn from its
+                    // square (one step behind the landing square), so the base
+                    // value is always at least PawnValueMg.
+                    //
+                    // In an EP-promotion scenario there may ALSO be an enemy
+                    // piece sitting directly on the landing square (a double
+                    // capture). We check pos.piece_on(to_sq()) for exactly that.
+                    Piece onDest = pos.piece_on(m.to_sq());
+                    Value capValue = PawnValueMg; // EP victim pawn always captured
+                    if (onDest != NO_PIECE)
+                        capValue += (type_of(onDest) == KING) ? Value(100000) : PieceValue[onDest];
+                    m.value = capValue - (PieceValue[attacker] / 10);
                 }
                 else
                 {
@@ -112,8 +123,11 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
                     m.value = capValue - (PieceValue[attacker] / 10);
                 }
 
-                // Add significant bonus for promotions
-                if (m.type_of() == PROMOTION)
+                // Add promotion bonus for any move that promotes, regardless of
+                // whether its MoveType is PROMOTION or EN_PASSANT. We use
+                // m.is_promotion() rather than checking type_of() == PROMOTION
+                // so that EP-promotion combos are scored correctly.
+                if (m.is_promotion())
                     m.value += PieceValue[make_piece(RED, m.promotion_type())];
             }
             else
@@ -125,8 +139,9 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         else if constexpr (Type == QUIETS)
         {
             m.value = 0;
-            // Ensure quiet promotions are still evaluated favorably
-            if (m.type_of() == PROMOTION)
+            // Ensure quiet promotions are still evaluated favorably.
+            // Again, use is_promotion() to catch any move type that promotes.
+            if (m.is_promotion())
                 m.value += PieceValue[make_piece(RED, m.promotion_type())];
         }
     }
