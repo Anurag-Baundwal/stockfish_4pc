@@ -259,7 +259,7 @@ namespace {
                 // non-king move generation (Knights, Sliders, Pawns) to ONLY 
                 // those moves that result in an immediate game-ending King capture.
                 target = enemyKings;
-            } else {
+            } else if (checkers && pos.count<KING>(Us) == 1) {
                 // Checked by only 1 piece:
                 // To escape a check that's not a double check, a piece can:
                 // 1. Capture the piece giving check (checker).
