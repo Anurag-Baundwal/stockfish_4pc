@@ -801,13 +801,16 @@ void Position::do_move(Move m, StateInfo& newSt) {
                 if (st->previous->epSquares[c] == to) {
                     Square victimSq = Square(to + pawn_push(Color(c)));
                     Piece victim = piece_on(victimSq);
-                    
-                    remove_piece(victimSq);
-                    
-                    st->key ^= Zobrist::psq[victim][victimSq];
-                    st->pawnKey ^= Zobrist::psq[victim][victimSq];
-                    st->materialKey ^= Zobrist::psq[victim][pieceCount[victim]];
-                    break;
+
+                    // Only process the capture if the victim is actually a pawn belonging to 'c'
+                    if (victim == make_piece(Color(c), PAWN)) {
+                        remove_piece(victimSq);
+                        
+                        st->key ^= Zobrist::psq[victim][victimSq];
+                        st->pawnKey ^= Zobrist::psq[victim][victimSq];
+                        st->materialKey ^= Zobrist::psq[victim][pieceCount[victim]];
+                        break;
+                    }
                 }
             }
         }
@@ -953,8 +956,12 @@ void Position::undo_move(Move m) {
             if (Color(c) == sideToMove) continue;
             if (st->previous->epSquares[c] == to) {
                 Square victimSq = Square(to + pawn_push(Color(c)));
-                put_piece(make_piece(Color(c), PAWN), victimSq); 
-                break;
+                
+                // Ensure we are restoring for the correct target color
+                if (color_of(st->capturedPiece) == Color(c)) {
+                    put_piece(make_piece(Color(c), PAWN), victimSq); 
+                    break;
+                }
             }
         }
     }
