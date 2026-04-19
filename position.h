@@ -10,6 +10,8 @@
 #include <string>
 #include <array>
 #include <iosfwd>
+#include <iostream>
+#include <cstdlib>
 
 #include "types.h"
 #include "bitboard.h"
@@ -204,9 +206,17 @@ template<PieceType Pt> inline int Position::count() const {
 }
 
 template<PieceType Pt> inline Square Position::square(Color c) const {
-    // Only valid if count is 1 (e.g. King)
-    assert(count<Pt>(c) == 1);
-    return lsb(pieces(c, Pt));
+    Bitboard b = pieces(c, Pt);
+    
+    if (!b) {
+        std::cerr << "\n--- CRASH INTERCEPTED IN Position::square ---" << std::endl;
+        std::cerr << "PieceType: " << Pt << " | Color: " << c << std::endl;
+        std::cerr << "pieceCount array says we have " << count<Pt>(c) << " of these pieces." << std::endl;
+        std::cerr << "Current FEN: " << fen() << std::endl;
+        std::abort();
+    }
+    
+    return lsb(b);
 }
 
 inline Square Position::ep_square(Color c) const { return st->epSquares[c]; }
