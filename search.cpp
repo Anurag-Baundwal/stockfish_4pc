@@ -261,7 +261,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
     // Step 1. Terminal conditions (base depth evaluation)
     if (depth <= 0)
-        return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
+        return evaluate(pos);
 
     // Limit the depth if extensions made it too large
     depth = std::min(depth, MAX_PLY - 1);
