@@ -6,6 +6,8 @@
 #include <cmath>
 #include <vector>
 #include <string>
+#include <iostream>
+#include <cstdlib>
 
 #include "types.h"
 #include "FastUint256.h"
@@ -74,23 +76,40 @@ inline bool more_than_one(const Bitboard& b) {
 
 inline int popcount(const Bitboard& b) { return b.popcount(); }
 
-inline Square lsb(const Bitboard& b) {
-    assert(b);
+#define lsb(b) lsb_impl(b, __FILE__, __LINE__)
+#define msb(b) msb_impl(b, __FILE__, __LINE__)
+#define least_significant_square_bb(b) least_significant_square_bb_impl(b, __FILE__, __LINE__)
+#define pop_lsb(b) pop_lsb_impl(b, __FILE__, __LINE__)
+
+inline Square lsb_impl(const Bitboard& b, const char* file, int line) {
+    if (!b) {
+        std::cerr << "Assertion failed: b is empty in lsb() at " << file << ":" << line << std::endl;
+        std::abort();
+    }
     return Square(b.ctz());
 }
 
-inline Square msb(const Bitboard& b) {
-    assert(b);
+inline Square msb_impl(const Bitboard& b, const char* file, int line) {
+    if (!b) {
+        std::cerr << "Assertion failed: b is empty in msb() at " << file << ":" << line << std::endl;
+        std::abort();
+    }
     return Square(255 - b.clz()); // 256-bit specific
 }
 
-inline Bitboard least_significant_square_bb(const Bitboard& b) {
-    assert(b);
-    return square_bb(lsb(b));
+inline Bitboard least_significant_square_bb_impl(const Bitboard& b, const char* file, int line) {
+    if (!b) {
+        std::cerr << "Assertion failed: b is empty in least_significant_square_bb() at " << file << ":" << line << std::endl;
+        std::abort();
+    }
+    return square_bb(lsb_impl(b, file, line));
 }
 
-inline Square pop_lsb(Bitboard& b) {
-    assert(b);
+inline Square pop_lsb_impl(Bitboard& b, const char* file, int line) {
+    if (!b) {
+        std::cerr << "Assertion failed: b is empty in pop_lsb() at " << file << ":" << line << std::endl;
+        std::abort();
+    }
 #if defined(__BMI__) || defined(__GNUC__)
     // Instantly find and clear the lowest bit without recalculating indices
     if (b.limbs[0]) { int s = __builtin_ctzll(b.limbs[0]); b.limbs[0] &= b.limbs[0] - 1; return Square(s); }
@@ -98,7 +117,7 @@ inline Square pop_lsb(Bitboard& b) {
     if (b.limbs[2]) { int s = __builtin_ctzll(b.limbs[2]); b.limbs[2] &= b.limbs[2] - 1; return Square(s + 128); }
     if (b.limbs[3]) { int s = __builtin_ctzll(b.limbs[3]); b.limbs[3] &= b.limbs[3] - 1; return Square(s + 192); }
 #else
-    const Square s = lsb(b);
+    const Square s = lsb_impl(b, file, line);
     b.clear_bit(s);
     return s;
 #endif
