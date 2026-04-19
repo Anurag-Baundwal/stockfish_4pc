@@ -233,6 +233,10 @@ namespace {
             
             // King target is 2 steps towards rook
             Square dest = Square(ksq + step + step);
+            
+            // Ensure the destination square is empty
+            if (!pos.empty(dest) && dest != rsq) return;
+            
             *moveList++ = Move::make<CASTLING>(ksq, dest);
         };
 
