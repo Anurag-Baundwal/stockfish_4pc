@@ -1088,10 +1088,10 @@ bool Position::see_ge(Move m, int threshold) const {
             else if ((bb = nextAttackers & pieces(BISHOP))) pt = BISHOP;
             else if ((bb = nextAttackers & pieces(ROOK)))   pt = ROOK;
             else if ((bb = nextAttackers & pieces(QUEEN)))  pt = QUEEN;
-            else    { bb = nextAttackers & pieces(KING);    pt = KING; }
+            else if ((bb = nextAttackers & pieces(KING)))   pt = KING;
 
             // If this piece is lower value than the best one we've found so far for the team
-            if (pt < nextPt) {
+            if (bb && pt < nextPt) {
                 nextPt  = pt;
                 nextBb  = bb;
                 nextStm = next;
@@ -1140,7 +1140,7 @@ bool Position::see_ge(Move m, int threshold) const {
         else { // KING
             // If we "capture" with the king but the opponent team still has attackers,
             // the king would be moving into check, which is illegal. Reverse the result.
-            if (attackers & pieces(~team_of(nextStm)))
+            if ((attackers & pieces(~team_of(nextStm))).operator bool())
                 return res ^ 1;
             return res;
         }
