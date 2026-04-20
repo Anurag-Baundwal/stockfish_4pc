@@ -166,6 +166,11 @@ void Worker::iterative_deepening() {
 
     size_t multiPV = std::min(size_t(options["MultiPV"]), rootMoves.size());
 
+    /*
+    // [COMMENTED OUT] Stockfish 18 tracker for aspiration window depth reductions
+    int searchAgainCounter = 0;
+    */
+
     // Iterative deepening loop until requested to stop or the target depth is reached
     while (++rootDepth < MAX_PLY && !threads.stop && !(limits.depth && mainThread && rootDepth > limits.depth)) {
 
@@ -176,16 +181,79 @@ void Worker::iterative_deepening() {
         pvIdx = 0;
         pvLast = 0;
 
+        /*
+        // [COMMENTED OUT] Update the search again counter
+        if (!threads.increaseDepth)
+            searchAgainCounter++;
+        */
+
         // MultiPV loop. We perform a full root search for each PV line
         for (pvIdx = 0; pvIdx < multiPV; ++pvIdx) {
             selDepth = 0;
-            alpha = -VALUE_INFINITE;
-            beta = VALUE_INFINITE;
 
-            bestValue = search<Root>(rootPos, ss, alpha, beta, rootDepth, false);
+            // Reset aspiration window starting size
+            // Tuned for 4PC: Base delta 15, divisor 3000 (scaled for PawnValueMg = 128)
+            int delta = 15 + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / 3000;
+            Value avg = rootMoves[pvIdx].averageScore;
+            alpha     = std::max(avg - delta, -VALUE_INFINITE);
+            beta      = std::min(avg + delta, VALUE_INFINITE);
 
-            // Bring the best move to the front
-            std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size());
+            // Start with a small aspiration window and, in the case of a fail
+            // high/low, re-search with a bigger window until we don't fail
+            // high/low anymore.
+            int failedHighCnt = 0;
+            while (true) {
+                
+                /*
+                // [COMMENTED OUT] Stockfish 18 depth adjustment for aspiration window re-searches.
+                //
+                // Note for 4PC: Modern Stockfish reaches very high depths (30+) and uses Late 
+                // Move Reductions (LMR). Lowering the depth by 1 or 2 plies on a fail-high 
+                // saves time and is safe there. However, since this 4PC engine searches at 
+                // much shallower true depths and lacks LMR, reducing the depth here causes it to 
+                // accept shallow scores as the "best" for the current rootDepth, causing huge Elo drops.
+                // Always re-search at full rootDepth until LMR/extensions are fully implemented.
+
+                Depth adjustedDepth = std::max(1, rootDepth - failedHighCnt - 3 * (searchAgainCounter + 1) / 4);
+                rootDelta = beta - alpha;
+                
+                bestValue = search<Root>(rootPos, ss, alpha, beta, adjustedDepth, false);
+                */
+
+                // Use strict rootDepth instead of adjustedDepth
+                bestValue = search<Root>(rootPos, ss, alpha, beta, rootDepth, false);
+
+                // Bring the best move to the front
+                std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size());
+
+                if (threads.stop) break;
+
+                // When failing high/low give some update before a re-search.
+                if (mainThread && multiPV == 1 && (bestValue <= alpha || bestValue >= beta)
+                    && nodes > 10000000)
+                    main_manager()->pv(*this, threads, tt, rootDepth);
+
+                // In case of failing low/high increase aspiration window and re-search,
+                // otherwise exit the loop.
+                if (bestValue <= alpha) {
+                    beta  = alpha;
+                    alpha = std::max(bestValue - delta, -VALUE_INFINITE);
+
+                    failedHighCnt = 0;
+                    if (mainThread)
+                        mainThread->stopOnPonderhit = false;
+                } else if (bestValue >= beta) {
+                    alpha = std::max(beta - delta, alpha);
+                    beta  = std::min(bestValue + delta, VALUE_INFINITE);
+                    ++failedHighCnt;
+                } else {
+                    break; // Score is within the bounds, search for this depth is done
+                }
+
+                delta += delta / 3;
+
+                assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
+            }
 
             if (threads.stop) break;
         }
@@ -414,10 +482,27 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
             rm.effort += 1;
             
+            // Update average score and mean squared score to compute future window size
+            rm.averageScore = rm.averageScore != -VALUE_INFINITE ? (value + rm.averageScore) / 2 : value;
+
+            rm.meanSquaredScore = rm.meanSquaredScore != -VALUE_INFINITE * VALUE_INFINITE
+                                  ? (value * std::abs(value) + rm.meanSquaredScore) / 2
+                                  : value * std::abs(value);
+
             // PV move or new best move?
             if (ss->moveCount == 1 || value > alpha) {
                 rm.score = rm.uciScore = value;
                 rm.selDepth = selDepth;
+                
+                rm.scoreLowerbound = rm.scoreUpperbound = false;
+
+                if (value >= beta) {
+                    rm.scoreLowerbound = true;
+                    rm.uciScore = beta;
+                } else if (value <= alpha) {
+                    rm.scoreUpperbound = true;
+                    rm.uciScore = alpha;
+                }
                 
                 rm.pv.resize(1);
                 for (Move* m = (ss + 1)->pv; *m != Move::none(); ++m)
@@ -724,6 +809,8 @@ void SearchManager::pv(Search::Worker& worker, const ThreadPool& threads, const 
         info.selDepth = rootMoves[i].selDepth;
         info.multiPV  = i + 1;
         info.score    = make_score(v, v);
+        info.bound    = rootMoves[i].scoreLowerbound ? "lowerbound" :
+                        rootMoves[i].scoreUpperbound ? "upperbound" : "";
 
         TimePoint time = std::max(TimePoint(1), tm.elapsed_time());
         info.timeMs    = time;
