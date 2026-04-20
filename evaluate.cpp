@@ -17,10 +17,9 @@ namespace Stockfish {
 namespace Trace {
 
   enum Tracing { NO_TRACE, TRACE };
-  enum Term { MATERIAL, TOTAL, TERM_NB };
+  enum Term { MATERIAL, MOBILITY, TOTAL, TERM_NB };
 
-  // Note: Trace scores are usually stored from Red's (or White's) perspective 
-  // in normal chess, but for 4PC we will store the raw material per color.
+  // Trace scores are stored as raw values per color
   Value scores[TERM_NB][COLOR_NB];
 
   static void add(int idx, Color c, Value s) {
@@ -37,42 +36,168 @@ using namespace Trace;
 
 namespace {
 
+  #define S(mg, eg) make_score(mg, eg)
+
+  // MobilityBonus[PieceType-2][attacked] contains bonuses for middle and end game,
+  // indexed by piece type and number of attacked squares in the mobility area.
+  // Padded up to the limits of 8x8 chess. We safely cap the max limit for the 16x16 board.
+  constexpr Score MobilityBonus[4][32] = {
+    { S(-62,-81), S(-53,-56), S(-12,-30), S( -4,-14), S(  3,  8), S( 13, 15), // Knights
+      S( 22, 23), S( 28, 27), S( 33, 33) },
+    { S(-48,-59), S(-20,-23), S( 16, -3), S( 26, 13), S( 38, 24), S( 51, 42), // Bishops
+      S( 55, 54), S( 63, 57), S( 63, 65), S( 68, 73), S( 81, 78), S( 81, 86),
+      S( 91, 88), S( 98, 97) },
+    { S(-58,-76), S(-27,-18), S(-15, 28), S(-10, 55), S( -5, 69), S( -2, 82), // Rooks
+      S(  9,112), S( 16,118), S( 30,132), S( 29,142), S( 32,155), S( 38,165),
+      S( 46,166), S( 48,169), S( 58,171) },
+    { S(-39,-36), S(-21,-15), S(  3,  8), S(  3, 18), S( 14, 34), S( 22, 54), // Queens
+      S( 28, 61), S( 41, 73), S( 43, 79), S( 48, 92), S( 56, 94), S( 60,104),
+      S( 60,113), S( 66,120), S( 67,123), S( 70,126), S( 71,133), S( 73,136),
+      S( 79,140), S( 88,143), S( 88,148), S( 99,166), S(102,170), S(102,175),
+      S(106,184), S(109,191), S(113,206), S(116,212) }
+  };
+
+  inline Score mobility_bonus(PieceType pt, int mob) {
+      // Cap the mobility to the maximum limit of the bonus table
+      const int max_idx[] = {8, 13, 14, 27};
+      return MobilityBonus[pt - KNIGHT][std::min(mob, max_idx[pt - KNIGHT])];
+  }
+
+  #undef S
+
+  // Helper to shift a bitboard backward relative to the color's orientation
+  inline Bitboard shift_down(Color c, const Bitboard& b) {
+      switch(c) {
+          case RED:    return shift<SOUTH>(b);
+          case BLUE:   return shift<WEST>(b);
+          case YELLOW: return shift<NORTH>(b);
+          case GREEN:  return shift<EAST>(b);
+          default:     return Bitboard::zero();
+      }
+  }
+
+  // Evaluation class computes and stores attacks tables and other working data
   template<Tracing T>
   class Evaluation {
 
   public:
     Evaluation() = delete;
-    explicit Evaluation(const Position& p) : pos(p) {}
+    explicit Evaluation(const Position& p) : pos(p) {
+        // Initialize occupancy and pawn attacks
+        occ = pos.pieces();
+        for (int c = 0; c < COLOR_NB; ++c)
+            pawnAttacks[c] = pos.attacks_by<PAWN>(Color(c));
+    }
     Evaluation& operator=(const Evaluation&) = delete;
     
     Value value();
 
   private:
     const Position& pos;
+    Bitboard occ;
+    Bitboard pawnAttacks[COLOR_NB];
   };
 
+  // Evaluation::value() is the main function of the class. It computes the various
+  // parts of the evaluation and returns the value of the position.
   template<Tracing T>
   Value Evaluation<T>::value() {
+
+    Score mobility[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
+    Bitboard mobilityArea[COLOR_NB];
+
+    // Initialize mobility area bitboards for all colors
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        Team enemies = ~team_of(us);
+        
+        Bitboard enemyPawnAttacks = (enemies == TEAM_RED_YELLOW) 
+                                    ? (pawnAttacks[RED]  | pawnAttacks[YELLOW])
+                                    : (pawnAttacks[BLUE] | pawnAttacks[GREEN]);
+
+        Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
+        
+        // Squares occupied by blocked pawns, our king or queen, our king's blockers,
+        // or controlled by enemy pawns are excluded from the mobility area.
+        mobilityArea[us] = ~(blocked | pos.pieces(us, KING) | pos.pieces(us, QUEEN) 
+                             | pos.blockers_for_king(us) | enemyPawnAttacks);
+    }
+
+    // Compute mobility for all pieces
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
+        Bitboard blockers = pos.blockers_for_king(us);
+
+        // Knights
+        Bitboard knights = pos.pieces(us, KNIGHT);
+        while (knights) {
+            Square s = pop_lsb(knights);
+            Bitboard b = attacks_bb<KNIGHT>(s, occ);
+            
+            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
+            
+            mobility[us] += mobility_bonus(KNIGHT, popcount(b & mobilityArea[us]));
+        }
+
+        // Bishops
+        // Find attacked squares, including x-ray attacks through queens
+        Bitboard bishops = pos.pieces(us, BISHOP);
+        Bitboard occNoQueens = occ ^ pos.pieces(QUEEN);
+        while (bishops) {
+            Square s = pop_lsb(bishops);
+            Bitboard b = attacks_bb<BISHOP>(s, occNoQueens);
+            
+            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
+            
+            mobility[us] += mobility_bonus(BISHOP, popcount(b & mobilityArea[us]));
+        }
+
+        // Rooks
+        // Find attacked squares, including x-ray attacks through queens and rooks
+        Bitboard rooks = pos.pieces(us, ROOK);
+        Bitboard occXray = occ ^ pos.pieces(QUEEN) ^ pos.pieces(us, ROOK);
+        while (rooks) {
+            Square s = pop_lsb(rooks);
+            Bitboard b = attacks_bb<ROOK>(s, occXray);
+            
+            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
+            
+            mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
+        }
+
+        // Queens
+        Bitboard queens = pos.pieces(us, QUEEN);
+        while (queens) {
+            Square s = pop_lsb(queens);
+            Bitboard b = attacks_bb<QUEEN>(s, occ);
+            
+            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
+            
+            mobility[us] += mobility_bonus(QUEEN, popcount(b & mobilityArea[us]));
+        }
+    }
 
     Value score = VALUE_ZERO;
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
-    // 1. Calculate Material for all 4 players
-    // This is O(1) because non_pawn_material and count<PAWN> 
-    // are updated incrementally in position.cpp
+    // 1. Calculate material and mobility for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
-        Value mat = pos.non_pawn_material(col);
-        mat += pos.count<PAWN>(col) * PawnValueMg;
+        Value mat = pos.non_pawn_material(col) + pos.count<PAWN>(col) * PawnValueMg;
+
+        // Extract the middlegame component (scaling phases not yet fully implemented)
+        Value mob = mg_value(mobility[col]);
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, mat);
+            Trace::add(MOBILITY, col, mob);
         }
 
-        // Add to the score if it belongs to our team, subtract if enemy team
-        if (team_of(col) == usTeam) score += mat;
-        else                        score -= mat;
+        // Add to the score if it belongs to our team, otherwise subtract
+        if (team_of(col) == usTeam) score += (mat + mob);
+        else                        score -= (mat + mob);
     }
 
     // 2. Add tempo bonus for the side to move
@@ -82,8 +207,7 @@ namespace {
         Trace::add(TOTAL, stm, score);
     }
 
-    // 3. Guarantee evaluation stays within the non-mate bounds.
-    // This ensures static evaluation never "accidentally" returns a Mate score.
+    // 3. Guarantee evaluation stays within the non-mate bounds
     score = std::clamp(score, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
 
     return score;
@@ -94,15 +218,23 @@ namespace {
 
 namespace Eval {
 
+/// evaluate() is the evaluator for the outer world. It returns a static
+/// evaluation of the position from the point of view of the side to move.
+
 Value evaluate(const Position& pos) {
-    // In Stockfish, static evaluation is generally not called when in check.
+    // static evaluation is generatlly not called when in check.
     assert(!pos.checkers());
 
     return Evaluation<NO_TRACE>(pos).value();
 }
 
+
+/// trace() is like evaluate(), but instead of returning a value, it returns
+/// a string (suitable for outputting to stdout) that contains the detailed
+/// descriptions and values of each evaluation term. Useful for debugging.
+
 std::string trace(const Position& pos) {
-    // If we are in check, Stockfish's trace traditionally returns "none"
+
     if (pos.checkers())
         return "Final evaluation: none (in check)";
 
@@ -114,7 +246,7 @@ std::string trace(const Position& pos) {
     std::stringstream ss;
     ss << std::showpoint << std::noshowpos << std::fixed << std::setprecision(2);
 
-    ss << " Contributing terms for the simple material eval:\n"
+    ss << " Contributing terms for the evaluation:\n"
        << "+------------+--------+--------+--------+--------+\n"
        << "|    Term    |   Red  |  Blue  | Yellow |  Green |\n"
        << "+------------+--------+--------+--------+--------+\n"
@@ -123,6 +255,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[MATERIAL][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][GREEN]) << " |\n"
+       << "|   Mobility | " 
+       << std::setw(6) << to_cp(scores[MOBILITY][RED]) << " | "
+       << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[MOBILITY][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[MOBILITY][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
