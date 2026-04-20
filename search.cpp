@@ -170,6 +170,8 @@ void Worker::iterative_deepening() {
     // [COMMENTED OUT] Stockfish 18 tracker for aspiration window depth reductions
     int searchAgainCounter = 0;
     */
+    
+    int iterIdx = 0;
 
     // Iterative deepening loop until requested to stop or the target depth is reached
     while (++rootDepth < MAX_PLY && !threads.stop && !(limits.depth && mainThread && rootDepth > limits.depth)) {
@@ -192,8 +194,8 @@ void Worker::iterative_deepening() {
             selDepth = 0;
 
             // Reset aspiration window starting size
-            // Tuned for 4PC: Base delta 15, divisor 3000 (scaled for PawnValueMg = 128)
-            int delta = 15 + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / 3000;
+            // Tuned for 4PC: Base delta 5 (matches SF), divisor 3869 (scaled 10208 * (128/208)^2)
+            int delta = 5 + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / 3869;
             Value avg = rootMoves[pvIdx].averageScore;
             alpha     = std::max(avg - delta, -VALUE_INFINITE);
             beta      = std::min(avg + delta, VALUE_INFINITE);
@@ -254,6 +256,9 @@ void Worker::iterative_deepening() {
 
                 assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
             }
+            
+            // Sort the PV lines searched so far to ensure MultiPV output correctness
+            std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1);
 
             if (threads.stop) break;
         }
@@ -295,6 +300,11 @@ void Worker::iterative_deepening() {
                 if (mainThread->ponder) mainThread->stopOnPonderhit = true;
                 else threads.stop = true;
             }
+        }
+        
+        if (mainThread) {
+            mainThread->iterValue[iterIdx] = bestValue;
+            iterIdx = (iterIdx + 1) & 3;
         }
     }
 }
