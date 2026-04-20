@@ -166,7 +166,7 @@ void Worker::iterative_deepening() {
 
     size_t multiPV = std::min(size_t(options["MultiPV"]), rootMoves.size());
 
-    // Iterative deepening loop until requested to stop or max depth is reached
+    // Iterative deepening loop until requested to stop or the target depth is reached
     while (++rootDepth < MAX_PLY && !threads.stop && !(limits.depth && mainThread && rootDepth > limits.depth)) {
 
         // Save the last iteration's scores before searching the new PV line
