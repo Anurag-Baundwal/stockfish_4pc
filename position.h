@@ -16,6 +16,8 @@
 
 namespace Stockfish {
 
+class TranspositionTable;
+
 // StateInfo struct stores information needed to restore a Position object to
 // its previous state when we retract a move.
 struct StateInfo {
@@ -113,7 +115,8 @@ class Position {
     Piece captured_piece() const;
 
     // Doing and undoing moves
-    void do_move(Move m, StateInfo& newSt);
+    void do_move(Move m, StateInfo& newSt, const TranspositionTable* tt = nullptr);
+    void do_move(Move m, StateInfo& newSt, bool givesCheck, const TranspositionTable* tt = nullptr);
     void undo_move(Move m);
     void do_null_move(StateInfo& newSt);
     void undo_null_move();
@@ -321,6 +324,10 @@ inline void Position::move_piece(Square from, Square to) {
     board[to] = pc;
 }
 
-} // namespace Stockfish
+inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {
+    do_move(m, newSt, gives_check(m), tt);
+}
 
-#endif // POSITION_H_INCLUDED
+}  // namespace Stockfish
+
+#endif  // POSITION_H_INCLUDED

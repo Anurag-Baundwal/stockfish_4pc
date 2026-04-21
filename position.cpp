@@ -3,6 +3,7 @@
 */
 
 #include "position.h"
+
 #include <sstream>
 #include <cstring>
 #include <iostream>
@@ -13,6 +14,8 @@
 
 #include "misc.h"
 #include "movegen.h"
+#include "tt.h"
+
 namespace Stockfish {
 
 namespace Zobrist {
@@ -693,7 +696,7 @@ void Position::update_slider_blockers(Color c) const {
 //  Move Execution
 // ----------------------------------------------------------------------------
 
-void Position::do_move(Move m, StateInfo& newSt) {    
+void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const TranspositionTable* tt) {    
     std::memcpy(static_cast<void*>(&newSt), static_cast<const void*>(st), offsetof(StateInfo, checkersBB));
     newSt.previous = st;
     st = &newSt;
@@ -885,7 +888,7 @@ void Position::do_move(Move m, StateInfo& newSt) {
     st->key ^= Zobrist::side[sideToMove];
 
     // --- Checkers Calculation ---
-    if (count<KING>(sideToMove) == 1) {
+    if (givesCheck && count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
@@ -907,6 +910,14 @@ void Position::do_move(Move m, StateInfo& newSt) {
                 break;
             }
         }
+    }
+
+    if (tt) {
+#if defined(__GNUC__) || defined(__clang__)
+        __builtin_prefetch(tt->first_entry(st->key));
+#elif defined(_MSC_VER) && defined(_M_X64)
+        _mm_prefetch((char*)tt->first_entry(st->key), _MM_HINT_T0);
+#endif
     }
 
     assert(pos_is_ok());
