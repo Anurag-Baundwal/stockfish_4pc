@@ -444,12 +444,11 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     // If the opponent is not threatening us and we have enough material,
     // we can pass the turn to see if the opponent can actually do damage.
     // If they cannot (the null move search still fails high), we can safely prune.
-    // Since the evaluation is currently basic (HCE without deep king safety),
-    // we use a conservative margin (beta + 50) to prevent missing tactics.
     if (!PvNode 
         && !ss->inCheck 
         && ss->staticEval >= beta
         && !ss->excludedMove
+        && ss->ply >= nmpMinPly
         && (ss - 1)->currentMove != Move::null()
         && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO
         && beta > -VALUE_KNOWN_WIN
@@ -468,9 +467,26 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
         undo_null_move(pos);
 
-        if (nullValue >= beta) {
-            // Do not return unproven mate scores; clamp to beta
-            return nullValue >= VALUE_MATE_IN_MAX_PLY ? beta : nullValue;
+        // We only prune if the null move search fails high 
+        // AND it's not a decisive win (mate). If it's a win, we continue
+        // searching moves normally to avoid hallucinating a mate.
+        if (nullValue >= beta && !is_win(nullValue)) 
+        {
+            // Basic verification gate to prevent deep NMP from trusting itself blindly
+            if (nmpMinPly || depth < 14)
+                return nullValue;
+
+            // Do verification search at high depths, with null move pruning disabled
+            // until ply exceeds nmpMinPly.
+            nmpMinPly = ss->ply + 3 * (depth - R) / 4;
+            
+            Value v = search<NonPV>(pos, ss, beta - 1, beta, depth - R, false);
+            
+            nmpMinPly = 0;
+
+            // Only return the fail-high if the verification search also fails high.
+            if (v >= beta)
+                return nullValue;
         }
     }
 
