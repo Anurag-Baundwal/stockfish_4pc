@@ -199,8 +199,8 @@ class SearchManager: public ISearchManager {
     int                  callsCnt = 0;
     std::atomic_bool     ponder;
 
-    std::array<Value, 4> iterValue;
-    double               previousTimeReduction = 0.85;
+    std::array<Value, 4> iterValue = {VALUE_ZERO, VALUE_ZERO, VALUE_ZERO, VALUE_ZERO};
+    double               previousTimeReduction = 1.0;
     Value                bestPreviousScore = VALUE_INFINITE;
     Value                bestPreviousAverageScore = VALUE_INFINITE;
     bool                 stopOnPonderhit = false;

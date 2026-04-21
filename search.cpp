@@ -158,6 +158,18 @@ void Worker::iterative_deepening() {
     Value alpha, beta, bestValue = -VALUE_INFINITE;
     (void)bestValue; 
 
+    Depth lastBestMoveDepth = 0;
+    double timeReduction = 1.0;
+    double totBestMoveChanges = 0.0;
+    int iterIdx = 0;
+
+    if (mainThread) {
+        if (mainThread->bestPreviousScore == -VALUE_INFINITE)
+            mainThread->iterValue.fill(VALUE_ZERO);
+        else
+            mainThread->iterValue.fill(mainThread->bestPreviousScore);
+    }
+
     // Search stack setup
     Stack stack[MAX_PLY + 10] = {};
     Stack* ss = stack + 7;
@@ -260,6 +272,10 @@ void Worker::iterative_deepening() {
 
         if (!threads.stop) {
             completedDepth = rootDepth;
+
+            if (lastIterationPV.empty() || rootMoves[0].pv[0] != lastIterationPV[0])
+                lastBestMoveDepth = rootDepth;
+
             lastIterationPV = rootMoves[0].pv;
         }
 
@@ -277,10 +293,36 @@ void Worker::iterative_deepening() {
 
         // Do we have time for the next iteration? Can we stop searching now?
         if (!threads.stop && !mainThread->stopOnPonderhit) {
+            for (auto&& th : threads) {
+                totBestMoveChanges += th->worker->bestMoveChanges;
+                th->worker->bestMoveChanges = 0;
+            }
+
             auto elapsedTime = elapsed();
 
             if (limits.use_time_management()) {
-                double totalTime = mainThread->tm.optimum(); 
+                double fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
+                                      + 0.95 * (mainThread->iterValue[iterIdx] - bestValue))
+                                   / 100.0;
+                fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+
+                double k = 0.476;
+                double center = lastBestMoveDepth + 11.565;
+                timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
+                
+                double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
+
+                double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+
+                uint64_t nodesEffort = rootMoves[0].effort * 100000 / std::max(uint64_t(1), uint64_t(nodes));
+                double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+
+                double totalTime = mainThread->tm.optimum() * fallingEval * reduction
+                                 * bestMoveInstability * highBestMoveEffort;
+
+                // Cap used time in case of a single legal move for a better viewer experience
+                if (rootMoves.size() == 1)
+                    totalTime = std::min(504.4, totalTime);
 
                 if (elapsedTime > std::min(totalTime, (double)mainThread->tm.maximum())) {
                     if (mainThread->ponder) mainThread->stopOnPonderhit = true;
@@ -296,6 +338,15 @@ void Worker::iterative_deepening() {
                 else threads.stop = true;
             }
         }
+        
+        if (mainThread) {
+            mainThread->iterValue[iterIdx] = bestValue;
+            iterIdx = (iterIdx + 1) & 3;
+        }
+    }
+
+    if (mainThread) {
+        mainThread->previousTimeReduction = timeReduction;
     }
 }
 
@@ -458,6 +509,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         if (PvNode) (ss + 1)->pv[0] = Move::none();
 
         // Step 9. Make the move
+        uint64_t nodeCount = rootNode ? uint64_t(nodes) : 0;
         do_move(pos, move, st, ss);
 
         // Step 10. Principal Variation Search (PVS)
@@ -480,7 +532,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         // Step 12. Check for a new best move
         if (rootNode) {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
-            rm.effort += 1;
+            rm.effort += nodes - nodeCount;
             
             // Update average score and mean squared score to compute future window size
             rm.averageScore = rm.averageScore != -VALUE_INFINITE ? (value + rm.averageScore) / 2 : value;
