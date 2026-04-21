@@ -319,6 +319,15 @@ void Worker::undo_move(Position& pos, const Move move) {
     pos.undo_move(move);
 }
 
+void Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss) {
+    pos.do_null_move(st);
+    if (ss != nullptr) ss->currentMove = Move::null();
+}
+
+void Worker::undo_null_move(Position& pos) {
+    pos.undo_null_move();
+}
+
 // Main search function for both PV and non-PV nodes. Currently implements
 // a stripped-down Alpha-Beta + Principal Variation Search (PVS) framework.
 template<NodeType nodeType>
@@ -430,6 +439,37 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
             }
             else
                 return ttData.value;
+        }
+    }
+
+    // Step 7.5. Null Move Pruning (NMP)
+    Color us = pos.side_to_move();
+    
+    if (!PvNode 
+        && !ss->inCheck 
+        && depth >= 2
+        && eval >= beta 
+        && pos.non_pawn_material(us) > VALUE_ZERO 
+        && (ss->ply == 0 || (ss - 1)->currentMove != Move::null())) 
+    {
+        Depth R = 3 + depth / 4;
+
+        if (eval - beta > PawnValueMg) R++;
+
+        do_null_move(pos, st, ss);
+
+        Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, true);
+
+        undo_null_move(pos);
+
+        if (threads.stop.load(std::memory_order_relaxed))
+            return VALUE_ZERO;
+
+        if (nullValue >= beta) {
+            if (nullValue >= VALUE_MATE_IN_MAX_PLY)
+                nullValue = beta;
+
+            return nullValue;
         }
     }
 
