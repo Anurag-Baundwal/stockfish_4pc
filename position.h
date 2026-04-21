@@ -16,6 +16,8 @@
 
 namespace Stockfish {
 
+class TranspositionTable;
+
 // StateInfo struct stores information needed to restore a Position object to
 // its previous state when we retract a move.
 struct StateInfo {
@@ -113,7 +115,8 @@ class Position {
     Piece captured_piece() const;
 
     // Doing and undoing moves
-    void do_move(Move m, StateInfo& newSt);
+    void do_move(Move m, StateInfo& newSt, const TranspositionTable* tt = nullptr);
+    void do_move(Move m, StateInfo& newSt, bool givesCheck, const TranspositionTable* tt = nullptr);
     void undo_move(Move m);
     void do_null_move(StateInfo& newSt);
     void undo_null_move();
@@ -142,12 +145,13 @@ class Position {
 
     // En Passant helpers
     Square ep_square(Color c) const;
-    bool is_ep_target(Square sq) const;
 
     // Position consistency check, for debugging
     bool pos_is_ok() const;
     bool material_key_is_ok() const;
     bool check_hash() const;
+
+    StateInfo* state() const;
 
     // Helper to print board
     friend std::ostream& operator<<(std::ostream& os, const Position& pos);
@@ -321,6 +325,12 @@ inline void Position::move_piece(Square from, Square to) {
     board[to] = pc;
 }
 
-} // namespace Stockfish
+inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {
+    do_move(m, newSt, gives_check(m), tt);
+}
 
-#endif // POSITION_H_INCLUDED
+inline StateInfo* Position::state() const { return st; }
+
+}  // namespace Stockfish
+
+#endif  // POSITION_H_INCLUDED

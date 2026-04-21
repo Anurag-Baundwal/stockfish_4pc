@@ -53,18 +53,16 @@ struct Stack {
     */
     int                         ply;
     Move                        currentMove;
-    /* Move                     excludedMove; */
+    Move                        excludedMove;
     Value                       staticEval;
-    /* int                      statScore; */
+    int                         statScore;
     int                         moveCount;
     bool                        inCheck;
     bool                        ttPv;
     bool                        ttHit;
-    /*
     bool                        followPV;
     int                         cutoffCnt;
     int                         reduction;
-    */
 };
 
 // RootMove struct is used for moves at the root of the tree.
@@ -242,9 +240,9 @@ class Worker {
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
     /* void do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss); */
-    /* void do_null_move(Position& pos, StateInfo& st, Stack* const ss); */
+    void do_null_move(Position& pos, StateInfo& st, Stack* const ss);
     void undo_move(Position& pos, const Move move);
-    /* void undo_null_move(Position& pos); */
+    void undo_null_move(Position& pos);
 
     template<NodeType nodeType>
     Value search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, bool cutNode);
