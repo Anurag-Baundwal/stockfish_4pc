@@ -438,6 +438,43 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         }
     }
 
+    // -----------------------------------------------------------
+    //  Null Move Pruning (NMP)
+    // -----------------------------------------------------------
+    // If the opponent is not threatening us and we have enough material,
+    // we can pass the turn to see if the opponent can actually do damage.
+    // If they cannot (the null move search still fails high), we can safely prune.
+    // Since the evaluation is currently basic (HCE without deep king safety),
+    // we use a conservative margin (beta + 50) to prevent missing tactics.
+    if (!PvNode 
+        && !ss->inCheck 
+        && ss->staticEval >= beta + 50
+        && !ss->excludedMove
+        && (ss - 1)->currentMove != Move::null()
+        && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO
+        && beta > -VALUE_KNOWN_WIN
+        && beta < VALUE_KNOWN_WIN
+        && depth >= 2)
+    {
+        ss->currentMove = Move::null();
+        
+        // Null move dynamic reduction based on depth and evaluation margin.
+        // PieceValue[PAWN] is roughly 128 here, so every ~128 points of eval advantage gives +1 R.
+        Depth R = 3 + depth / 4 + std::min(int(ss->staticEval - beta) / 128, 3);
+        
+        do_null_move(pos, st, ss);
+
+        // Perform a zero-window search 
+        Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, !cutNode);
+
+        undo_null_move(pos);
+
+        if (nullValue >= beta) {
+            // Do not return unproven mate scores; clamp to beta
+            return nullValue >= VALUE_MATE_IN_MAX_PLY ? beta : nullValue;
+        }
+    }
+
     // Prepare to search the moves
     MovePicker mp(pos, ttData.move, depth);
     Move move, bestMove = Move::none();
@@ -451,7 +488,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         // Check for legality
         if (!pos.legal(move)) continue;
 
-        // At root obey the "searchmoves" option and skip moves not listed in Root Move List.
+        // At root obey the "searchmoves" option and skip moves not listed in Root Root Move List.
         if (rootNode && !std::count(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size(), move))
             continue;
 
