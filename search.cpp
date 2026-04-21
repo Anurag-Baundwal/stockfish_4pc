@@ -448,7 +448,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     // we use a conservative margin (beta + 50) to prevent missing tactics.
     if (!PvNode 
         && !ss->inCheck 
-        && ss->staticEval >= beta + 50
+        && ss->staticEval >= beta
         && !ss->excludedMove
         && (ss - 1)->currentMove != Move::null()
         && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO
