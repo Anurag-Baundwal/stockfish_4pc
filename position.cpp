@@ -3,6 +3,7 @@
 */
 
 #include "position.h"
+
 #include <sstream>
 #include <cstring>
 #include <iostream>
@@ -13,6 +14,8 @@
 
 #include "misc.h"
 #include "movegen.h"
+#include "tt.h"
+
 namespace Stockfish {
 
 namespace Zobrist {
@@ -661,20 +664,21 @@ void Position::set_state() const {
 // Helper to calculate pinners/blockers
 void Position::update_slider_blockers(Color c) const {
     st->blockersForKing[c] = Bitboard::zero();
-    st->pinners[c] = Bitboard::zero(); 
+    st->pinners[c] = Bitboard::zero();
 
     if (count<KING>(c) != 1) return;
-    
+
     Square ksq = square<KING>(c);
-    Bitboard occupied = pieces();
     
-    Bitboard snipers = ((PseudoAttacks[ROOK][ksq] & (pieces(ROOK) | pieces(QUEEN))) |
-                        (PseudoAttacks[BISHOP][ksq] & (pieces(BISHOP) | pieces(QUEEN)))) 
+    Bitboard snipers = ((PseudoAttacks[ROOK][ksq]   & (pieces(ROOK)   | pieces(QUEEN))) |
+                        (PseudoAttacks[BISHOP][ksq] & (pieces(BISHOP) | pieces(QUEEN))))
                        & pieces(~team_of(c));
     
+    Bitboard occupancy = pieces() ^ snipers;
+
     while (snipers) {
         Square sniperSq = pop_lsb(snipers);
-        Bitboard b = between_bb(ksq, sniperSq) & occupied;
+        Bitboard b = between_bb(ksq, sniperSq) & occupancy;
         
         if (b.popcount() == 1) {
             // Record ALL blocking pieces (regardless of color) so we can catch 
@@ -682,9 +686,8 @@ void Position::update_slider_blockers(Color c) const {
             st->blockersForKing[c] |= b;
             
             // Only add to pinners if the blocked piece belongs to the king's color
-            if (b & pieces(c)) {
+            if (b & pieces(c))
                 st->pinners[c].set_bit(sniperSq);
-            }
         }
     }
 }
@@ -693,8 +696,8 @@ void Position::update_slider_blockers(Color c) const {
 //  Move Execution
 // ----------------------------------------------------------------------------
 
-void Position::do_move(Move m, StateInfo& newSt) {    
-    std::memcpy(static_cast<void*>(&newSt), static_cast<const void*>(st), offsetof(StateInfo, checkersBB));
+void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const TranspositionTable* tt) {    
+    std::memcpy(static_cast<void*>(&newSt), static_cast<const void*>(st), offsetof(StateInfo, previous));
     newSt.previous = st;
     st = &newSt;
 
@@ -885,7 +888,7 @@ void Position::do_move(Move m, StateInfo& newSt) {
     st->key ^= Zobrist::side[sideToMove];
 
     // --- Checkers Calculation ---
-    if (count<KING>(sideToMove) == 1) {
+    if (givesCheck && count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
@@ -907,6 +910,14 @@ void Position::do_move(Move m, StateInfo& newSt) {
                 break;
             }
         }
+    }
+
+    if (tt) {
+#if defined(__GNUC__) || defined(__clang__)
+        __builtin_prefetch(tt->first_entry(st->key));
+#elif defined(_MSC_VER) && defined(_M_X64)
+        _mm_prefetch((char*)tt->first_entry(st->key), _MM_HINT_T0);
+#endif
     }
 
     assert(pos_is_ok());

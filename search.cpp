@@ -161,6 +161,9 @@ void Worker::iterative_deepening() {
     // Search stack setup
     Stack stack[MAX_PLY + 10] = {};
     Stack* ss = stack + 7;
+    for (int i = 7; i > 0; --i) {
+        (ss - i)->staticEval = VALUE_NONE;
+    }
     for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
     ss->pv = pv;
 
@@ -303,16 +306,18 @@ void Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const
     // Preferable over fetch_add to avoid locking instructions
     nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     
-    pos.do_move(move, st);
-    
-    // Prefetch the TT entry to hide memory latency
-#if defined(__GNUC__) || defined(__clang__)
-    __builtin_prefetch(tt.first_entry(st.key));
-#elif defined(_MSC_VER) && defined(_M_X64)
-    _mm_prefetch((char*)tt.first_entry(st.key), _MM_HINT_T0);
-#endif
+    pos.do_move(move, st, &tt);
 
     if (ss != nullptr) ss->currentMove = move;
+}
+
+void Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss) {
+    pos.do_null_move(st);
+    if (ss != nullptr) ss->currentMove = Move::null();
+}
+
+void Worker::undo_null_move(Position& pos) {
+    pos.undo_null_move();
 }
 
 void Worker::undo_move(Position& pos, const Move move) {
@@ -405,7 +410,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     }
 
     // At non-PV nodes we check for an early TT cutoff
-    if (!PvNode && ttData.depth > depth - (ttData.value <= beta)
+    if (!PvNode && !ss->excludedMove && ttData.depth > depth - (ttData.value <= beta)
         && is_valid(ttData.value)
         && (ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER))
         && (cutNode == (ttData.value >= beta) || depth > 5))
