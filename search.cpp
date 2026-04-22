@@ -14,9 +14,11 @@
 #include <iostream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "bitboard.h"
 #include "evaluate.h"
+#include "history.h"
 #include "misc.h"
 #include "movegen.h"
 #include "movepick.h"
@@ -33,6 +35,9 @@ namespace Stockfish {
 using namespace Search;
 
 namespace {
+
+constexpr int SEARCHEDLIST_CAPACITY = 32;
+using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
 // Add a small random component to draw evaluations to avoid 3-fold blindness
 Value value_draw(size_t nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
@@ -82,16 +87,93 @@ Value value_from_tt(Value v, int ply, int r50c) {
     return v;
 }
 
+void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
+    static constexpr std::array<int, 6> conthist_weights = { 1071, 753, 329, 539, 124, 434 };
+    constexpr int CMHCMultipliers[] = {96, 100, 100, 100, 115, 118, 129};
+    int positiveCount = 0;
+
+    for (int i = 1; i <= 6; ++i) {
+        if (ss->inCheck && i > 2) break;
+        if (((ss - i)->currentMove).is_ok()) {
+            auto& historyEntry = (*(ss - i)->continuationHistory)[type_of(pc)][to];
+            if (historyEntry > 0) positiveCount++;
+            int multiplier = CMHCMultipliers[positiveCount];
+            historyEntry << (bonus * conthist_weights[i-1] * multiplier / 131072) + 73 * (i < 3);
+        }
+    }
+}
+
+void update_quiet_histories(const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
+    Color us = pos.side_to_move();
+    int historyIndex = (static_cast<int>(move.from_sq()) << 8) | static_cast<int>(move.to_sq());
+    
+    workerThread.mainHistory[us][historyIndex] << bonus;
+
+    if (ss->ply < LOW_PLY_HISTORY_SIZE)
+        workerThread.lowPlyHistory[ss->ply][historyIndex] << bonus * 682 / 1024;
+
+    update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
+
+    workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
+      << bonus * (bonus > 0 ? 974 : 543) / 1024;
+}
+
+void update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, Square prevSq, SearchedList& quietsSearched, SearchedList& capturesSearched, Depth depth, Move ttMove) {
+    CapturePieceToHistory& captureHistory = workerThread.captureHistory;
+    Piece movedPiece = pos.moved_piece(bestMove);
+
+    int bonus = std::min(128 * depth - 77, 1529) + 353 * (bestMove == ttMove) + (ss - 1)->statScore / 32;
+    int malus = std::min(882 * depth - 204, 2122);
+
+    if (!pos.capture_stage(bestMove)) {
+        update_quiet_histories(pos, ss, workerThread, bestMove, bonus * 806 / 1024);
+        int actualMalus = malus * 1113 / 1024;
+        for (Move move : quietsSearched) {
+            actualMalus = actualMalus * 977 / 1024;
+            update_quiet_histories(pos, ss, workerThread, move, -actualMalus);
+        }
+    } else {
+        PieceType capturedPiece = type_of(pos.piece_on(bestMove.to_sq()));
+        if (bestMove.type_of() == EN_PASSANT) capturedPiece = PAWN;
+        captureHistory[movedPiece][bestMove.to_sq()][capturedPiece] << bonus * 1286 / 1024;
+    }
+
+    if (prevSq != SQ_NONE && ((ss - 1)->moveCount == 1 + (ss - 1)->ttHit) && !pos.captured_piece())
+        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 616 / 1024);
+
+    for (Move move : capturesSearched) {
+        Piece mPiece = pos.moved_piece(move);
+        PieceType cPiece = type_of(pos.piece_on(move.to_sq()));
+        if (move.type_of() == EN_PASSANT) cPiece = PAWN;
+        captureHistory[mPiece][move.to_sq()][cPiece] << -malus * 1559 / 1024;
+    }
+}
+
 } // namespace
 
 Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
-    : threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
+    : sharedHistory(sharedState.sharedHistory),
+      threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
     clear();
 }
 
 // Reset histories, usually before a new game
 void Worker::clear() {
-    // Structural parity with Stockfish for future history/stats implementation.
+    mainHistory.fill(0);
+    lowPlyHistory.fill(98);
+    captureHistory.fill(-678);
+
+    // Each thread is responsible for clearing their part of shared history
+    size_t totalThreads = std::max(size_t(1), static_cast<size_t>(static_cast<int>(options["Threads"])));
+    sharedHistory.pawnHistory.clear_range(-1238, threadIdx, totalThreads);
+
+    ttMoveHistory = 0;
+
+    for (bool inCheck : {false, true})
+        for (StatsType c : {NoCaptures, Captures})
+            for (auto& to : continuationHistory[inCheck][c])
+                for (auto& h : to)
+                    h.fill(-523);
 }
 
 // Called when the program receives the UCI 'go' command.
@@ -163,6 +245,8 @@ void Worker::iterative_deepening() {
     Stack* ss = stack + 7;
     for (int i = 7; i > 0; --i) {
         (ss - i)->staticEval = VALUE_NONE;
+        (ss - i)->statScore = 0; // Initialize sentinel stats to 0
+        (ss - i)->continuationHistory = &continuationHistory[0][0][NO_PIECE_TYPE][0]; // Sentinel
     }
     for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
     ss->pv = pv;
@@ -303,17 +387,25 @@ void Worker::iterative_deepening() {
 }
 
 void Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
+    bool capture = pos.capture_stage(move);
+    Piece pc = pos.moved_piece(move);
     // Preferable over fetch_add to avoid locking instructions
     nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     
     pos.do_move(move, st, &tt);
 
-    if (ss != nullptr) ss->currentMove = move;
+    if (ss != nullptr) {
+        ss->currentMove = move;
+        ss->continuationHistory = &continuationHistory[ss->inCheck][capture][type_of(pc)][move.to_sq()];
+    }
 }
 
 void Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss) {
     pos.do_null_move(st);
-    if (ss != nullptr) ss->currentMove = Move::null();
+    if (ss != nullptr) {
+        ss->currentMove = Move::null();
+        ss->continuationHistory = &continuationHistory[0][0][NO_PIECE_TYPE][0];
+    }
 }
 
 void Worker::undo_null_move(Position& pos) {
@@ -368,6 +460,10 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     // Used to send selDepth info to GUI
     if (PvNode && selDepth < ss->ply + 1) 
         selDepth = ss->ply + 1;
+
+    bool priorCapture = pos.captured_piece() != NO_PIECE;
+    SearchedList capturesSearched;
+    SearchedList quietsSearched;
 
     // Step 5. 4PC: Check for immediate game end (King capture)
     // In 4PC, kings can be left exposed to another player due to turn interleaving.
@@ -475,7 +571,12 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     }
 
     // Prepare to search the moves
-    MovePicker mp(pos, ttData.move, depth);
+    const PieceToHistory* contHist[] = {
+      (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
+      (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
+
+    MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist, &sharedHistory, ss->ply);
+
     Move move, bestMove = Move::none();
 
     if (PvNode) (ss + 1)->pv = pv;
@@ -492,6 +593,21 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
             continue;
 
         ss->moveCount++;
+
+        bool capture = pos.capture_stage(move);
+        Piece movedPiece = pos.moved_piece(move);
+
+        if (capture) {
+            PieceType capturedPiece = type_of(pos.piece_on(move.to_sq()));
+            if (move.type_of() == EN_PASSANT) capturedPiece = PAWN;
+            ss->statScore = 863 * int(PieceValue[make_piece(RED, capturedPiece)]) / 128
+                          + captureHistory[movedPiece][move.to_sq()][capturedPiece];
+        } else {
+            int historyIndex = (static_cast<int>(move.from_sq()) << 8) | static_cast<int>(move.to_sq());
+            ss->statScore = 2 * mainHistory[pos.side_to_move()][historyIndex]
+                          + (*contHist[0])[type_of(movedPiece)][move.to_sq()]
+                          + (*contHist[1])[type_of(movedPiece)][move.to_sq()];
+        }
         
         if (rootNode && is_mainthread() && nodes > 500000)
             main_manager()->updates.onIter({depth, UCIEngine::move(move), ss->moveCount + pvIdx});
@@ -565,11 +681,52 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
                 if (value >= beta) break; // Beta cutoff
             }
         }
+        
+        if (move != bestMove && ss->moveCount <= SEARCHEDLIST_CAPACITY) {
+            if (capture) capturesSearched.push_back(move);
+            else quietsSearched.push_back(move);
+        }
     }
 
     // Step 13. Checkmate and stalemate resolution
     if (ss->moveCount == 0) {
         bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
+    }
+    else if (bestMove) {
+        Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
+        update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched, depth, ttData.move);
+        if (!PvNode)
+            ttMoveHistory << (bestMove == ttData.move ? 805 : -787);
+    }
+    // Bonus for prior quiet countermove that caused the fail low
+    else if (!priorCapture && ((ss - 1)->currentMove).is_ok()) {
+        Square prevSq = ((ss - 1)->currentMove).to_sq();
+        Square prevFromSq = ((ss - 1)->currentMove).from_sq();
+        int historyIndex = (int(prevFromSq) << 8) | int(prevSq);
+
+        int bonusScale = -232;
+        bonusScale -= (ss - 1)->statScore / 108;
+        bonusScale += std::min(59 * depth, 454);
+        bonusScale += 169 * ((ss - 1)->moveCount > 8);
+        
+        bonusScale = std::max(bonusScale, 0);
+        const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale;
+
+        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 221 / 16384);
+        
+        Color prevPlayer = pos.side_to_move();
+        --prevPlayer; // Get the player who made the previous move
+        mainHistory[prevPlayer][historyIndex] << scaledBonus * 235 / 32768;
+
+        if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
+            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 290 / 8192;
+    }
+    // Bonus for prior capture countermove that caused the fail low
+    else if (priorCapture && ((ss - 1)->currentMove).is_ok()) {
+        Square prevSq = ((ss - 1)->currentMove).to_sq();
+        Piece capturedPiece = pos.captured_piece();
+        assert(capturedPiece != NO_PIECE);
+        captureHistory[pos.piece_on(prevSq)][prevSq][type_of(capturedPiece)] << 1018;
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -699,8 +856,12 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
 
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
 
+    const PieceToHistory* contHist[] = {
+      (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
+      (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
+
     // Initialize a MovePicker object for the current position
-    MovePicker mp(pos, ttData.move, DEPTH_QS);
+    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &lowPlyHistory, &captureHistory, contHist, &sharedHistory, ss->ply);
 
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {

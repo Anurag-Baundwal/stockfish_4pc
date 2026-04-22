@@ -18,13 +18,13 @@
 #include <string_view>
 #include <vector>
 
+#include "history.h"
 #include "misc.h"
 #include "position.h"
 #include "timeman.h"
 #include "types.h"
 
 /*
-#include "history.h"
 #include "score.h"
 */
 
@@ -47,8 +47,8 @@ namespace Search {
 // shallower and deeper in the tree during the search.
 struct Stack {
     Move*                       pv;
-    /*
     PieceToHistory*             continuationHistory;
+    /*
     CorrectionHistory<PieceTo>* continuationCorrectionHistory;
     */
     int                         ply;
@@ -120,19 +120,17 @@ struct LimitsType {
 struct SharedState {
     SharedState(const OptionsMap&   optionsMap,
                 ThreadPool&         threadPool,
-                TranspositionTable& transpositionTable/*,
-                SharedHistories&    sh*/) :
+                TranspositionTable& transpositionTable,
+                SharedHistories&    sh) :
         options(optionsMap),
         threads(threadPool),
-        tt(transpositionTable)/*,
-        sharedHistory(sh)*/ {}
+        tt(transpositionTable),
+        sharedHistory(sh) {}
 
     const OptionsMap&   options;
     ThreadPool&         threads;
     TranspositionTable& tt;
-    /*
     SharedHistories&    sharedHistory;
-    */
 };
 
 class Worker;
@@ -225,15 +223,13 @@ class Worker {
     bool is_mainthread() const { return threadIdx == 0; }
 
     // --- Search Histories ---
-    /*
     ButterflyHistory mainHistory;
     LowPlyHistory    lowPlyHistory;
     CapturePieceToHistory           captureHistory;
     ContinuationHistory             continuationHistory[2][2];
-    CorrectionHistory<Continuation> continuationCorrectionHistory;
+    /*CorrectionHistory<Continuation> continuationCorrectionHistory;*/
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;
-    */
 
    private:
     void iterative_deepening();

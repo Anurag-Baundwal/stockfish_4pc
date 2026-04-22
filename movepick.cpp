@@ -72,10 +72,22 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 // good moves first, and how important move ordering is at the current node.
 
 // MovePicker constructor for the main search and for the quiescence search
-MovePicker::MovePicker(const Position& p, Move ttm, Depth d) :
+MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
+                       const ButterflyHistory* mh,
+                       const LowPlyHistory* lph,
+                       const CapturePieceToHistory* cph,
+                       const PieceToHistory** ch,
+                       const SharedHistories* sh,
+                       int pl) :
     pos(p),
+    mainHistory(mh),
+    lowPlyHistory(lph),
+    captureHistory(cph),
+    continuationHistory(ch),
+    sharedHistory(sh),
     ttMove(ttm),
-    depth(d) {
+    depth(d),
+    ply(pl) {
 
     if (pos.checkers())
         stage = EVASION_TT + !(ttm && pos.pseudo_legal(ttm));
@@ -85,9 +97,32 @@ MovePicker::MovePicker(const Position& p, Move ttm, Depth d) :
 
 // Assigns a numerical value to each move in a list, used for sorting.
 // Captures are ordered by Most Valuable Victim (MVV) - Least Valuable Attacker (LVA).
-// Quiet moves are assigned a base value of 0.
+// Quiet moves are ordered using the history tables.
 template<GenType Type>
 ExtMove* MovePicker::score(const MoveList<Type>& ml) {
+
+    static_assert(Type == CAPTURES || Type == QUIETS || Type == EVASIONS, "Wrong type");
+
+    Color us = pos.side_to_move();
+
+    Bitboard threatByLesser[PIECE_TYPE_NB] = {Bitboard::zero()};
+    if constexpr (Type == QUIETS)
+    {
+        Team enemyTeam = ~team_of(us);
+        Color e1 = (enemyTeam == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemyTeam == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+        Bitboard enemyPawns   = pos.attacks_by<PAWN>(e1)   | pos.attacks_by<PAWN>(e2);
+        Bitboard enemyKnights = pos.attacks_by<KNIGHT>(e1) | pos.attacks_by<KNIGHT>(e2);
+        Bitboard enemyBishops = pos.attacks_by<BISHOP>(e1) | pos.attacks_by<BISHOP>(e2);
+        Bitboard enemyRooks   = pos.attacks_by<ROOK>(e1)   | pos.attacks_by<ROOK>(e2);
+
+        threatByLesser[PAWN]   = Bitboard::zero();
+        threatByLesser[KNIGHT] = threatByLesser[BISHOP] = enemyPawns;
+        threatByLesser[ROOK]   = enemyKnights | enemyBishops | threatByLesser[KNIGHT];
+        threatByLesser[QUEEN]  = enemyRooks | threatByLesser[ROOK];
+        threatByLesser[KING]   = Bitboard::zero();
+    }
 
     ExtMove* it = cur;
     for (auto move : ml)
@@ -95,54 +130,78 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         ExtMove& m = *it++;
         m          = move;
 
-        if constexpr (Type == CAPTURES || Type == EVASIONS)
+        const Square    from          = m.from_sq();
+        const Square    to            = m.to_sq();
+        const Piece     pc            = pos.moved_piece(m);
+        const PieceType pt            = type_of(pc);
+        Piece           capturedPiece = pos.piece_on(to);
+        
+        int historyIndex = (static_cast<int>(from) << 8) | static_cast<int>(to);
+
+        if constexpr (Type == CAPTURES)
+        {
+            Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+
+            if (m.type_of() == EN_PASSANT)
+            {
+                // An en passant move always removes the victim pawn.
+                capValue += PawnValueMg;
+
+                // Ensure a valid piece type for history indexing if the destination square is empty.
+                if (capturedPiece == NO_PIECE)
+                    capturedPiece = make_piece(RED, PAWN);
+            }
+
+            if (m.is_promotion())
+                capValue += PieceValue[make_piece(us, m.promotion_type())];
+
+            m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
+                    + 7 * int(capValue) - int(PieceValue[pc] / 10);
+        }
+
+        else if constexpr (Type == QUIETS)
+        {
+            // Histories
+            m.value = 2 * (*mainHistory)[us][historyIndex];
+            m.value += 2 * sharedHistory->pawn_entry(pos)[pc][to];
+            m.value += (*continuationHistory[0])[pt][to];
+            m.value += (*continuationHistory[1])[pt][to];
+            m.value += (*continuationHistory[2])[pt][to];
+            m.value += (*continuationHistory[3])[pt][to];
+            m.value += (*continuationHistory[5])[pt][to];
+
+            // Bonus for checks
+            if (pos.gives_check(m) && pos.see_ge(m, -75))
+                m.value += 16384; 
+
+            // Penalty for moving to a square threatened by a lesser piece,
+            // or bonus for escaping an attack by a lesser piece.
+            int v = 20 * (int(!(threatByLesser[pt] & from).is_zero()) - int(!(threatByLesser[pt] & to).is_zero()));
+            m.value += int(PieceValue[pt]) * v;
+
+            // Bonus for quiet promotions
+            if (m.is_promotion())
+                m.value += int(PieceValue[make_piece(us, m.promotion_type())] * 100);
+
+            if (ply < LOW_PLY_HISTORY_SIZE)
+                m.value += 8 * (*lowPlyHistory)[ply][historyIndex] / (1 + ply);
+        }
+
+        else  // Type == EVASIONS
         {
             if (pos.capture_stage(m))
             {
-                Piece attacker = pos.moved_piece(m);
+                Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
                 if (m.type_of() == EN_PASSANT)
-                {
-                    // An EN_PASSANT move always removes the victim pawn from its
-                    // square (one step behind the landing square), so the base
-                    // value is always at least PawnValueMg.
-                    //
-                    // In an EP-promotion scenario there may ALSO be an enemy
-                    // piece sitting directly on the landing square (a double
-                    // capture). We check pos.piece_on(to_sq()) for exactly that.
-                    Piece onDest = pos.piece_on(m.to_sq());
-                    Value capValue = PawnValueMg; // EP victim pawn always captured
-                    if (onDest != NO_PIECE)
-                        capValue += (type_of(onDest) == KING) ? Value(100000) : PieceValue[onDest];
-                    m.value = capValue - (PieceValue[attacker] / 10);
-                }
-                else
-                {
-                    Piece captured = pos.piece_on(m.to_sq());
-                    Value capValue = (type_of(captured) == KING) ? Value(100000) : PieceValue[captured];
-                    m.value = capValue - (PieceValue[attacker] / 10);
-                }
+                    capValue += PawnValueMg;
 
-                // Add promotion bonus for any move that promotes, regardless of
-                // whether its MoveType is PROMOTION or EN_PASSANT. We use
-                // m.is_promotion() rather than checking type_of() == PROMOTION
-                // so that EP-promotion combos are scored correctly.
-                if (m.is_promotion())
-                    m.value += PieceValue[make_piece(RED, m.promotion_type())];
+                m.value = int(capValue) + (1 << 28);
             }
             else
             {
-                // Quiet evasions: in a basic MovePicker without history, these are ranked last
-                m.value = 0;
+                m.value = (*mainHistory)[us][historyIndex] + (*continuationHistory[0])[pt][to];
             }
-        }
-        else if constexpr (Type == QUIETS)
-        {
-            m.value = 0;
-            // Ensure quiet promotions are still evaluated favorably.
-            // Again, use is_promotion() to catch any move type that promotes.
-            if (m.is_promotion())
-                m.value += PieceValue[make_piece(RED, m.promotion_type())];
         }
     }
     return it;

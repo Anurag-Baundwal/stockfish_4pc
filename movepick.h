@@ -19,6 +19,7 @@
 #ifndef MOVEPICK_H_INCLUDED
 #define MOVEPICK_H_INCLUDED
 
+#include "history.h"
 #include "movegen.h"
 #include "types.h"
 
@@ -39,7 +40,15 @@ class MovePicker {
     MovePicker& operator=(const MovePicker&) = delete;
 
     // Constructor for the main search and quiescence search
-    MovePicker(const Position& p, Move ttm, Depth d);
+    MovePicker(const Position& p, 
+               Move ttm, 
+               Depth d,
+               const ButterflyHistory* mh,
+               const LowPlyHistory* lph,
+               const CapturePieceToHistory* cph,
+               const PieceToHistory** ch,
+               const SharedHistories* sh,
+               int pl);
 
     Move next_move();
     void skip_quiet_moves();
@@ -55,10 +64,17 @@ class MovePicker {
     ExtMove* end() { return endCur; }
 
     const Position& pos;
+    const ButterflyHistory* mainHistory;
+    const LowPlyHistory* lowPlyHistory;
+    const CapturePieceToHistory* captureHistory;
+    const PieceToHistory** continuationHistory;
+    const SharedHistories* sharedHistory;
+
     Move            ttMove;
     ExtMove *       cur, *endCur, *endBadCaptures, *endCaptures, *endGenerated;
     int             stage;
     Depth           depth;
+    int             ply;
     bool            skipQuiets = false;
     ExtMove         moves[MAX_MOVES];
 };
