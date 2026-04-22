@@ -459,8 +459,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         ss->currentMove = Move::null();
         
         // Null move dynamic reduction based on depth and evaluation margin.
-        // PieceValue[PAWN] is roughly 128 here, so every ~128 points of eval advantage gives +1 R.
-        Depth R = 3 + depth / 4 + std::min(int(ss->staticEval - beta) / 128, 3);
+        Depth R = 3 + depth / 4;
         
         do_null_move(pos, st, ss);
 
