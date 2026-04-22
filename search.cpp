@@ -468,9 +468,10 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
         undo_null_move(pos);
 
-        if (nullValue >= beta) {
-            // Do not return unproven mate scores; clamp to beta
-            return nullValue >= VALUE_MATE_IN_MAX_PLY ? beta : nullValue;
+        // Refuse to prune if the null move search returns a winning (mate) score.
+        // We only return nullValue if it's not a win.
+        if (nullValue >= beta && !is_win(nullValue)) {
+            return nullValue;
         }
     }
 
