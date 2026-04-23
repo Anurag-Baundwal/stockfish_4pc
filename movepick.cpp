@@ -96,8 +96,8 @@ MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
 }
 
 // Assigns a numerical value to each move in a list, used for sorting.
-// Captures are ordered by Most Valuable Victim (MVV) - Least Valuable Attacker (LVA).
-// Quiet moves are ordered using the history tables.
+// Captures are ordered by Most Valuable Victim (MVV), preferring captures
+// with a good history. Quiets moves are ordered using the history tables.
 template<GenType Type>
 ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
@@ -140,28 +140,24 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
         if constexpr (Type == CAPTURES)
         {
-            Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+            Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
+                             (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
             if (m.type_of() == EN_PASSANT)
             {
-                // An en passant move always removes the victim pawn.
                 capValue += PawnValueMg;
 
-                // Ensure a valid piece type for history indexing if the destination square is empty.
                 if (capturedPiece == NO_PIECE)
                     capturedPiece = make_piece(RED, PAWN);
             }
 
-            if (m.is_promotion())
-                capValue += PieceValue[make_piece(us, m.promotion_type())];
-
             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
-                    + 7 * int(capValue) - int(PieceValue[pc] / 10);
+                    + 7 * int(capValue);
         }
 
         else if constexpr (Type == QUIETS)
         {
-            // Histories
+            // histories
             m.value = 2 * (*mainHistory)[us][historyIndex];
             m.value += 2 * sharedHistory->pawn_entry(pos)[pc][to];
             m.value += (*continuationHistory[0])[pt][to];
@@ -170,18 +166,14 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             m.value += (*continuationHistory[3])[pt][to];
             m.value += (*continuationHistory[5])[pt][to];
 
-            // Bonus for checks
+            // bonus for checks
             if (pos.gives_check(m) && pos.see_ge(m, -75))
                 m.value += 16384; 
 
-            // Penalty for moving to a square threatened by a lesser piece,
+            // penalty for moving to a square threatened by a lesser piece
             // or bonus for escaping an attack by a lesser piece.
             int v = 20 * (int(!(threatByLesser[pt] & from).is_zero()) - int(!(threatByLesser[pt] & to).is_zero()));
             m.value += int(PieceValue[pt]) * v;
-
-            // Bonus for quiet promotions
-            if (m.is_promotion())
-                m.value += int(PieceValue[make_piece(us, m.promotion_type())] * 100);
 
             if (ply < LOW_PLY_HISTORY_SIZE)
                 m.value += 8 * (*lowPlyHistory)[ply][historyIndex] / (1 + ply);
@@ -191,7 +183,8 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         {
             if (pos.capture_stage(m))
             {
-                Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+                Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
+                                 (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
                 if (m.type_of() == EN_PASSANT)
                     capValue += PawnValueMg;
@@ -220,9 +213,11 @@ Move MovePicker::select(Pred filter) {
 }
 
 // This is the most important method of the MovePicker class. We emit one
-// new pseudo-legal move on every call until there are no more moves left,
+// new pseudo-legal move on every call until there are no moves left,
 // picking the move with the highest score from a list of generated moves.
 Move MovePicker::next_move() {
+
+    constexpr int goodQuietThreshold = -14000;
 
 top:
     switch (stage)
@@ -248,11 +243,8 @@ top:
 
     case GOOD_CAPTURE :
         if (select([&]() {
-                // Filter out bad captures using Static Exchange Evaluation (SEE). 
-                // We keep bad captures for the BAD_CAPTURE stage.
-                if (pos.see_ge(*cur, 0))
+                if (pos.see_ge(*cur, -cur->value / 18))
                     return true;
-
                 std::swap(*endBadCaptures++, *cur);
                 return false;
             }))
@@ -269,15 +261,14 @@ top:
             cur    = endCaptures;
             endCur = endGenerated = score<QUIETS>(ml);
 
-            partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
+            partial_insertion_sort(cur, endCur, -3560 * depth);
         }
 
         ++stage;
         [[fallthrough]];
 
     case GOOD_QUIET :
-        // Emit quiets scoring > 0 (typically Promotions)
-        if (!skipQuiets && select([&]() { return cur->value > 0; }))
+        if (!skipQuiets && select([&]() { return cur->value > goodQuietThreshold; }))
             return *(cur - 1);
 
         // Prepare the pointers to loop over the bad captures
@@ -300,7 +291,7 @@ top:
 
     case BAD_QUIET :
         if (!skipQuiets)
-            return select([&]() { return cur->value <= 0; });
+            return select([&]() { return cur->value <= goodQuietThreshold; });
 
         return Move::none();
 
