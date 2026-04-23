@@ -21,7 +21,7 @@
 
 namespace Stockfish {
 
-constexpr int PAWN_HISTORY_BASE_SIZE   = 8192;    
+constexpr int PAWN_HISTORY_BASE_SIZE   = 512;    
 constexpr int MOVE_HISTORY_SIZE        = 65536;
 constexpr int LOW_PLY_HISTORY_SIZE     = 5;
 
