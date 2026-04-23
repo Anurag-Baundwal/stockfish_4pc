@@ -160,11 +160,11 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             // histories
             m.value = 2 * (*mainHistory)[us][historyIndex];
             m.value += 2 * sharedHistory->pawn_entry(pos)[pc][to];
-            m.value += (*continuationHistory[0])[pt][to];
-            m.value += (*continuationHistory[1])[pt][to];
-            m.value += (*continuationHistory[2])[pt][to];
-            m.value += (*continuationHistory[3])[pt][to];
-            m.value += (*continuationHistory[5])[pt][to];
+            m.value += (*continuationHistory[0])[pc][to];
+            m.value += (*continuationHistory[1])[pc][to];
+            m.value += (*continuationHistory[2])[pc][to];
+            m.value += (*continuationHistory[3])[pc][to];
+            m.value += (*continuationHistory[5])[pc][to];
 
             // bonus for checks
             if (pos.gives_check(m) && pos.see_ge(m, -75))
@@ -193,7 +193,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             }
             else
             {
-                m.value = (*mainHistory)[us][historyIndex] + (*continuationHistory[0])[pt][to];
+                m.value = (*mainHistory)[us][historyIndex] + (*continuationHistory[0])[pc][to];
             }
         }
     }
