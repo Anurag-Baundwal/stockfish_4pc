@@ -96,8 +96,8 @@ MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
 }
 
 // Assigns a numerical value to each move in a list, used for sorting.
-// Captures are ordered by Most Valuable Victim (MVV) - Least Valuable Attacker (LVA).
-// Quiet moves are ordered using the history tables.
+// Captures are ordered by Most Valuable Victim (MVV), preferring captures
+// with a good history. Quiets moves are ordered using the history tables.
 template<GenType Type>
 ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
@@ -140,7 +140,8 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
         if constexpr (Type == CAPTURES)
         {
-            Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+            Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
+                             (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
             if (m.type_of() == EN_PASSANT)
             {
@@ -156,7 +157,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
                 capValue += PieceValue[make_piece(us, m.promotion_type())];
 
             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
-                    + 7 * int(capValue) - int(PieceValue[pc] / 10);
+                    + 7 * int(capValue);
         }
 
         else if constexpr (Type == QUIETS)
@@ -191,7 +192,8 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         {
             if (pos.capture_stage(m))
             {
-                Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+                Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
+                                 (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
                 if (m.type_of() == EN_PASSANT)
                     capValue += PawnValueMg;
