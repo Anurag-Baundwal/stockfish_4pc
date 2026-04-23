@@ -97,41 +97,47 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         ExtMove& m = *it++;
         m          = move;
 
-        if constexpr (Type == CAPTURES || Type == EVASIONS)
+        if constexpr (Type == CAPTURES)
+        {
+            Piece attacker = pos.moved_piece(m);
+            Piece capturedPiece = pos.piece_on(m.to_sq());
+
+            Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
+                             (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+
+            if (m.type_of() == EN_PASSANT)
+                capValue += PawnValueMg;
+
+            m.value = capValue - (PieceValue[attacker] / 10);
+
+            if (m.is_promotion())
+                m.value += PieceValue[make_piece(us, m.promotion_type())];
+        }
+        else if constexpr (Type == QUIETS)
+        {
+            m.value = 0;
+            // Ensure quiet promotions are still evaluated favorably.
+            if (m.is_promotion())
+                m.value += PieceValue[make_piece(us, m.promotion_type())];
+        }
+        else  // Type == EVASIONS
         {
             if (pos.capture_stage(m))
             {
-                Piece attacker = pos.moved_piece(m);
                 Piece capturedPiece = pos.piece_on(m.to_sq());
-
                 Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
                                  (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
                 if (m.type_of() == EN_PASSANT)
                     capValue += PawnValueMg;
 
-                m.value = capValue - (PieceValue[attacker] / 10);
-
-                // Add promotion bonus for any move that promotes, regardless of
-                // whether its MoveType is PROMOTION or EN_PASSANT. We use
-                // m.is_promotion() rather than checking type_of() == PROMOTION
-                // so that EP-promotion combos are scored correctly.
-                if (m.is_promotion())
-                    m.value += PieceValue[make_piece(us, m.promotion_type())];
+                m.value = int(capValue) + (1 << 28);
             }
             else
             {
                 // Quiet evasions: in a basic MovePicker without history, these are ranked last
                 m.value = 0;
             }
-        }
-        else if constexpr (Type == QUIETS)
-        {
-            m.value = 0;
-            // Ensure quiet promotions are still evaluated favorably.
-            // Again, use is_promotion() to catch any move type that promotes.
-            if (m.is_promotion())
-                m.value += PieceValue[make_piece(us, m.promotion_type())];
         }
     }
     return it;
