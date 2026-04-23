@@ -177,10 +177,6 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             int v = 20 * (int(!(threatByLesser[pt] & from).is_zero()) - int(!(threatByLesser[pt] & to).is_zero()));
             m.value += int(PieceValue[pt]) * v;
 
-            // Bonus for quiet promotions
-            if (m.is_promotion())
-                m.value += int(PieceValue[make_piece(us, m.promotion_type())] * 100);
-
             if (ply < LOW_PLY_HISTORY_SIZE)
                 m.value += 8 * (*lowPlyHistory)[ply][historyIndex] / (1 + ply);
         }
