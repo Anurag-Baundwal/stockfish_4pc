@@ -153,9 +153,6 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
                     capturedPiece = make_piece(RED, PAWN);
             }
 
-            if (m.is_promotion())
-                capValue += PieceValue[make_piece(us, m.promotion_type())];
-
             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
                     + 7 * int(capValue);
         }
