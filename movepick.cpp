@@ -91,6 +91,31 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
     Color us = pos.side_to_move();
 
+    Bitboard threatByLesser[PIECE_TYPE_NB] = {Bitboard::zero()};
+    
+    if constexpr (Type == QUIETS)
+    {
+        Team enemyTeam = ~team_of(us);
+        Color e1 = (enemyTeam == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemyTeam == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+        threatByLesser[PAWN]   = Bitboard::zero();
+        
+        threatByLesser[KNIGHT] = threatByLesser[BISHOP] = 
+            pos.attacks_by<PAWN>(e1) | pos.attacks_by<PAWN>(e2);
+            
+        threatByLesser[ROOK]   = 
+            pos.attacks_by<KNIGHT>(e1) | pos.attacks_by<KNIGHT>(e2) | 
+            pos.attacks_by<BISHOP>(e1) | pos.attacks_by<BISHOP>(e2) | 
+            threatByLesser[KNIGHT];
+            
+        threatByLesser[QUEEN]  = 
+            pos.attacks_by<ROOK>(e1) | pos.attacks_by<ROOK>(e2) | 
+            threatByLesser[ROOK];
+            
+        threatByLesser[KING]   = Bitboard::zero();
+    }
+
     ExtMove* it = cur;
     for (auto move : ml)
     {
@@ -117,6 +142,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         else if constexpr (Type == QUIETS)
         {
             m.value = 0;
+            
             // Ensure quiet promotions are still evaluated favorably.
             if (m.is_promotion())
                 m.value += PieceValue[make_piece(us, m.promotion_type())];
@@ -124,6 +150,14 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             // Bonus for safe checks
             if (pos.gives_check(m) && pos.see_ge(m, -75))
                 m.value += 16384;
+
+            const Square from      = m.from_sq();
+            const PieceType pt     = type_of(attacker);
+
+            // Penalty for moving to a square threatened by a lesser piece,
+            // or bonus for escaping an attack by a lesser piece.
+            int v = 20 * (int(!(threatByLesser[pt] & from).is_zero()) - int(!(threatByLesser[pt] & to).is_zero()));
+            m.value += int(PieceValue[pt]) * v;
         }
         else  // Type == EVASIONS
         {
