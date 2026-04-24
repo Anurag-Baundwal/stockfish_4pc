@@ -120,6 +120,10 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             // Ensure quiet promotions are still evaluated favorably.
             if (m.is_promotion())
                 m.value += PieceValue[make_piece(us, m.promotion_type())];
+
+            // Bonus for safe checks
+            if (pos.gives_check(m) && pos.see_ge(m, -75))
+                m.value += 16384;
         }
         else  // Type == EVASIONS
         {
