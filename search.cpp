@@ -392,7 +392,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     Value eval;
 
     if (ss->inCheck) {
-        ss->staticEval = eval = VALUE_NONE;
+        ss->staticEval = eval = evaluate(pos);
     } else if (ss->ttHit) {
         unadjustedStaticEval = ttData.eval;
         if (!is_valid(unadjustedStaticEval))
