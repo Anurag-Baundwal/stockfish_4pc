@@ -888,7 +888,7 @@ void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const Transpos
     st->key ^= Zobrist::side[sideToMove];
 
     // --- Checkers Calculation ---
-    if (givesCheck && count<KING>(sideToMove) == 1) {
+    if (count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
