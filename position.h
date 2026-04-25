@@ -37,6 +37,8 @@ struct StateInfo {
     // epSquares[c] is the target square set by color 'c'.
     Square epSquares[COLOR_NB];
 
+    uint8_t inCheckMask; 
+
     // --- Not copied when making a move (recomputed) ---
     StateInfo* previous;
     

@@ -611,8 +611,15 @@ void Position::set_state() const {
         st->nonPawnMaterial[c] = VALUE_ZERO;
     }
 
-    // Identify checkers
-    if (count<KING>(sideToMove) == 1) {
+    // Initialize inCheckMask and Identify checkers
+    st->inCheckMask = 0;
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (count<KING>(Color(c)) == 1 && (attackers_to(square<KING>(Color(c))) & pieces(~team_of(Color(c)))).operator bool()) {
+            st->inCheckMask |= (1 << c);
+        }
+    }
+
+    if ((st->inCheckMask & (1 << sideToMove)) && count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
@@ -654,8 +661,11 @@ void Position::set_state() const {
     }
 
     // 5. Update Checkers and Check Info
-    if (count<KING>(sideToMove) == 1) {
+    if ((st->inCheckMask & (1 << sideToMove)) && count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        if (!st->checkersBB) {
+            st->inCheckMask &= ~(1 << sideToMove); 
+        }
     } else {
         st->checkersBB = Bitboard::zero();
     }
@@ -713,6 +723,23 @@ void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const Transpos
     Piece pc = piece_on(from);
     MoveType type = m.type_of();
     
+    // --- Fast Check Tracking ---
+    st->inCheckMask &= ~(1 << us); // The moving player is legally guaranteed to no longer be in check
+
+    if (givesCheck) {
+        Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+        st->inCheckMask |= (1 << e1) | (1 << e2); // Tag both enemies if a check was given
+    }
+
+    // Did moving this piece reveal a discovered check? (Covers teammates as well)
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (Color(c) != us && st->previous->blockersForKing[c].test(from)) {
+            st->inCheckMask |= (1 << c);
+        }
+    }
+
     // --- En Passant Reset for current player ---
     if (st->epSquares[us] != SQ_NONE) {
         st->key ^= Zobrist::enpassant[st->epSquares[us]];
@@ -764,6 +791,13 @@ void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const Transpos
         Square rfrom = castlingRookSquare[cr];
         Square rto = Square((from + to) / 2);
         
+        // Did the rook leaving its home square reveal a check?
+        for (int tc = 0; tc < COLOR_NB; ++tc) {
+            if (Color(tc) != us && st->previous->blockersForKing[tc].test(rfrom)) {
+                st->inCheckMask |= (1 << tc);
+            }
+        }
+        
         Piece rook = piece_on(rfrom);
         move_piece(rfrom, rto);
         st->key ^= Zobrist::psq[rook][rfrom] ^ Zobrist::psq[rook][rto];
@@ -803,6 +837,14 @@ void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const Transpos
                 if (Color(c) == us) continue;
                 if (st->previous->epSquares[c] == to) {
                     Square victimSq = Square(to + pawn_push(Color(c)));
+                    
+                    // Did removing the victim pawn reveal a check?
+                    for (int tc = 0; tc < COLOR_NB; ++tc) {
+                        if (Color(tc) != us && st->previous->blockersForKing[tc].test(victimSq)) {
+                            st->inCheckMask |= (1 << tc);
+                        }
+                    }
+                    
                     Piece victim = piece_on(victimSq);
                     
                     remove_piece(victimSq);
@@ -888,8 +930,12 @@ void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const Transpos
     st->key ^= Zobrist::side[sideToMove];
 
     // --- Checkers Calculation ---
-    if (givesCheck && count<KING>(sideToMove) == 1) {
+    if ((st->inCheckMask & (1 << sideToMove)) && count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        // If it was a false positive (e.g. the check was blocked by another player), clear the bit
+        if (!st->checkersBB) {
+            st->inCheckMask &= ~(1 << sideToMove); 
+        }
     } else {
         st->checkersBB = Bitboard::zero();
     }
@@ -1011,8 +1057,11 @@ void Position::do_null_move(StateInfo& newSt) {
     ++sideToMove;
     st->key ^= Zobrist::side[sideToMove];
     
-    if (count<KING>(sideToMove) == 1) {
+    if ((st->inCheckMask & (1 << sideToMove)) && count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        if (!st->checkersBB) {
+            st->inCheckMask &= ~(1 << sideToMove);
+        }
     } else {
         st->checkersBB = Bitboard::zero();
     }
