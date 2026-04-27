@@ -696,7 +696,7 @@ void Position::update_slider_blockers(Color c) const {
 //  Move Execution
 // ----------------------------------------------------------------------------
 
-void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const TranspositionTable* tt) {    
+void Position::do_move(Move m, StateInfo& newSt, bool givesCheck, const TranspositionTable* tt) {    
     std::memcpy(static_cast<void*>(&newSt), static_cast<const void*>(st), offsetof(StateInfo, previous));
     newSt.previous = st;
     st = &newSt;
@@ -888,7 +888,7 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
     st->key ^= Zobrist::side[sideToMove];
 
     // --- Checkers Calculation ---
-    if (count<KING>(sideToMove) == 1) {
+    if (givesCheck && count<KING>(sideToMove) == 1) {
         st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
