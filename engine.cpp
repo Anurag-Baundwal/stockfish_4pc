@@ -98,7 +98,7 @@ void Engine::wait_for_search_finished() {
         threads.main_thread()->wait_for_search_finished();
 }
 
-void Engine::set_position(const std::string& fen, const std::vector<std::string>& moves) {
+std::optional<PositionSetError> Engine::set_position(const std::string& fen, const std::vector<std::string>& moves) {
     wait_for_search_finished(); // Must not modify state while searching
     
     // Drop the old state and create a new one
@@ -109,15 +109,14 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
     for (const auto& moveStr : moves) {
         Move m = UCIEngine::to_move(pos, moveStr);
 
-        if (m == Move::none()) {
-            std::cerr << "info string Illegal/unknown move ignored: '"
-                      << moveStr << "'\n";
-            break;
-        }
+        if (m == Move::none())
+            return PositionSetError("Illegal move: " + moveStr);
 
         states->emplace_back();
         pos.do_move(m, states->back());
     }
+
+    return std::nullopt;
 }
 
 // modifiers

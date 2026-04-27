@@ -37,6 +37,9 @@ class UCIEngine {
     void setoption(std::istringstream& is);
 
     std::uint64_t perft(const Search::LimitsType& limits);
+
+    [[noreturn]] void terminate_on_critical_error(const std::string& fullCommand,
+                                                  const std::string& message);
 };
 
 } // namespace Stockfish

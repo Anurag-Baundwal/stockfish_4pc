@@ -5,14 +5,16 @@
 #ifndef POSITION_H_INCLUDED
 #define POSITION_H_INCLUDED
 
-#include <deque>
-#include <memory>
-#include <string>
 #include <array>
+#include <deque>
 #include <iosfwd>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
 
-#include "types.h"
 #include "bitboard.h"
+#include "types.h"
 
 namespace Stockfish {
 
@@ -59,6 +61,12 @@ struct StateInfo {
 // 'draw by repetition' detection. Use a std::deque because pointers to
 // elements are not invalidated upon list resizing.
 using StateListPtr = std::unique_ptr<std::deque<StateInfo>>;
+
+// This error should be used whenever a position is suspected to be unsupported
+// by the engine. In particular positions that may cause hard errors like segmentation fault.
+struct PositionSetError: std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 class Position {
    public:

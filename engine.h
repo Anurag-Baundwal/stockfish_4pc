@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,7 @@ class Engine {
     void set_on_bestmove(std::function<void(std::string_view, std::string_view)>&& f);
 
     // set a new position, moves are in UCI format
-    void set_position(const std::string& fen, const std::vector<std::string>& moves);
+    std::optional<PositionSetError> set_position(const std::string& fen, const std::vector<std::string>& moves);
 
     // modifiers
     void resize_threads();

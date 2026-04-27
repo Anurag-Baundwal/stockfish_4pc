@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -120,6 +121,8 @@ Move UCIEngine::to_move(const Position& pos, const std::string& str) {
 }
 
 void UCIEngine::position(std::istringstream& is) {
+    const std::string fullCommand = is.str();
+
     std::string token, fen;
 
     is >> token;
@@ -141,7 +144,11 @@ void UCIEngine::position(std::istringstream& is) {
     while (is >> token)
         moves.push_back(token);
 
-    engine.set_position(fen, moves);
+    auto err = engine.set_position(fen, moves);
+    if (err.has_value())
+    {
+        terminate_on_critical_error(fullCommand, err->what());
+    }
 }
 
 Search::LimitsType UCIEngine::parse_limits(std::istringstream& is) {
@@ -269,6 +276,14 @@ void UCIEngine::loop() {
             sync_cout << "Unknown command: '" << cmd << "'" << sync_endl;
 
     } while (token != "quit" && argc == 1); 
+}
+
+void UCIEngine::terminate_on_critical_error(const std::string& fullCommand,
+                                            const std::string& message) {
+    sync_cout << "info string CRITICAL ERROR: Command `" << fullCommand
+              << "` failed. Reason: " << message << '\n'
+              << sync_endl;
+    std::exit(1);
 }
 
 } // namespace Stockfish
