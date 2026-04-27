@@ -110,7 +110,7 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
         Move m = UCIEngine::to_move(pos, moveStr);
 
         if (m == Move::none()) {
-            std::cerr << "info string Illegal/unknown move ignored: '"
+            std::cout << "info string Illegal move ignored: '"
                       << moveStr << "'\n";
             break;
         }
