@@ -88,8 +88,8 @@ MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
 }
 
 // Assigns a numerical value to each move in a list, used for sorting.
-// Captures are ordered by Most Valuable Victim (MVV), preferring captures
-// with a good history. Quiet moves are ordered using the history tables.
+// Captures are ordered by Most Valuable Victim - Least Valuable Attacker (MVV-LVA),
+// preferring captures with a good history. Quiet moves are ordered using the history tables.
 template<GenType Type>
 ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
@@ -112,7 +112,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
-                    + 7 * int(capValue);
+                    + 7 * (capValue - PieceValue[pc] / 10);
 
             if (m.is_promotion())
                 m.value += 7 * PieceValue[make_piece(us, m.promotion_type())];
@@ -135,7 +135,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             {
                 Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
                 
-                m.value = capValue + (1 << 28);
+                m.value = (capValue - PieceValue[pc] / 10) + (1 << 28);
 
                 if (m.is_promotion())
                     m.value += PieceValue[make_piece(us, m.promotion_type())];
