@@ -43,7 +43,8 @@ class MovePicker {
     MovePicker(const Position& p, 
                Move ttm, 
                Depth d,
-               const ButterflyHistory* mh);
+               const ButterflyHistory* mh,
+               const CapturePieceToHistory* cph);
 
     Move next_move();
     void skip_quiet_moves();
@@ -60,6 +61,7 @@ class MovePicker {
 
     const Position& pos;
     const ButterflyHistory* mainHistory;
+    const CapturePieceToHistory* captureHistory;
     
     Move            ttMove;
     ExtMove *       cur, *endCur, *endBadCaptures, *endCaptures, *endGenerated;

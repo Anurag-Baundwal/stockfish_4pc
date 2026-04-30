@@ -226,9 +226,9 @@ class Worker {
 
     // --- Search Histories ---
     ButterflyHistory mainHistory;
+    CapturePieceToHistory           captureHistory;
     /*
     LowPlyHistory    lowPlyHistory;
-    CapturePieceToHistory           captureHistory;
     ContinuationHistory             continuationHistory[2][2];
     CorrectionHistory<Continuation> continuationCorrectionHistory;
     TTMoveHistory    ttMoveHistory;

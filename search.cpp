@@ -46,7 +46,7 @@ Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
 void  update_pv(Move* pv, Move move, const Move* childPv);
 void  update_quiet_histories(const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
-void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, SearchedList& quietsSearched, Depth depth);
+void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, SearchedList& quietsSearched, SearchedList& capturesSearched, Depth depth);
 
 } // namespace
 
@@ -58,6 +58,7 @@ Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, siz
 // Reset histories, usually before a new game
 void Worker::clear() {
     mainHistory.fill(0);
+    captureHistory.fill(-678);
 }
 
 // Called when the program receives the UCI 'go' command.
@@ -444,10 +445,11 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     }
 
     // Prepare to search the moves
-    MovePicker mp(pos, ttData.move, depth, &mainHistory);
+    MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory);
     Move move, bestMove = Move::none();
 
     SearchedList quietsSearched;
+    SearchedList capturesSearched;
 
     int moveCount = 0;
 
@@ -544,6 +546,8 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         if (move != bestMove && moveCount <= SEARCHEDLIST_CAPACITY) {
             if (!pos.capture_stage(move))
                 quietsSearched.push_back(move);
+            else
+                capturesSearched.push_back(move);
         }
     }
 
@@ -553,7 +557,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     } else if (bestMove) {
         // If there is a move that produces search value greater than alpha,
         // we update the stats of searched moves.
-        update_all_stats(pos, ss, *this, bestMove, quietsSearched, depth);
+        update_all_stats(pos, ss, *this, bestMove, quietsSearched, capturesSearched, depth);
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -684,7 +688,7 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
 
     // Initialize a MovePicker object for the current position
-    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory);
+    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory);
 
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
@@ -900,7 +904,12 @@ void update_all_stats(const Position& pos,
                       Search::Worker& workerThread,
                       Move            bestMove,
                       SearchedList&   quietsSearched,
+                      SearchedList&   capturesSearched,
                       Depth           depth) {
+
+    CapturePieceToHistory& captureHistory = workerThread.captureHistory;
+    Piece                  movedPiece     = pos.moved_piece(bestMove);
+    PieceType              capturedPiece;
 
     int bonus = std::min(128 * depth - 77, 1529);
     int malus = std::min(882 * depth - 204, 2122);
@@ -917,6 +926,21 @@ void update_all_stats(const Position& pos,
             actualMalus = actualMalus * 977 / 1024;
             update_quiet_histories(pos, ss, workerThread, move, -actualMalus);
         }
+    }
+    else
+    {
+        // Increase stats for the best move in case it was a capture move
+        capturedPiece = type_of(pos.piece_on(bestMove.to_sq()));
+        captureHistory[movedPiece][bestMove.to_sq()][capturedPiece] << bonus * 1286 / 1024;
+    }
+
+    // Decrease stats for all non-best capture moves
+    for (Move move : capturesSearched)
+    {
+        Piece mPiece = pos.moved_piece(move);
+        capturedPiece = type_of(pos.piece_on(move.to_sq()));
+        
+        captureHistory[mPiece][move.to_sq()][capturedPiece] << -malus * 1559 / 1024;
     }
 }
 

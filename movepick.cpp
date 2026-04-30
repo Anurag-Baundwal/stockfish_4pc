@@ -73,9 +73,11 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 
 // MovePicker constructor for the main search and for the quiescence search
 MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
-                       const ButterflyHistory* mh) :
+                       const ButterflyHistory* mh,
+                       const CapturePieceToHistory* cph) :
     pos(p),
     mainHistory(mh),
+    captureHistory(cph),
     ttMove(ttm),
     depth(d) {
 
@@ -86,8 +88,8 @@ MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
 }
 
 // Assigns a numerical value to each move in a list, used for sorting.
-// Captures are ordered by Most Valuable Victim (MVV) - Least Valuable Attacker (LVA).
-// Quiet moves are assigned a base value of 0.
+// Captures are ordered by Most Valuable Victim (MVV), preferring captures
+// with a good history. Quiet moves are ordered using the history tables.
 template<GenType Type>
 ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
@@ -100,21 +102,20 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         m          = move;
 
         const Square to            = m.to_sq();
-        const Piece  attacker      = pos.moved_piece(m);
+        const Piece  pc            = pos.moved_piece(m);
         const Piece  capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
         {
-            Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
-                             (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+            // 4PC: Kings can actually be captured, but PieceValue[KING] == 0, so we must override it.
+            // For En Passant, capturedPiece == NO_PIECE, which safely evaluates to 0.
+            Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
-            if (m.type_of() == EN_PASSANT)
-                capValue += PawnValueMg;
-
-            m.value = capValue - (PieceValue[attacker] / 10);
+            m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
+                    + 7 * int(capValue);
 
             if (m.is_promotion())
-                m.value += PieceValue[make_piece(us, m.promotion_type())];
+                m.value += 7 * PieceValue[make_piece(us, m.promotion_type())];
         }
         else if constexpr (Type == QUIETS)
         {
@@ -132,21 +133,16 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         {
             if (pos.capture_stage(m))
             {
-                Value capValue = (capturedPiece == NO_PIECE) ? Value(0) : 
-                                 (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
-
-                if (m.type_of() == EN_PASSANT)
-                    capValue += PawnValueMg;
-
-                m.value = capValue - (PieceValue[attacker] / 10);
+                Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+                
+                m.value = capValue + (1 << 28);
 
                 if (m.is_promotion())
                     m.value += PieceValue[make_piece(us, m.promotion_type())];
             }
             else
             {
-                // Quiet evasions: in a basic MovePicker without history, these are ranked last
-                m.value = 0;
+                m.value = (*mainHistory)[us][m.raw() & 0xFFFF];
             }
         }
     }
