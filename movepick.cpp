@@ -72,8 +72,10 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 // good moves first, and how important move ordering is at the current node.
 
 // MovePicker constructor for the main search and for the quiescence search
-MovePicker::MovePicker(const Position& p, Move ttm, Depth d) :
+MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
+                       const ButterflyHistory* mh) :
     pos(p),
+    mainHistory(mh),
     ttMove(ttm),
     depth(d) {
 
@@ -116,7 +118,8 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         }
         else if constexpr (Type == QUIETS)
         {
-            m.value = 0;
+            m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
+
             // Ensure quiet promotions are still evaluated favorably.
             if (m.is_promotion())
                 m.value += PieceValue[make_piece(us, m.promotion_type())];

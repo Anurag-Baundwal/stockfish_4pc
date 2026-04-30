@@ -18,13 +18,13 @@
 #include <string_view>
 #include <vector>
 
+#include "history.h"
 #include "misc.h"
 #include "position.h"
 #include "timeman.h"
 #include "types.h"
 
 /*
-#include "history.h"
 #include "score.h"
 */
 
@@ -225,8 +225,8 @@ class Worker {
     bool is_mainthread() const { return threadIdx == 0; }
 
     // --- Search Histories ---
-    /*
     ButterflyHistory mainHistory;
+    /*
     LowPlyHistory    lowPlyHistory;
     CapturePieceToHistory           captureHistory;
     ContinuationHistory             continuationHistory[2][2];
