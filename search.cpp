@@ -317,15 +317,22 @@ void Worker::iterative_deepening() {
 
                 // 3. Calculate timeReduction based on move stability
                 double k = 0.476;
-                double center = lastBestMoveDepth + 11.565;
+                // [4PC Tuning]: Depth scale is vastly different. Moves stabilize at much shallower
+                // depths compared to 8x8 Stockfish. Lower the center offset from 11.565 to 7.0.
+                double center = lastBestMoveDepth + 7.0;
                 timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
 
                 // 4. Combine all factors to adjust the clock
                 double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
-                double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
                 
-                // This is where nodesEffort finally gets used!
-                double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+                // [4PC Tuning]: At shallow, unpruned depths, the best move changes frequently. 
+                // The Stockfish coefficient (2.315) will cause time to explode. Lower the multiplier and cap it.
+                double bestMoveInstability = 1.088 + 1.5 * totBestMoveChanges / threads.size();
+                bestMoveInstability = std::min(bestMoveInstability, 2.5);
+                
+                // [4PC Tuning]: Without LMR, alpha-beta doesn't concentrate 90% of nodes on the first move.
+                // Lower the threshold from 86% (86000) to 70% (70000) so obvious moves still save time.
+                double highBestMoveEffort = nodesEffort > 70000 ? 0.74 : 0.96;
 
                 double totalTime = mainThread->tm.optimum() * fallingEval * reduction 
                                  * bestMoveInstability * highBestMoveEffort;
