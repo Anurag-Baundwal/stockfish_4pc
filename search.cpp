@@ -501,6 +501,8 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         // Step 9. Make the move
         do_move(pos, move, st, ss);
 
+        uint64_t nodeCount = rootNode ? uint64_t(nodes) : 0;
+
         // Step 10. Principal Variation Search (PVS)
         if (PvNode && ss->moveCount > 1) {
             value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, depth - 1, true);
@@ -521,7 +523,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         // Step 12. Check for a new best move
         if (rootNode) {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
-            rm.effort += 1;
+            rm.effort += uint64_t(nodes) - nodeCount;
             
             // Update average score and mean squared score to compute future window size
             rm.averageScore = rm.averageScore != -VALUE_INFINITE ? (value + rm.averageScore) / 2 : value;
