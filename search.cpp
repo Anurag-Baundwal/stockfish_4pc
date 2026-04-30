@@ -156,7 +156,10 @@ void Worker::iterative_deepening() {
     Move pv[MAX_PLY + 1];
 
     Value alpha, beta, bestValue = -VALUE_INFINITE;
-    (void)bestValue; 
+    Depth lastBestMoveDepth = 0;
+    double timeReduction = 1;
+    double totBestMoveChanges = 0;
+    int iterIdx = 0;
 
     // Search stack setup
     Stack stack[MAX_PLY + 10] = {};
@@ -166,6 +169,13 @@ void Worker::iterative_deepening() {
     }
     for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
     ss->pv = pv;
+
+    if (mainThread) {
+        if (mainThread->bestPreviousScore == VALUE_INFINITE)
+            mainThread->iterValue.fill(VALUE_ZERO);
+        else
+            mainThread->iterValue.fill(mainThread->bestPreviousScore);
+    }
 
     size_t multiPV = std::min(size_t(options["MultiPV"]), rootMoves.size());
 
@@ -263,6 +273,11 @@ void Worker::iterative_deepening() {
 
         if (!threads.stop) {
             completedDepth = rootDepth;
+
+            // Track how long the best move has remained the same
+            if (lastIterationPV.empty() || rootMoves[0].pv[0] != lastIterationPV[0])
+                lastBestMoveDepth = rootDepth;
+
             lastIterationPV = rootMoves[0].pv;
         }
 
@@ -280,10 +295,44 @@ void Worker::iterative_deepening() {
 
         // Do we have time for the next iteration? Can we stop searching now?
         if (!threads.stop && !mainThread->stopOnPonderhit) {
+            
+            // Age out PV variability and reset bestMoveChanges for this iteration
+            totBestMoveChanges = 0;
+            for (auto&& th : threads) {
+                totBestMoveChanges += th->worker->bestMoveChanges;
+                th->worker->bestMoveChanges = 0;
+            }
+
             auto elapsedTime = elapsed();
 
             if (limits.use_time_management()) {
-                double totalTime = mainThread->tm.optimum(); 
+                
+                // 1. Calculate nodesEffort (how many nodes were spent on the best move vs total)
+                uint64_t nodesEffort = rootMoves[0].effort * 100000 / std::max(uint64_t(1), uint64_t(nodes));
+
+                // 2. Calculate if the evaluation is falling compared to previous iterations
+                double fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
+                                      + 0.95 * (mainThread->iterValue[iterIdx] - bestValue)) / 100.0;
+                fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+
+                // 3. Calculate timeReduction based on move stability
+                double k = 0.476;
+                double center = lastBestMoveDepth + 11.565;
+                timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
+
+                // 4. Combine all factors to adjust the clock
+                double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
+                double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+                
+                // This is where nodesEffort finally gets used!
+                double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+
+                double totalTime = mainThread->tm.optimum() * fallingEval * reduction 
+                                 * bestMoveInstability * highBestMoveEffort;
+
+                // Cap used time in case of a single legal move
+                if (rootMoves.size() == 1)
+                    totalTime = std::min(504.4, totalTime);
 
                 if (elapsedTime > std::min(totalTime, (double)mainThread->tm.maximum())) {
                     if (mainThread->ponder) mainThread->stopOnPonderhit = true;
@@ -299,7 +348,16 @@ void Worker::iterative_deepening() {
                 else threads.stop = true;
             }
         }
+
+        // Save iteration score for the next loop
+        mainThread->iterValue[iterIdx] = bestValue;
+        iterIdx = (iterIdx + 1) & 3;
     }
+
+    if (!mainThread) return;
+
+    // Save search stability for the next position
+    mainThread->previousTimeReduction = timeReduction;
 }
 
 void Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
