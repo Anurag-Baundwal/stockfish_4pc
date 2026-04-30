@@ -477,7 +477,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         uint64_t nodeCount = rootNode ? uint64_t(nodes) : 0;
 
         // Step 10. Principal Variation Search (PVS)
-        if (PvNode && moveCount > 1) {
+        if (PvNode && (moveCount > 1 || value > alpha)) {
             value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, depth - 1, true);
             if (value > alpha && value < beta) {
                 value = -search<PV>(pos, ss + 1, -beta, -alpha, depth - 1, false);
