@@ -41,50 +41,12 @@ using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 // Add a small random component to draw evaluations to avoid 3-fold blindness
 Value value_draw(size_t nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
 
-// Adds current move and appends child pv[]
-void update_pv(Move* pv, Move move, const Move* childPv) {
-    for (*pv++ = move; childPv && *childPv != Move::none();)
-        *pv++ = *childPv++;
-    *pv = Move::none();
-}
-
-// Adjusts a mate score from "plies to mate from the root" to
-// "plies to mate from the current position". Standard scores are unchanged.
-// The function is called before storing a value in the transposition table.
-Value value_to_tt(Value v, int ply) { return is_win(v) ? v + ply : is_loss(v) ? v - ply : v; }
-
-// Inverse of value_to_tt(): it adjusts a mate score from the transposition
-// table (which refers to the plies to mate/be mated from current position) to
-// "plies to mate/be mated from the root". However, to avoid
-// potentially false mate scores related to the 50 moves rule and the
-// graph history interaction, we return the highest non-mate score instead.
-Value value_from_tt(Value v, int ply, int r50c) {
-
-    if (!is_valid(v))
-        return VALUE_NONE;
-
-    // handle win or better
-    if (is_win(v))
-    {
-        // Downgrade a potentially false mate score
-        if (v >= VALUE_MATE_IN_MAX_PLY && VALUE_MATE - v > 100 - r50c)
-            return VALUE_MATE_IN_MAX_PLY - 1;
-
-        return v - ply;
-    }
-
-    // handle loss or worse
-    if (is_loss(v))
-    {
-        // Downgrade a potentially false mate score.
-        if (v <= VALUE_MATED_IN_MAX_PLY && VALUE_MATE + v > 100 - r50c)
-            return VALUE_MATED_IN_MAX_PLY + 1;
-
-        return v + ply;
-    }
-
-    return v;
-}
+// Forward declarations for helpers defined at the bottom of the file
+Value value_to_tt(Value v, int ply);
+Value value_from_tt(Value v, int ply, int r50c);
+void  update_pv(Move* pv, Move move, const Move* childPv);
+void  update_quiet_histories(const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
+void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, SearchedList& quietsSearched, Depth depth);
 
 } // namespace
 
@@ -177,6 +139,11 @@ void Worker::iterative_deepening() {
     // [COMMENTED OUT] Stockfish 18 tracker for aspiration window depth reductions
     int searchAgainCounter = 0;
     */
+
+    // Age the main history
+    for (int c = 0; c < COLOR_NB; ++c)
+        for (int i = 0; i < MOVE_HISTORY_SIZE; i++)
+            mainHistory[Color(c)][i] = mainHistory[Color(c)][i] * 820 / 1024;
 
     // Iterative deepening loop until requested to stop or the target depth is reached
     while (++rootDepth < MAX_PLY && !threads.stop && !(limits.depth && mainThread && rootDepth > limits.depth)) {
@@ -448,8 +415,6 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     // If the opponent is not threatening us and we have enough material,
     // we can pass the turn to see if the opponent can actually do damage.
     // If they cannot (the null move search still fails high), we can safely prune.
-    // Since the evaluation is currently basic (HCE without deep king safety),
-    // we use a conservative margin (beta + 50) to prevent missing tactics.
     if (!PvNode 
         && !ss->inCheck 
         && ss->staticEval >= beta
@@ -584,19 +549,9 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     if (ss->moveCount == 0) {
         bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
     } else if (bestMove) {
-        if (!pos.capture_stage(bestMove)) {
-            int bonus = std::min(128 * depth - 77, 1529);
-            Color us = pos.side_to_move();
-            
-            mainHistory[us][bestMove.raw() & 0xFFFF] << bonus;
-
-            int malus = std::min(882 * depth - 204, 2122);
-            int actualMalus = malus * 1113 / 1024;
-            for (Move m : quietsSearched) {
-                actualMalus = actualMalus * 977 / 1024;
-                mainHistory[us][m.raw() & 0xFFFF] << -actualMalus;
-            }
-        }
+        // If there is a move that produces search value greater than alpha,
+        // we update the stats of searched moves.
+        update_all_stats(pos, ss, *this, bestMove, quietsSearched, depth);
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -890,5 +845,87 @@ void SearchManager::pv(Search::Worker& worker, const ThreadPool& threads, const 
         updates.onUpdateFull(info);
     }
 }
+
+namespace {
+
+// Adjusts a mate score from "plies to mate from the root" to
+// "plies to mate from the current position". Standard scores are unchanged.
+// The function is called before storing a value in the transposition table.
+Value value_to_tt(Value v, int ply) { return is_win(v) ? v + ply : is_loss(v) ? v - ply : v; }
+
+// Inverse of value_to_tt(): it adjusts a mate score from the transposition
+// table (which refers to the plies to mate/be mated from current position) to
+// "plies to mate/be mated from the root". However, to avoid
+// potentially false mate scores related to the 50 moves rule and the
+// graph history interaction, we return the highest non-mate score instead.
+Value value_from_tt(Value v, int ply, int r50c) {
+
+    if (!is_valid(v))
+        return VALUE_NONE;
+
+    // handle win or better
+    if (is_win(v))
+    {
+        // Downgrade a potentially false mate score
+        if (v >= VALUE_MATE_IN_MAX_PLY && VALUE_MATE - v > 100 - r50c)
+            return VALUE_MATE_IN_MAX_PLY - 1;
+
+        return v - ply;
+    }
+
+    // handle loss or worse
+    if (is_loss(v))
+    {
+        // Downgrade a potentially false mate score.
+        if (v <= VALUE_MATED_IN_MAX_PLY && VALUE_MATE + v > 100 - r50c)
+            return VALUE_MATED_IN_MAX_PLY + 1;
+
+        return v + ply;
+    }
+
+    return v;
+}
+
+// Adds current move and appends child pv[]
+void update_pv(Move* pv, Move move, const Move* childPv) {
+    for (*pv++ = move; childPv && *childPv != Move::none();)
+        *pv++ = *childPv++;
+    *pv = Move::none();
+}
+
+void update_all_stats(const Position& pos,
+                      Stack*          ss,
+                      Search::Worker& workerThread,
+                      Move            bestMove,
+                      SearchedList&   quietsSearched,
+                      Depth           depth) {
+
+    int bonus = std::min(128 * depth - 77, 1529);
+    int malus = std::min(882 * depth - 204, 2122);
+
+    if (!pos.capture_stage(bestMove))
+    {
+        // Full bonus for main history until additional history tables (continuation, pawn, etc.) are added (no 806 / 1024 multiplier for the bonus for now).
+        update_quiet_histories(pos, ss, workerThread, bestMove, bonus);
+        
+        // Decrease stats for all non-best quiet moves
+        int actualMalus = malus * 1113 / 1024;
+        for (Move move : quietsSearched)
+        {
+            actualMalus = actualMalus * 977 / 1024;
+            update_quiet_histories(pos, ss, workerThread, move, -actualMalus);
+        }
+    }
+}
+
+void update_quiet_histories(
+  const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
+
+    (void)ss; // Suppress unused parameter warning until Continuation History is added
+    Color us = pos.side_to_move();
+    workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
+}
+
+} // namespace
 
 }  // namespace Stockfish
