@@ -73,8 +73,7 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 
 // MovePicker constructor for the main search and for the quiescence search
 MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
-                       const ButterflyHistory* mh,
-                       int pl) :
+                       const ButterflyHistory* mh) :
     pos(p),
     mainHistory(mh),
     ttMove(ttm),

@@ -43,8 +43,7 @@ class MovePicker {
     MovePicker(const Position& p, 
                Move ttm, 
                Depth d,
-               const ButterflyHistory* mh,
-               int pl);
+               const ButterflyHistory* mh);
 
     Move next_move();
     void skip_quiet_moves();
