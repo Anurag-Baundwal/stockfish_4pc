@@ -17,6 +17,7 @@
 
 #include "bitboard.h"
 #include "evaluate.h"
+#include "history.h"
 #include "misc.h"
 #include "movegen.h"
 #include "movepick.h"
@@ -33,6 +34,9 @@ namespace Stockfish {
 using namespace Search;
 
 namespace {
+
+constexpr int SEARCHEDLIST_CAPACITY = 32;
+using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
 // Add a small random component to draw evaluations to avoid 3-fold blindness
 Value value_draw(size_t nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
@@ -91,7 +95,7 @@ Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, siz
 
 // Reset histories, usually before a new game
 void Worker::clear() {
-    // Structural parity with Stockfish for future history/stats implementation.
+    mainHistory.fill(0);
 }
 
 // Called when the program receives the UCI 'go' command.
@@ -475,8 +479,10 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     }
 
     // Prepare to search the moves
-    MovePicker mp(pos, ttData.move, depth);
+    MovePicker mp(pos, ttData.move, depth, &mainHistory);
     Move move, bestMove = Move::none();
+
+    SearchedList quietsSearched;
 
     if (PvNode) (ss + 1)->pv = pv;
 
@@ -567,11 +573,30 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
                 if (value >= beta) break; // Beta cutoff
             }
         }
+
+        if (move != bestMove && ss->moveCount <= SEARCHEDLIST_CAPACITY) {
+            if (!pos.capture_stage(move))
+                quietsSearched.push_back(move);
+        }
     }
 
     // Step 13. Checkmate and stalemate resolution
     if (ss->moveCount == 0) {
         bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
+    } else if (bestMove) {
+        if (!pos.capture_stage(bestMove)) {
+            int bonus = std::min(128 * depth - 77, 1529);
+            Color us = pos.side_to_move();
+            
+            mainHistory[us][bestMove.raw() & 0xFFFF] << bonus;
+
+            int malus = std::min(882 * depth - 204, 2122);
+            int actualMalus = malus * 1113 / 1024;
+            for (Move m : quietsSearched) {
+                actualMalus = actualMalus * 977 / 1024;
+                mainHistory[us][m.raw() & 0xFFFF] << -actualMalus;
+            }
+        }
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -702,7 +727,7 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
 
     // Initialize a MovePicker object for the current position
-    MovePicker mp(pos, ttData.move, DEPTH_QS);
+    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory);
 
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
