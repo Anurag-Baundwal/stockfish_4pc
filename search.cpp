@@ -449,6 +449,8 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
     SearchedList quietsSearched;
 
+    int moveCount = 0;
+
     if (PvNode) (ss + 1)->pv = pv;
 
     // Step 8. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
@@ -462,10 +464,10 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         if (rootNode && !std::count(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size(), move))
             continue;
 
-        ss->moveCount++;
+        ss->moveCount = ++moveCount;
         
         if (rootNode && is_mainthread() && nodes > 500000)
-            main_manager()->updates.onIter({depth, UCIEngine::move(move), ss->moveCount + pvIdx});
+            main_manager()->updates.onIter({depth, UCIEngine::move(move), moveCount + pvIdx});
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
 
@@ -475,7 +477,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         uint64_t nodeCount = rootNode ? uint64_t(nodes) : 0;
 
         // Step 10. Principal Variation Search (PVS)
-        if (PvNode && ss->moveCount > 1) {
+        if (PvNode && moveCount > 1) {
             value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, depth - 1, true);
             if (value > alpha && value < beta) {
                 value = -search<PV>(pos, ss + 1, -beta, -alpha, depth - 1, false);
@@ -504,7 +506,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
                                   : value * std::abs(value);
 
             // PV move or new best move?
-            if (ss->moveCount == 1 || value > alpha) {
+            if (moveCount == 1 || value > alpha) {
                 rm.score = rm.uciScore = value;
                 rm.selDepth = selDepth;
                 
@@ -522,7 +524,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
                 for (Move* m = (ss + 1)->pv; *m != Move::none(); ++m)
                     rm.pv.push_back(*m);
                     
-                if (ss->moveCount > 1 && !pvIdx) ++bestMoveChanges;
+                if (moveCount > 1 && !pvIdx) ++bestMoveChanges;
             } else {
                 rm.score = -VALUE_INFINITE;
             }
@@ -539,14 +541,14 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
             }
         }
 
-        if (move != bestMove && ss->moveCount <= SEARCHEDLIST_CAPACITY) {
+        if (move != bestMove && moveCount <= SEARCHEDLIST_CAPACITY) {
             if (!pos.capture_stage(move))
                 quietsSearched.push_back(move);
         }
     }
 
     // Step 13. Checkmate and stalemate resolution
-    if (ss->moveCount == 0) {
+    if (moveCount == 0) {
         bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
     } else if (bestMove) {
         // If there is a move that produces search value greater than alpha,
@@ -565,7 +567,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
                        bestValue >= beta    ? BOUND_LOWER
                        : PvNode && bestMove ? BOUND_EXACT
                                             : BOUND_UPPER,
-                       ss->moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
+                       moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
                        unadjustedStaticEval, tt.generation());
 
     return bestValue;
