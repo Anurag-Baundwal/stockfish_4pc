@@ -275,6 +275,12 @@ void Worker::iterative_deepening() {
 }
 
 void Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
+    do_move(pos, move, st, pos.gives_check(move), ss);
+}
+
+void Worker::do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss) {
+    (void)givesCheck; // Prevent unused parameter warning until fully integrated
+    
     // Preferable over fetch_add to avoid locking instructions
     nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     
@@ -330,12 +336,20 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     Move pv[MAX_PLY + 1];
     StateInfo st;
 
-    Value bestValue = -VALUE_INFINITE;
-    Value value;
+    Key   posKey;
+    Move  move, bestMove;
+    Value bestValue, value, eval;
+    bool  givesCheck, capture;
+    Piece movedPiece;
+
+    SearchedList capturesSearched;
+    SearchedList quietsSearched;
 
     // Initialize node
-    ss->inCheck = pos.checkers().operator bool();
+    ss->inCheck   = pos.checkers().operator bool();
     ss->moveCount = 0;
+    bestValue     = -VALUE_INFINITE;
+    bestMove      = Move::none();
     
     // Used to send selDepth info to GUI
     if (PvNode && selDepth < ss->ply + 1) 
@@ -351,7 +365,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     }
 
     // Step 6. Transposition table lookup
-    Key posKey = pos.key();
+    posKey = pos.key();
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
 
     ss->ttHit = ttHit;
@@ -361,7 +375,6 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
     // Step 7. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
-    Value eval;
 
     if (ss->inCheck) {
         ss->staticEval = eval = VALUE_NONE;
@@ -446,11 +459,8 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
     // Prepare to search the moves
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory);
-    Move move, bestMove = Move::none();
 
-    SearchedList quietsSearched;
-    SearchedList capturesSearched;
-
+    value = bestValue;
     int moveCount = 0;
 
     if (PvNode) (ss + 1)->pv = pv;
@@ -473,8 +483,12 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
 
+        capture    = pos.capture_stage(move);
+        movedPiece = pos.moved_piece(move);
+        givesCheck = pos.gives_check(move);
+
         // Step 9. Make the move
-        do_move(pos, move, st, ss);
+        do_move(pos, move, st, givesCheck, ss);
 
         uint64_t nodeCount = rootNode ? uint64_t(nodes) : 0;
 
@@ -544,10 +558,10 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         }
 
         if (move != bestMove && moveCount <= SEARCHEDLIST_CAPACITY) {
-            if (!pos.capture_stage(move))
-                quietsSearched.push_back(move);
-            else
+            if (capture)
                 capturesSearched.push_back(move);
+            else
+                quietsSearched.push_back(move);
         }
     }
 
@@ -600,11 +614,11 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     Move pv[MAX_PLY + 1];
     StateInfo st;
 
-    Key posKey;
-    Move move, bestMove;
+    Key   posKey;
+    Move  move, bestMove;
     Value bestValue, value, futilityBase;
-    bool pvHit, givesCheck, capture;
-    int moveCount;
+    bool  pvHit, givesCheck, capture;
+    int   moveCount;
 
     // Step 1. Initialize node
     if (PvNode) {
@@ -612,9 +626,9 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
         ss->pv[0] = Move::none();
     }
 
-    bestMove = Move::none();
+    bestMove    = Move::none();
     ss->inCheck = pos.checkers().operator bool();
-    moveCount = 0;
+    moveCount   = 0;
 
     // Used to send selDepth info to GUI
     if (PvNode && selDepth < ss->ply + 1)
@@ -698,7 +712,7 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
             continue;
 
         givesCheck = pos.gives_check(move);
-        capture = pos.capture_stage(move);
+        capture    = pos.capture_stage(move);
 
         moveCount++;
 
@@ -736,7 +750,7 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
         }
 
         // Step 8. Make and search the move
-        do_move(pos, move, st, ss);
+        do_move(pos, move, st, givesCheck, ss);
 
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
         
@@ -912,6 +926,7 @@ void update_all_stats(const Position& pos,
     PieceType              capturedPiece;
 
     int bonus = std::min(128 * depth - 77, 1529);
+
     int malus = std::min(882 * depth - 204, 2122);
 
     if (!pos.capture_stage(bestMove))
