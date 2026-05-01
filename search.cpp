@@ -46,7 +46,7 @@ Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
 void  update_pv(Move* pv, Move move, const Move* childPv);
 void  update_quiet_histories(const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
-void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, SearchedList& quietsSearched, SearchedList& capturesSearched, Depth depth);
+void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, SearchedList& quietsSearched, SearchedList& capturesSearched, Depth depth, Move ttMove);
 
 } // namespace
 
@@ -487,6 +487,18 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         movedPiece = pos.moved_piece(move);
         givesCheck = pos.gives_check(move);
 
+        // Calculate statScore for history updates later
+        if (capture) {
+            PieceType capturedType = type_of(pos.piece_on(move.to_sq()));
+            int capVal = (capturedType == KING) ? 100000 : int(PieceValue[capturedType]);
+            
+            ss->statScore = 863 * capVal / 128
+                          + captureHistory[movedPiece][move.to_sq()][capturedType];
+        } else {
+            Color us = pos.side_to_move();
+            ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF];
+        }
+
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
 
@@ -571,7 +583,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     } else if (bestMove) {
         // If there is a move that produces search value greater than alpha,
         // we update the stats of searched moves.
-        update_all_stats(pos, ss, *this, bestMove, quietsSearched, capturesSearched, depth);
+        update_all_stats(pos, ss, *this, bestMove, quietsSearched, capturesSearched, depth, ttData.move);
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -919,13 +931,16 @@ void update_all_stats(const Position& pos,
                       Move            bestMove,
                       SearchedList&   quietsSearched,
                       SearchedList&   capturesSearched,
-                      Depth           depth) {
+                      Depth           depth,
+                      Move            ttMove) {
 
     CapturePieceToHistory& captureHistory = workerThread.captureHistory;
     Piece                  movedPiece     = pos.moved_piece(bestMove);
     PieceType              capturedPiece;
 
-    int bonus = std::min(128 * depth - 77, 1529);
+    int bonus = std::min(128 * depth - 77, 1529)
+              + 353 * (bestMove == ttMove) 
+              + (ss - 1)->statScore / 32;
 
     int malus = std::min(882 * depth - 204, 2122);
 
