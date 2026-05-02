@@ -211,7 +211,7 @@ top:
             cur    = endCaptures;
             endCur = endGenerated = score<QUIETS>(ml);
 
-            partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
+            partial_insertion_sort(cur, endCur, -3560 * depth);
         }
 
         ++stage;
