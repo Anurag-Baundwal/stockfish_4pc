@@ -114,8 +114,8 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
                     + 7 * int(capValue);
 
-            if (m.is_promotion())
-                m.value += 7 * PieceValue[make_piece(us, m.promotion_type())];
+            // if (m.is_promotion())
+            //     m.value += 7 * PieceValue[make_piece(us, m.promotion_type())];
         }
         else if constexpr (Type == QUIETS)
         {
