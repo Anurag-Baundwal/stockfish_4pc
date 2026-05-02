@@ -219,7 +219,7 @@ top:
 
     case GOOD_QUIET :
         // Emit quiets scoring > 0 (typically Promotions)
-        if (!skipQuiets && select([&]() { return cur->value > 0; }))
+        if (!skipQuiets && select([&]() { return cur->value > -14000; }))
             return *(cur - 1);
 
         // Prepare the pointers to loop over the bad captures
@@ -242,7 +242,7 @@ top:
 
     case BAD_QUIET :
         if (!skipQuiets)
-            return select([&]() { return cur->value <= 0; });
+            return select([&]() { return cur->value <= -14000; });
 
         return Move::none();
 
