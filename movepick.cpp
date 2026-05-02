@@ -121,9 +121,9 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         {
             m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
 
-            // Ensure quiet promotions are still evaluated favorably.
-            if (m.is_promotion())
-                m.value += PieceValue[make_piece(us, m.promotion_type())];
+            // // Ensure quiet promotions are still evaluated favorably.
+            // if (m.is_promotion())
+            //     m.value += PieceValue[make_piece(us, m.promotion_type())];
 
             // Bonus for safe checks
             if (pos.gives_check(m) && pos.see_ge(m, -75))
@@ -137,8 +137,8 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
                 
                 m.value = capValue + (1 << 28);
 
-                if (m.is_promotion())
-                    m.value += PieceValue[make_piece(us, m.promotion_type())];
+                // if (m.is_promotion())
+                //     m.value += PieceValue[make_piece(us, m.promotion_type())];
             }
             else
             {
