@@ -531,7 +531,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                + (ttData.depth >= depth) * (935 + cutNode * 959);
 
         r += 691;
-        r -= moveCount * 65;
+        r -= moveCount * 40;
 
         if (cutNode)
             r += 3611 + 985 * !ttData.move;
