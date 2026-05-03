@@ -310,6 +310,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     
     constexpr bool PvNode   = nodeType != NonPV;
     constexpr bool rootNode = nodeType == Root;
+    const bool     allNode  = !(PvNode || cutNode);
 
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
@@ -323,8 +324,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     Key   posKey;
     Move  move, bestMove;
+    Depth extension, newDepth;
     Value bestValue, value, eval;
-    bool  givesCheck, capture;
+    bool  givesCheck, capture, improving, ttCapture;
+    int   priorReduction;
     Piece movedPiece;
 
     SearchedList capturesSearched;
@@ -336,6 +339,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ss->statScore = 0;
     bestValue     = -VALUE_INFINITE;
     bestMove      = Move::none();
+
+    priorReduction = (ss - 1)->reduction;
+    (ss - 1)->reduction = 0;
+    (ss + 2)->cutoffCnt = 0;
     
     // Check for the available remaining time
     if (is_mainthread())
@@ -371,12 +378,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ttData.move = rootNode ? rootMoves[pvIdx].pv[0] : ttHit ? ttData.move : Move::none();
     ttData.value = ttHit ? value_from_tt(ttData.value, ss->ply, pos.rule50_count()) : VALUE_NONE;
     ss->ttPv = PvNode || (ttHit && ttData.is_pv);
+    ttCapture = ttData.move && pos.capture_stage(ttData.move);
 
     // Step 6. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
 
     if (ss->inCheck) {
-        ss->staticEval = eval = VALUE_NONE;
+        ss->staticEval = eval = (ss - 2)->staticEval;
     } else if (ss->ttHit) {
         unadjustedStaticEval = ttData.eval;
         if (!is_valid(unadjustedStaticEval))
@@ -392,6 +400,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         ttWriter.write(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_UNSEARCHED, Move::none(), unadjustedStaticEval, tt.generation());
     }
+
+    improving = ss->staticEval > (ss - 2)->staticEval;
 
     // At non-PV nodes we check for an early TT cutoff
     if (!PvNode && !ss->excludedMove && ttData.depth > depth - (ttData.value <= beta)
@@ -454,6 +464,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
+    improving |= ss->staticEval >= beta;
+
     // Prepare to search the moves
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory);
 
@@ -496,29 +508,96 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF];
         }
 
+        extension = 0;
+
+        // Calculate new depth for this move
+        newDepth = depth - 1;
+
+        int delta = beta - alpha;
+        int r = reduction(improving, depth, moveCount, delta);
+
+        if (ss->ttPv) r += 1013;
+
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
 
+        // Add extension to new depth
+        newDepth += extension;
         uint64_t nodeCount = rootNode ? uint64_t(nodes) : 0;
 
-        // Step 10. Principal Variation Search (PVS)
-        if (PvNode && moveCount > 1) {
-            value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, depth - 1, true);
-            if (value > alpha && value < beta) {
-                value = -search<PV>(pos, ss + 1, -beta, -alpha, depth - 1, false);
+        // Decrease/increase reduction for various factors
+        if (ss->ttPv)
+            r -= 2819 + PvNode * 973 + (ttData.value > alpha) * 905
+               + (ttData.depth >= depth) * (935 + cutNode * 959);
+
+        r += 691;
+        r -= moveCount * 65;
+
+        if (cutNode)
+            r += 3611 + 985 * !ttData.move;
+
+        if (ttCapture)
+            r += 1054;
+
+        if ((ss + 1)->cutoffCnt > 1)
+            r += 251 + 1124 * ((ss + 1)->cutoffCnt > 2) + 1042 * allNode;
+
+        if (move == ttData.move)
+            r -= 2239;
+
+        r -= ss->statScore * 428 / 4096;
+
+        if (allNode)
+            r += r * 273 / (256 * depth + 260);
+
+        // Step 10. Late moves reduction / extension (LMR)
+        if (depth >= 2 && moveCount > 1) {
+            Depth d = std::max(1, std::min(newDepth - r / 1024, newDepth + 2)) + PvNode;
+
+            ss->reduction = newDepth - d;
+            value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
+            ss->reduction = 0;
+
+            // Do a full-depth search when reduced LMR search fails high
+            if (value > alpha) {
+                const bool doDeeperSearch    = d < newDepth && value > bestValue + 48;
+                const bool doShallowerSearch = value < bestValue + 9;
+
+                newDepth += doDeeperSearch - doShallowerSearch;
+
+                if (newDepth > d)
+                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
             }
-        } else {
-            value = -search<PvNode ? PV : NonPV>(pos, ss + 1, -beta, -alpha, depth - 1, PvNode ? false : !cutNode);
+        } 
+        // Step 11. Full-depth search when LMR is skipped
+        else if (!PvNode || moveCount > 1) {
+            if (!ttData.move) r += 1057;
+
+            value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha,
+                                   newDepth - (r > 4628) - (r > 5772 && newDepth > 2), !cutNode);
         }
 
-        // Step 11. Undo move
+        // For PV nodes only, do a full PV search on the first move or after a fail high
+        if (PvNode && (moveCount == 1 || value > alpha)) {
+            (ss + 1)->pv = pv;
+            (ss + 1)->pv[0] = Move::none();
+
+            if (move == ttData.move
+                && ((is_valid(ttData.value) && is_decisive(ttData.value) && ttData.depth > 0)
+                    || ttData.depth > 1))
+                newDepth = std::max(newDepth, 1);
+
+            value = -search<PV>(pos, ss + 1, -beta, -alpha, newDepth, false);
+        }
+
+        // Step 12. Undo move
         undo_move(pos, move);
 
         // Finished searching the move. If a stop occurred, return immediately.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
 
-        // Step 12. Check for a new best move
+        // Step 13. Check for a new best move
         if (rootNode) {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
             rm.effort += uint64_t(nodes) - nodeCount;
@@ -562,7 +641,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 if (PvNode && !rootNode) update_pv(ss->pv, move, (ss + 1)->pv);
                 
                 alpha = value;
-                if (value >= beta) break; // Beta cutoff
+                if (value >= beta) {
+                    ss->cutoffCnt += (extension < 2) || PvNode;
+                    break; // Beta cutoff
+                }
             }
         }
 
@@ -574,7 +656,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
-    // Step 13. Checkmate and stalemate resolution
+    // Step 14. Checkmate and stalemate resolution
     if (moveCount == 0) {
         bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
     } else if (bestMove) {
@@ -588,7 +670,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     if (bestValue <= alpha)
         ss->ttPv = ss->ttPv || (ss - 1)->ttPv;
 
-    // Step 14. Save gathered info in transposition table.
+    // Step 15. Save gathered info in transposition table.
     if (!(rootNode && pvIdx))
         ttWriter.write(posKey, value_to_tt(bestValue, ss->ply), ss->ttPv,
                        bestValue >= beta    ? BOUND_LOWER
