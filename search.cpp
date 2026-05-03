@@ -530,17 +530,17 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             r -= 2819 + PvNode * 973 + (ttData.value > alpha) * 905
                + (ttData.depth >= depth) * (935 + cutNode * 959);
 
-        r += 691;
+        r += 0;
         r -= moveCount * 65;
 
         if (cutNode)
-            r += 3611 + 985 * !ttData.move;
+            r += 2200 + 600 * !ttData.move;
 
         if (ttCapture)
-            r += 1054;
+            r += 650;
 
         if ((ss + 1)->cutoffCnt > 1)
-            r += 251 + 1124 * ((ss + 1)->cutoffCnt > 2) + 1042 * allNode;
+            r += 150 + 700 * ((ss + 1)->cutoffCnt > 2) + 650 * allNode;
 
         if (move == ttData.move)
             r -= 2239;
