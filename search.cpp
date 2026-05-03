@@ -50,20 +50,23 @@ void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThr
 
 } // namespace
 
-Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
+Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
     : threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
     clear();
 }
 
 // Reset histories, usually before a new game
-void Worker::clear() {
+void Search::Worker::clear() {
     mainHistory.fill(0);
     captureHistory.fill(-678);
+
+    for (size_t i = 1; i < reductions.size(); ++i)
+        reductions[i] = int(2763 / 128.0 * std::log(i));
 }
 
 // Called when the program receives the UCI 'go' command.
 // It searches from the root position and outputs the "bestmove".
-void Worker::start_searching() {
+void Search::Worker::start_searching() {
     lastIterationPV.clear();
 
     // Non-main threads go directly to iterative_deepening()
@@ -118,7 +121,7 @@ void Worker::start_searching() {
 
 // Main iterative deepening loop. It calls search() repeatedly with increasing depth 
 // until the allocated thinking time has been consumed or the user stops the search.
-void Worker::iterative_deepening() {
+void Search::Worker::iterative_deepening() {
     SearchManager* mainThread = (is_mainthread() ? main_manager() : nullptr);
     Move pv[MAX_PLY + 1];
 
@@ -190,12 +193,10 @@ void Worker::iterative_deepening() {
                 // Always re-search at full rootDepth until LMR/extensions are fully implemented.
 
                 Depth adjustedDepth = std::max(1, rootDepth - failedHighCnt - 3 * (searchAgainCounter + 1) / 4);
-                rootDelta = beta - alpha;
-                
-                bestValue = search<Root>(rootPos, ss, alpha, beta, adjustedDepth, false);
                 */
 
                 // Use strict rootDepth instead of adjustedDepth
+                rootDelta = beta - alpha;
                 bestValue = search<Root>(rootPos, ss, alpha, beta, rootDepth, false);
 
                 // Bring the best move to the front
@@ -274,11 +275,11 @@ void Worker::iterative_deepening() {
     }
 }
 
-void Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
+void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
     do_move(pos, move, st, pos.gives_check(move), ss);
 }
 
-void Worker::do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss) {
+void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss) {
     (void)givesCheck; // Prevent unused parameter warning until fully integrated
     
     // Preferable over fetch_add to avoid locking instructions
@@ -289,49 +290,33 @@ void Worker::do_move(Position& pos, const Move move, StateInfo& st, const bool g
     if (ss != nullptr) ss->currentMove = move;
 }
 
-void Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss) {
+void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss) {
     pos.do_null_move(st);
     if (ss != nullptr) ss->currentMove = Move::null();
 }
 
-void Worker::undo_null_move(Position& pos) {
+void Search::Worker::undo_null_move(Position& pos) {
     pos.undo_null_move();
 }
 
-void Worker::undo_move(Position& pos, const Move move) {
+void Search::Worker::undo_move(Position& pos, const Move move) {
     pos.undo_move(move);
 }
 
 // Main search function for both PV and non-PV nodes. Currently implements
 // a stripped-down Alpha-Beta + Principal Variation Search (PVS) framework.
 template<NodeType nodeType>
-Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, bool cutNode) {
+Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, bool cutNode) {
     
     constexpr bool PvNode   = nodeType != NonPV;
     constexpr bool rootNode = nodeType == Root;
 
-    // Step 1. Terminal conditions (base depth evaluation)
+    // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
         return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
 
     // Limit the depth if extensions made it too large
     depth = std::min(depth, MAX_PLY - 1);
-
-    // Step 2. Check for the available remaining time
-    // Explicitly invoked during search to ensure we stop immediately on movetime limits
-    if (is_mainthread())
-        main_manager()->check_time(*this);
-
-    if (!rootNode) {
-        // Step 3. Check for aborted search and immediate draw
-        if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
-            return (ss->ply >= MAX_PLY && !pos.checkers()) ? evaluate(pos) : value_draw(nodes);
-
-        // Step 4. Mate distance pruning
-        alpha = std::max(mated_in(ss->ply), alpha);
-        beta  = std::min(mate_in(ss->ply + 1), beta);
-        if (alpha >= beta) return alpha;
-    }
 
     Move pv[MAX_PLY + 1];
     StateInfo st;
@@ -345,27 +330,40 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     SearchedList capturesSearched;
     SearchedList quietsSearched;
 
-    // Initialize node
+    // Step 1. Initialize node
     ss->inCheck   = pos.checkers().operator bool();
     ss->moveCount = 0;
     ss->statScore = 0;
     bestValue     = -VALUE_INFINITE;
     bestMove      = Move::none();
     
+    // Check for the available remaining time
+    if (is_mainthread())
+        main_manager()->check_time(*this);
+
     // Used to send selDepth info to GUI
     if (PvNode && selDepth < ss->ply + 1) 
         selDepth = ss->ply + 1;
 
-    // Step 5. 4PC: Check for immediate game end (King capture)
-    // In 4PC, kings can be left exposed to another player due to turn interleaving.
     if (!rootNode) {
+        // Step 2. 4PC: Check for immediate game end (King capture)
+        // In 4PC, kings can be left exposed to another player due to turn interleaving.
         Value gameEndVal;
         if (pos.is_immediate_game_end(gameEndVal, ss->ply)) {
             return gameEndVal;
         }
+
+        // Step 3. Check for aborted search and immediate draw
+        if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
+
+        // Step 4. Mate distance pruning
+        alpha = std::max(mated_in(ss->ply), alpha);
+        beta  = std::min(mate_in(ss->ply + 1), beta);
+        if (alpha >= beta) return alpha;
     }
 
-    // Step 6. Transposition table lookup
+    // Step 5. Transposition table lookup
     posKey = pos.key();
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
 
@@ -374,7 +372,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
     ttData.value = ttHit ? value_from_tt(ttData.value, ss->ply, pos.rule50_count()) : VALUE_NONE;
     ss->ttPv = PvNode || (ttHit && ttData.is_pv);
 
-    // Step 7. Static evaluation of the position
+    // Step 6. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
 
     if (ss->inCheck) {
@@ -424,9 +422,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
         }
     }
 
-    // -----------------------------------------------------------
-    //  Null Move Pruning (NMP)
-    // -----------------------------------------------------------
+    // Step 7. Null move search
     // If the opponent is not threatening us and we have enough material,
     // we can pass the turn to see if the opponent can actually do damage.
     // If they cannot (the null move search still fails high), we can safely prune.
@@ -609,7 +605,7 @@ Value Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, Depth de
 // "should" be using static eval only, but tactical moves may confuse the static eval.
 // To fight this horizon effect, we implement this qsearch of tactical moves.
 template<NodeType nodeType>
-Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
+Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
 
     static_assert(nodeType != Root);
     constexpr bool PvNode = nodeType == PV;
@@ -647,17 +643,17 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     if (PvNode && selDepth < ss->ply + 1)
         selDepth = ss->ply + 1;
 
-    // Step 2. Check for an immediate draw or maximum ply reached
-    if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
-        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
-
-    assert(0 <= ss->ply && ss->ply < MAX_PLY);
-
-    // Step 3. 4PC: Check for immediate game end (King capture)
+    // Step 2. 4PC: Check for immediate game end (King capture)
     Value gameEndVal;
     if (pos.is_immediate_game_end(gameEndVal, ss->ply)) {
         return gameEndVal;
     }
+
+    // Step 3. Check for an immediate draw or maximum ply reached
+    if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
+
+    assert(0 <= ss->ply && ss->ply < MAX_PLY);
 
     // Step 4. Transposition table lookup
     posKey = pos.key();
@@ -809,15 +805,20 @@ Value Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
     return bestValue;
 }
 
-TimePoint Worker::elapsed() const {
+int Search::Worker::reduction(bool i, Depth d, int mn, int delta) const {
+    int reductionScale = reductions[d] * reductions[mn];
+    return reductionScale - delta * 585 / rootDelta + !i * reductionScale * 206 / 512 + 1133;
+}
+
+TimePoint Search::Worker::elapsed() const {
     return main_manager()->tm.elapsed([this]() { return threads.nodes_searched(); });
 }
 
-TimePoint Worker::elapsed_time() const { 
+TimePoint Search::Worker::elapsed_time() const { 
     return main_manager()->tm.elapsed_time(); 
 }
 
-Value Worker::evaluate(const Position& pos) {
+Value Search::Worker::evaluate(const Position& pos) {
     return Eval::evaluate(pos);
 }
 

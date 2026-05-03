@@ -251,7 +251,7 @@ class Worker {
     template<NodeType nodeType>
     Value qsearch(Position& pos, Stack* ss, Value alpha, Value beta);
 
-    /* int reduction(bool i, Depth d, int mn, int delta) const; */
+    int reduction(bool i, Depth d, int mn, int delta) const;
 
     SearchManager* main_manager() const {
         assert(threadIdx == 0);
@@ -278,9 +278,9 @@ class Worker {
     std::vector<Move> lastIterationPV;
 
     size_t                          threadIdx;
-    /*
-    std::array<int, MAX_MOVES> reductions;
-    */
+    
+    // Reductions lookup table initialized at startup
+    std::array<int, MAX_MOVES> reductions;  // [depth or moveNumber]
 
     std::unique_ptr<ISearchManager> manager;
 
