@@ -571,31 +571,48 @@ bool Position::pos_is_ok() const {
     set_state();
     const_cast<Position*>(this)->st = backup;
 
+    auto print_debug_info = [&]() {
+        Move m = g_last_caller_move;
+        std::cerr << "--- DEBUG DUMP ---\n"
+                  << "Move: " << m << "\n"
+                  << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << "\n";
+        
+        if (m != Move::none() && m != Move::null()) {
+            Square from = m.from_sq();
+            Square to = m.to_sq();
+            
+            std::cerr << "MoveType: " << m.type_of() << "\n"
+                      << "Piece Moved: " << piece_on(from) << "\n"
+                      << "CastlingRightsMask[from]: " << castlingRightsMask[from] << "\n"
+                      << "CastlingRightsMask[to]: " << castlingRightsMask[to] << "\n";
+        }
+        
+        std::cerr << "st->castlingRights: " << backup->castlingRights << "\n"
+                  << "tempSt.castlingRights: " << tempSt.castlingRights << "\n"
+                  << "------------------\n";
+    };
+
     // Verify mismatches
     if (tempSt.key != backup->key) {
-        std::cerr << "pos_is_ok: Main Key Mismatch!\n"
-                  << "Move: " << g_last_caller_move << "\n"
-                  << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
+        std::cerr << "pos_is_ok: Main Key Mismatch!\n";
+        print_debug_info();
         assert(0 && "pos_is_ok: Main Key Mismatch");
     }
     if (tempSt.pawnKey != backup->pawnKey) {
-        std::cerr << "pos_is_ok: Pawn Key Mismatch!\n"
-                  << "Move: " << g_last_caller_move << "\n"
-                  << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
+        std::cerr << "pos_is_ok: Pawn Key Mismatch!\n";
+        print_debug_info();
         assert(0 && "pos_is_ok: Pawn Key Mismatch");
     }
     if (tempSt.materialKey != backup->materialKey) {
-        std::cerr << "pos_is_ok: Material Key Mismatch!\n"
-                  << "Move: " << g_last_caller_move << "\n"
-                  << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
+        std::cerr << "pos_is_ok: Material Key Mismatch!\n";
+        print_debug_info();
         assert(0 && "pos_is_ok: Material Key Mismatch");
     }
 
     for (int c = 0; c < COLOR_NB; ++c) {
         if (tempSt.nonPawnMaterial[c] != backup->nonPawnMaterial[c]) {
-            std::cerr << "pos_is_ok: nonPawnMaterial Mismatch for color " << c << "!\n"
-                      << "Move: " << g_last_caller_move << "\n"
-                      << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
+            std::cerr << "pos_is_ok: nonPawnMaterial Mismatch for color " << c << "!\n";
+            print_debug_info();
             assert(0 && "pos_is_ok: nonPawnMaterial Mismatch");
         }
     }
