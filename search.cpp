@@ -303,6 +303,41 @@ void Search::Worker::undo_move(Position& pos, const Move move) {
     pos.undo_move(move);
 }
 
+// -------------------------------------------------------------------------
+// Macro interception to populate caller tracking info before function calls
+// -------------------------------------------------------------------------
+#define do_move(pos, m, st, check, ss) \
+    do { \
+        g_last_caller_file = __FILE__; \
+        g_last_caller_line = __LINE__; \
+        g_last_caller_move = m; \
+        (this->do_move)(pos, m, st, check, ss); \
+    } while(0)
+
+#define undo_move(pos, m) \
+    do { \
+        g_last_caller_file = __FILE__; \
+        g_last_caller_line = __LINE__; \
+        g_last_caller_move = m; \
+        (this->undo_move)(pos, m); \
+    } while(0)
+
+#define do_null_move(pos, st, ss) \
+    do { \
+        g_last_caller_file = __FILE__; \
+        g_last_caller_line = __LINE__; \
+        g_last_caller_move = Move::null(); \
+        (this->do_null_move)(pos, st, ss); \
+    } while(0)
+
+#define undo_null_move(pos) \
+    do { \
+        g_last_caller_file = __FILE__; \
+        g_last_caller_line = __LINE__; \
+        g_last_caller_move = Move::null(); \
+        (this->undo_null_move)(pos); \
+    } while(0)
+
 // Main search function for both PV and non-PV nodes. Currently implements
 // a stripped-down Alpha-Beta + Principal Variation Search (PVS) framework.
 template<NodeType nodeType>
@@ -416,10 +451,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             if (depth >= 7 && ttData.move && pos.pseudo_legal(ttData.move) && pos.legal(ttData.move)
                 && !is_decisive(ttData.value))
             {
-                pos.do_move(ttData.move, st);
+                // Enclose in parentheses to prevent macro expansion
+                (pos.do_move)(ttData.move, st);
                 Key nextPosKey = pos.key();
                 auto [ttHitNext, ttDataNext, ttWriterNext] = tt.probe(nextPosKey);
-                pos.undo_move(ttData.move);
+                (pos.undo_move)(ttData.move);
 
                 if (!is_valid(ttDataNext.value))
                     return ttData.value;
@@ -519,7 +555,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (ss->ttPv) r += 1013;
 
-        // Step 9. Make the move
+        // Step 9. Make the move (intercepted by the macro to track location)
         do_move(pos, move, st, givesCheck, ss);
 
         // Add extension to new depth
@@ -594,7 +630,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             value = -search<PV>(pos, ss + 1, -beta, -alpha, newDepth, false);
         }
 
-        // Step 12. Undo move
+        // Step 12. Undo move (intercepted by the macro to track location)
         undo_move(pos, move);
 
         // Finished searching the move. If a stop occurred, return immediately.
@@ -844,7 +880,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 continue;
         }
 
-        // Step 8. Make and search the move
+        // Step 8. Make and search the move (intercepted by the macro to track location)
         do_move(pos, move, st, givesCheck, ss);
 
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);

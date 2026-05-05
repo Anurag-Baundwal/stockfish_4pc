@@ -18,6 +18,10 @@ namespace Stockfish {
 
 class TranspositionTable;
 
+extern thread_local const char* g_last_caller_file;
+extern thread_local int g_last_caller_line;
+extern thread_local Move g_last_caller_move;
+
 // StateInfo struct stores information needed to restore a Position object to
 // its previous state when we retract a move.
 struct StateInfo {

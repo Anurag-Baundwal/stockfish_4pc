@@ -18,6 +18,10 @@
 
 namespace Stockfish {
 
+thread_local const char* g_last_caller_file = "Unknown";
+thread_local int g_last_caller_line = 0;
+thread_local Move g_last_caller_move = Move::none();
+
 namespace Zobrist {
     Key psq[PIECE_NB][SQUARE_NB];
     Key enpassant[SQUARE_NB];
@@ -568,13 +572,32 @@ bool Position::pos_is_ok() const {
     const_cast<Position*>(this)->st = backup;
 
     // Verify mismatches
-    if (tempSt.key != backup->key) assert(0 && "pos_is_ok: Main Key Mismatch");
-    if (tempSt.pawnKey != backup->pawnKey) assert(0 && "pos_is_ok: Pawn Key Mismatch");
-    if (tempSt.materialKey != backup->materialKey) assert(0 && "pos_is_ok: Material Key Mismatch");
+    if (tempSt.key != backup->key) {
+        std::cerr << "pos_is_ok: Main Key Mismatch!\n"
+                  << "Move: " << g_last_caller_move << "\n"
+                  << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
+        assert(0 && "pos_is_ok: Main Key Mismatch");
+    }
+    if (tempSt.pawnKey != backup->pawnKey) {
+        std::cerr << "pos_is_ok: Pawn Key Mismatch!\n"
+                  << "Move: " << g_last_caller_move << "\n"
+                  << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
+        assert(0 && "pos_is_ok: Pawn Key Mismatch");
+    }
+    if (tempSt.materialKey != backup->materialKey) {
+        std::cerr << "pos_is_ok: Material Key Mismatch!\n"
+                  << "Move: " << g_last_caller_move << "\n"
+                  << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
+        assert(0 && "pos_is_ok: Material Key Mismatch");
+    }
 
     for (int c = 0; c < COLOR_NB; ++c) {
-        if (tempSt.nonPawnMaterial[c] != backup->nonPawnMaterial[c])
+        if (tempSt.nonPawnMaterial[c] != backup->nonPawnMaterial[c]) {
+            std::cerr << "pos_is_ok: nonPawnMaterial Mismatch for color " << c << "!\n"
+                      << "Move: " << g_last_caller_move << "\n"
+                      << "Traced at: " << g_last_caller_file << ":" << g_last_caller_line << std::endl;
             assert(0 && "pos_is_ok: nonPawnMaterial Mismatch");
+        }
     }
 
     return true;
