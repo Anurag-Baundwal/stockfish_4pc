@@ -432,6 +432,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
+    // Only apply the "improving from above beta" flag when eval is valid
+    if (is_valid(ss->staticEval))
+        improving |= ss->staticEval >= beta;
+
     // Step 7. Null move search
     // If the opponent is not threatening us and we have enough material,
     // we can pass the turn to see if the opponent can actually do damage.
@@ -464,8 +468,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
-    improving |= ss->staticEval >= beta;
-
     // Prepare to search the moves
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory);
 
@@ -481,7 +483,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Check for legality
         if (!pos.legal(move)) continue;
 
-        // At root obey the "searchmoves" option and skip moves not listed in Root Root Move List.
+        // At root obey the "searchmoves" option and skip moves not listed in Root Move List
         if (rootNode && !std::count(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size(), move))
             continue;
 
