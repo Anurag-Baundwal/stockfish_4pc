@@ -399,56 +399,38 @@ Position& Position::set(const std::string& fenStr, StateInfo* si) {
         if (count<KING>(col) != 1) continue;
         
         Square ksq = square<KING>(col);
-        Bitboard rooks = pieces(col, ROOK);
-        Square rook1 = SQ_NONE, rook2 = SQ_NONE;
-        
-        if (col == RED || col == YELLOW) {
-            // Horizontal backrank
-            while (rooks) {
-                Square rsq = pop_lsb(rooks);
-                if (rank_of(rsq) != rank_of(ksq)) continue; // Must be on same rank
-                if      (rook1 == SQ_NONE) rook1 = rsq;
-                else if (rook2 == SQ_NONE) rook2 = rsq;
-            }
-            if (rook1 != SQ_NONE && rook2 != SQ_NONE) {
-                int dist1 = std::abs(file_of(rook1) - file_of(ksq));
-                int dist2 = std::abs(file_of(rook2) - file_of(ksq));
-                if (dist1 < dist2) {
-                    set_castling_right(col, rook1, true);  // closer = KS
-                    set_castling_right(col, rook2, false); // farther = QS
-                } else {
-                    set_castling_right(col, rook2, true);  
-                    set_castling_right(col, rook1, false); 
-                }
-            } else if (rook1 != SQ_NONE) {
-                // If only 1 rook is left, check its distance to know which one it is
-                bool is_ks = std::abs(file_of(rook1) - file_of(ksq)) <= 3;
-                set_castling_right(col, rook1, is_ks);
-            }
-        } else {
-            // Vertical backrank (Blue/Green)
-            while (rooks) {
-                Square rsq = pop_lsb(rooks);
-                if (file_of(rsq) != file_of(ksq)) continue; // Must be on same file
-                if      (rook1 == SQ_NONE) rook1 = rsq;
-                else if (rook2 == SQ_NONE) rook2 = rsq;
-            }
-            if (rook1 != SQ_NONE && rook2 != SQ_NONE) {
-                int dist1 = std::abs(rank_of(rook1) - rank_of(ksq));
-                int dist2 = std::abs(rank_of(rook2) - rank_of(ksq));
-                if (dist1 < dist2) {
-                    set_castling_right(col, rook1, true); 
-                    set_castling_right(col, rook2, false);
-                } else {
-                    set_castling_right(col, rook2, true); 
-                    set_castling_right(col, rook1, false);
-                }
-            } else if (rook1 != SQ_NONE) {
-                // If only 1 rook is left, check its distance to know which one it is
-                bool is_ks = std::abs(rank_of(rook1) - rank_of(ksq)) <= 3;
-                set_castling_right(col, rook1, is_ks);
-            }
+        Square start_r1, start_r2;
+
+        if (col == RED) {
+            start_r1 = make_square(FILE_D, RANK_1);
+            start_r2 = make_square(FILE_K, RANK_1);
+        } else if (col == BLUE) {
+            start_r1 = make_square(FILE_A, RANK_4);
+            start_r2 = make_square(FILE_A, RANK_11);
+        } else if (col == YELLOW) {
+            start_r1 = make_square(FILE_D, RANK_14);
+            start_r2 = make_square(FILE_K, RANK_14);
+        } else { // GREEN
+            start_r1 = make_square(FILE_N, RANK_4);
+            start_r2 = make_square(FILE_N, RANK_11);
         }
+
+        auto assign_rook = [&](Square rsq) {
+            if (piece_on(rsq) == make_piece(col, ROOK)) {
+                int dist = (col == RED || col == YELLOW) 
+                           ? std::abs(file_of(rsq) - file_of(ksq))
+                           : std::abs(rank_of(rsq) - rank_of(ksq));
+                           
+                if (dist == 3) {
+                    set_castling_right(col, rsq, true);  // Kingside
+                } else if (dist == 4) {
+                    set_castling_right(col, rsq, false); // Queenside
+                }
+            }
+        };
+
+        assign_rook(start_r1);
+        assign_rook(start_r2);
     }
 
     // Clean up malformed FENs
