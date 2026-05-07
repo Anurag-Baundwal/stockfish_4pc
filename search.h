@@ -47,8 +47,8 @@ namespace Search {
 // shallower and deeper in the tree during the search.
 struct Stack {
     Move*                       pv;
-    /*
     PieceToHistory*             continuationHistory;
+    /*
     CorrectionHistory<PieceTo>* continuationCorrectionHistory;
     */
     int                         ply;
@@ -227,9 +227,9 @@ class Worker {
     // --- Search Histories ---
     ButterflyHistory mainHistory;
     CapturePieceToHistory           captureHistory;
+    ContinuationHistory             continuationHistory[2][2];
     /*
     LowPlyHistory    lowPlyHistory;
-    ContinuationHistory             continuationHistory[2][2];
     CorrectionHistory<Continuation> continuationCorrectionHistory;
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;

@@ -74,10 +74,12 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 // MovePicker constructor for the main search and for the quiescence search
 MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
                        const ButterflyHistory* mh,
-                       const CapturePieceToHistory* cph) :
+                       const CapturePieceToHistory* cph,
+                       const PieceToHistory** ch) :
     pos(p),
     mainHistory(mh),
     captureHistory(cph),
+    continuationHistory(ch),
     ttMove(ttm),
     depth(d) {
 
@@ -101,9 +103,10 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         ExtMove& m = *it++;
         m          = move;
 
-        const Square to            = m.to_sq();
-        const Piece  pc            = pos.moved_piece(m);
-        const Piece  capturedPiece = pos.piece_on(to);
+        const Square    to            = m.to_sq();
+        const Piece     pc            = pos.moved_piece(m);
+        const PieceType pt            = type_of(pc);
+        const Piece     capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
         {
@@ -120,6 +123,18 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         else if constexpr (Type == QUIETS)
         {
             m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
+
+            if (continuationHistory) {
+                if (depth > 0) { // Main search
+                    m.value += (*continuationHistory[0])[pt][to];
+                    m.value += (*continuationHistory[1])[pt][to];
+                    m.value += (*continuationHistory[2])[pt][to];
+                    m.value += (*continuationHistory[3])[pt][to];
+                    m.value += (*continuationHistory[5])[pt][to];
+                } else { // Qsearch
+                    m.value += (*continuationHistory[0])[pt][to];
+                }
+            }
 
             // Ensure quiet promotions are still evaluated favorably.
             if (m.is_promotion())
@@ -143,6 +158,9 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             else
             {
                 m.value = (*mainHistory)[us][m.raw() & 0xFFFF];
+                if (continuationHistory && continuationHistory[0]) {
+                    m.value += (*continuationHistory[0])[pt][to];
+                }
             }
         }
     }
