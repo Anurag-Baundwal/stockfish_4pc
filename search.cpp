@@ -432,12 +432,14 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
+    if (ss->inCheck)
+        goto moves_loop;
+
     // Step 7. Null move search
     // If the opponent is not threatening us and we have enough material,
     // we can pass the turn to see if the opponent can actually do damage.
     // If they cannot (the null move search still fails high), we can safely prune.
     if (!PvNode 
-        && !ss->inCheck 
         && ss->staticEval >= beta
         && !ss->excludedMove
         && (ss - 1)->currentMove != Move::null()
@@ -466,6 +468,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     improving |= ss->staticEval >= beta;
 
+moves_loop:
+
     // Prepare to search the moves
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory);
 
@@ -481,7 +485,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Check for legality
         if (!pos.legal(move)) continue;
 
-        // At root obey the "searchmoves" option and skip moves not listed in Root Root Move List.
+        // At root obey the "searchmoves" option and skip moves not listed in Root Move List.
         if (rootNode && !std::count(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size(), move))
             continue;
 
