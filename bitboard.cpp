@@ -3,7 +3,7 @@
 #include <iostream>
 #include <random>
 
-#if defined(__GNUC__) || defined(__clang__)
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__BMI2__) && (defined(__i386__) || defined(__x86_64__))
 #include <immintrin.h>
 #endif
 
@@ -62,10 +62,17 @@ namespace {
             // We take 'cnt' bits from source starting at current_shift
             uint64_t src_chunk = (source >> current_shift); 
             
-            #if defined(__BMI2__)
+            #if defined(__BMI2__) && (defined(__i386__) || defined(__x86_64__))
             result.limbs[i] = _pdep_u64(src_chunk, m);
             #else
-            result.limbs[i] = 0; // Fallback would be needed if HasPext=true but no BMI2
+            uint64_t deposited = 0;
+            for (uint64_t bb = 1; m; bb <<= 1) {
+                uint64_t lowest = m & -m;
+                if (src_chunk & bb)
+                    deposited |= lowest;
+                m &= m - 1;
+            }
+            result.limbs[i] = deposited;
             #endif
             
             current_shift += cnt;

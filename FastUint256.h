@@ -22,8 +22,11 @@
 #include <intrin.h>
 #define FASTUINT_HAS_MSVC_INTRINSICS 1
 #elif defined(__GNUC__) || defined(__clang__)
-#include <x86intrin.h> // Includes general intrinsics, popcnt, etc.
 #define FASTUINT_HAS_GCC_CLANG_INTRINSICS 1
+#if defined(__i386__) || defined(__x86_64__)
+#include <x86intrin.h> // Includes general x86 intrinsics, popcnt, etc.
+#define FASTUINT_HAS_X86_INTRINSICS 1
+#endif
 #endif
 // --- DETECT __uint128_t SUPPORT ---
 #if defined(__GNUC__) || defined(__clang__)

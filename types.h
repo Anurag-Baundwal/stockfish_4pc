@@ -22,21 +22,29 @@
     #pragma warning(disable: 4800)
 #endif
 
-// Detect PEXT support
-#if defined(USE_PEXT)
-    #include <immintrin.h> 
+// Detect PEXT support. Native PEXT is x86 BMI2-only; other targets use
+// ray-casting rather than the PEXT lookup path.
+#if defined(USE_PEXT) && defined(__BMI2__) && (defined(__i386__) || defined(__x86_64__))
+    #include <immintrin.h>
     #define pext(b, m) _pext_u64(b, m)
+    #define STOCKFISH_HAS_NATIVE_PEXT 1
 #else
-    #define pext(b, m) 0
+    #define STOCKFISH_HAS_NATIVE_PEXT 0
+    inline uint64_t pext(uint64_t b, uint64_t m) {
+        uint64_t res = 0;
+        for (uint64_t bb = 1; m; bb <<= 1) {
+            uint64_t lowest = m & -m;
+            if (b & lowest)
+                res |= bb;
+            m &= m - 1;
+        }
+        return res;
+    }
 #endif
 
 namespace Stockfish {
 
-#ifdef USE_PEXT
-constexpr bool HasPext = true;
-#else
-constexpr bool HasPext = false;
-#endif
+constexpr bool HasPext = STOCKFISH_HAS_NATIVE_PEXT;
 
 // ------------------------------------
 //  Basic Types & Constants
