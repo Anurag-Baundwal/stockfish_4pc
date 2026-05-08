@@ -69,11 +69,13 @@ using ButterflyHistory = Stats<std::int16_t, 7183, COLOR_NB, MOVE_HISTORY_SIZE>;
 // CapturePieceToHistory is addressed by a move's [moved piece][to][captured piece type]
 using CapturePieceToHistory = Stats<std::int16_t, 10692, PIECE_NB, SQUARE_NB, PIECE_TYPE_NB>;
 
-constexpr int DENSE_PIECE_NB = 12;
+constexpr int DENSE_PIECE_NB = 13; // 1 sentinel (index 0) + 12 valid pieces
 
-// Compresses a 4PC Piece into a Team-based 0-11 index 
+// Compresses a 4PC Piece into a 1-12 index for continuation history.
+// Index 0 is reserved as a sentinel for null moves; valid pieces map to 1-12
+// using the formula: 1 + (team * 6) + (piece_type - PAWN)
 inline int dense_piece(Piece pc) {
-    return (team_of(color_of(pc)) * 6) + (type_of(pc) - PAWN);
+    return 1 + (team_of(color_of(pc)) * 6) + (type_of(pc) - PAWN);
 }
 
 // PieceToHistory is addressed by a move's [dense piece][to]
