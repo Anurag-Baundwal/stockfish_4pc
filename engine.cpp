@@ -68,8 +68,14 @@ Engine::Engine() :
 
     options.add("nodestime", Option(0, 0, 10000));
 
+    size_t numThreads = options["Threads"];
+    size_t numBuckets = (numThreads + 7) / 8;
+    for (size_t i = 0; i < numBuckets; ++i) {
+        sharedHistories.push_back(std::make_unique<SharedHistories>());
+    }
+
     // Initialize the ThreadPool with initial option values
-    Search::SharedState sharedState(options, threads, tt);
+    Search::SharedState sharedState(options, threads, tt, sharedHistories);
     threads.set(sharedState, updateContext);
 
     set_tt_size(options["Hash"]);
@@ -124,7 +130,15 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
 
 void Engine::resize_threads() {
     wait_for_search_finished();
-    Search::SharedState sharedState(options, threads, tt);
+    
+    size_t numThreads = options["Threads"];
+    size_t numBuckets = (numThreads + 7) / 8; // 1 bucket per 8 threads
+    sharedHistories.clear();
+    for (size_t i = 0; i < numBuckets; ++i) {
+        sharedHistories.push_back(std::make_unique<SharedHistories>());
+    }
+
+    Search::SharedState sharedState(options, threads, tt, sharedHistories);
     threads.set(sharedState, updateContext);
     
     // Re-clear TT with new thread count to optimize parallel memory alignment

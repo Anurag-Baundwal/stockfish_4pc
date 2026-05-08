@@ -63,19 +63,27 @@ struct StatsEntry {
 template<typename T, int D, std::size_t... Sizes>
 using Stats = MultiArray<StatsEntry<T, D>, Sizes...>;
 
+template<typename T, int D, std::size_t... Sizes>
+using AtomicStats = MultiArray<StatsEntry<T, D, true>, Sizes...>;
+
 // ButterflyHistory records how often quiet moves have been successful or unsuccessful
 using ButterflyHistory = Stats<std::int16_t, 7183, COLOR_NB, MOVE_HISTORY_SIZE>;
 
 // CapturePieceToHistory is addressed by a move's [moved piece][to][captured piece type]
 using CapturePieceToHistory = Stats<std::int16_t, 10692, PIECE_NB, SQUARE_NB, PIECE_TYPE_NB>;
 
-// PieceToHistory is addressed by a move's [piece type][to]
-using PieceToHistory = Stats<std::int16_t, 30000, PIECE_TYPE_NB, SQUARE_NB>;
+// PieceToHistory is addressed by a move's [piece][to]
+// Uses AtomicStats to be safely shared across threads in a bucket
+using PieceToHistory = AtomicStats<std::int16_t, 30000, PIECE_NB, SQUARE_NB>;
 
 // ContinuationHistory is the combined history of a given pair of moves, usually
 // the current one given a previous one. The nested history table is based on
 // PieceToHistory instead of ButterflyBoards.
-using ContinuationHistory = MultiArray<PieceToHistory, PIECE_TYPE_NB, SQUARE_NB>;
+using ContinuationHistory = MultiArray<PieceToHistory, PIECE_NB, SQUARE_NB>;
+
+struct SharedHistories {
+    ContinuationHistory continuationHistory[2][2];
+};
 
 }  // namespace Stockfish
 

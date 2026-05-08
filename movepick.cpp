@@ -103,10 +103,9 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         ExtMove& m = *it++;
         m          = move;
 
-        const Square    to            = m.to_sq();
-        const Piece     pc            = pos.moved_piece(m);
-        const PieceType pt            = type_of(pc);
-        const Piece     capturedPiece = pos.piece_on(to);
+        const Square to            = m.to_sq();
+        const Piece  pc            = pos.moved_piece(m);
+        Piece        capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
         {
@@ -126,13 +125,13 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
 
             if (continuationHistory) {
                 if (depth > 0) { // Main search
-                    m.value += (*continuationHistory[0])[pt][to];
-                    m.value += (*continuationHistory[1])[pt][to];
-                    m.value += (*continuationHistory[2])[pt][to];
-                    m.value += (*continuationHistory[3])[pt][to];
-                    m.value += (*continuationHistory[5])[pt][to];
+                    m.value += (*continuationHistory[0])[pc][to];
+                    m.value += (*continuationHistory[1])[pc][to];
+                    m.value += (*continuationHistory[2])[pc][to];
+                    m.value += (*continuationHistory[3])[pc][to];
+                    m.value += (*continuationHistory[5])[pc][to];
                 } else { // Qsearch
-                    m.value += (*continuationHistory[0])[pt][to];
+                    m.value += (*continuationHistory[0])[pc][to];
                 }
             }
 
@@ -159,7 +158,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             {
                 m.value = (*mainHistory)[us][m.raw() & 0xFFFF];
                 if (continuationHistory && continuationHistory[0]) {
-                    m.value += (*continuationHistory[0])[pt][to];
+                    m.value += (*continuationHistory[0])[pc][to];
                 }
             }
         }

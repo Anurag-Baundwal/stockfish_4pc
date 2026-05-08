@@ -14,6 +14,7 @@
 #include <iostream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "bitboard.h"
 #include "evaluate.h"
@@ -52,7 +53,8 @@ void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThr
 } // namespace
 
 Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
-    : threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
+    : sharedHistory(*sharedState.sharedHistories[threadId / 8]),
+      threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
     clear();
 }
 
@@ -61,11 +63,13 @@ void Search::Worker::clear() {
     mainHistory.fill(0);
     captureHistory.fill(-678);
 
-    for (bool inCheck : {false, true})
-        for (int c : {0, 1})
-            for (auto& to : continuationHistory[inCheck][c])
-                for (auto& h : to)
-                    h.fill(-523);
+    if (threadIdx % 8 == 0) {
+        for (bool inCheck : {false, true})
+            for (int c : {0, 1})
+                for (auto& to : sharedHistory.continuationHistory[inCheck][c])
+                    for (auto& h : to)
+                        h.fill(-523);
+    }
 
     for (size_t i = 1; i < reductions.size(); ++i)
         reductions[i] = int(2763 / 128.0 * std::log(i));
@@ -141,7 +145,7 @@ void Search::Worker::iterative_deepening() {
     for (int i = 7; i > 0; --i) {
         (ss - i)->staticEval = VALUE_NONE;
         (ss - i)->statScore = 0;
-        (ss - i)->continuationHistory = &continuationHistory[0][0][NO_PIECE_TYPE][0];
+        (ss - i)->continuationHistory = &sharedHistory.continuationHistory[0][0][NO_PIECE][0];
     }
     for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
     ss->pv = pv;
@@ -292,7 +296,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
     (void)givesCheck; // Prevent unused parameter warning until fully integrated
     
     bool capture = pos.capture_stage(move);
-    Piece pc = pos.piece_on(move.from_sq()); // Grab piece before making move
+    Piece pc = pos.moved_piece(move);
 
     // Preferable over fetch_add to avoid locking instructions
     nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -301,7 +305,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
 
     if (ss != nullptr) {
         ss->currentMove = move;
-        ss->continuationHistory = &continuationHistory[ss->inCheck][capture][type_of(pc)][move.to_sq()];
+        ss->continuationHistory = &sharedHistory.continuationHistory[ss->inCheck][capture][pc][move.to_sq()];
     }
 }
 
@@ -309,7 +313,7 @@ void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss)
     pos.do_null_move(st);
     if (ss != nullptr) {
         ss->currentMove = Move::null();
-        ss->continuationHistory = &continuationHistory[0][0][NO_PIECE_TYPE][0];
+        ss->continuationHistory = &sharedHistory.continuationHistory[0][0][NO_PIECE][0];
     }
 }
 
@@ -541,8 +545,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         } else {
             Color us = pos.side_to_move();
             ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
-                          + (*contHist[0])[type_of(movedPiece)][move.to_sq()]
-                          + (*contHist[1])[type_of(movedPiece)][move.to_sq()];
+                          + (*contHist[0])[movedPiece][move.to_sq()]
+                          + (*contHist[1])[movedPiece][move.to_sq()];
         }
 
         extension = 0;
@@ -1081,7 +1085,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
     for (int i = 1; i <= 6; ++i) {
         if (ss->inCheck && i > 2) break;
         if (((ss - i)->currentMove).is_ok()) {
-            auto& historyEntry = (*(ss - i)->continuationHistory)[type_of(pc)][to];
+            auto& historyEntry = (*(ss - i)->continuationHistory)[pc][to];
             if (historyEntry > 0) positiveCount++;
             int multiplier = CMHCMultipliers[positiveCount];
             historyEntry << (bonus * conthist_weights[i-1] * multiplier / 131072) + 73 * (i < 3);
@@ -1137,10 +1141,10 @@ void update_all_stats(const Position& pos,
     for (Move move : capturesSearched)
     {
         Piece mPiece = pos.moved_piece(move);
-        PieceType cPiece = type_of(pos.piece_on(move.to_sq()));
-        if (move.type_of() == EN_PASSANT) cPiece = PAWN;
+        capturedPiece = type_of(pos.piece_on(move.to_sq()));
+        if (move.type_of() == EN_PASSANT) capturedPiece = PAWN;
         
-        captureHistory[mPiece][move.to_sq()][cPiece] << -malus * 1559 / 1024;
+        captureHistory[mPiece][move.to_sq()][capturedPiece] << -malus * 1559 / 1024;
     }
 }
 
