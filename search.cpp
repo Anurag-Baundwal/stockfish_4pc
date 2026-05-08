@@ -709,8 +709,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         bonusScale -= (ss - 1)->statScore / 108;
         bonusScale += std::min(59 * depth, 454);
         bonusScale += 169 * ((ss - 1)->moveCount > 8);
-        bonusScale += 145 * (!ss->inCheck && bestValue <= ss->staticEval - 110);
-        bonusScale += 154 * (!(ss - 1)->inCheck && bestValue <= -(ss - 1)->staticEval - 73);
+        bonusScale += 145 * (!ss->inCheck && bestValue <= ss->staticEval - 68);
+        bonusScale += 154 * (!(ss - 1)->inCheck && bestValue <= -(ss - 1)->staticEval - 45);
 
         bonusScale = std::max(bonusScale, 0);
         const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale;
