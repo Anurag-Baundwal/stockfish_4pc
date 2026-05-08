@@ -69,13 +69,20 @@ using ButterflyHistory = Stats<std::int16_t, 7183, COLOR_NB, MOVE_HISTORY_SIZE>;
 // CapturePieceToHistory is addressed by a move's [moved piece][to][captured piece type]
 using CapturePieceToHistory = Stats<std::int16_t, 10692, PIECE_NB, SQUARE_NB, PIECE_TYPE_NB>;
 
-// PieceToHistory is addressed by a move's [piece type][to]
-using PieceToHistory = Stats<std::int16_t, 30000, PIECE_TYPE_NB, SQUARE_NB>;
+constexpr int DENSE_PIECE_NB = 24;
+
+// Compresses a 4PC Piece (4 colors * 6 piece types) into a 0-23 index
+inline int dense_piece(Piece pc) {
+    return (color_of(pc) * 6) + (type_of(pc) - PAWN);
+}
+
+// PieceToHistory is addressed by a move's [dense piece][to]
+using PieceToHistory = Stats<std::int16_t, 30000, DENSE_PIECE_NB, SQUARE_NB>;
 
 // ContinuationHistory is the combined history of a given pair of moves, usually
 // the current one given a previous one. The nested history table is based on
 // PieceToHistory instead of ButterflyBoards.
-using ContinuationHistory = MultiArray<PieceToHistory, PIECE_TYPE_NB, SQUARE_NB>;
+using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB>;
 
 }  // namespace Stockfish
 
