@@ -425,6 +425,22 @@ constexpr Rank relative_rank(Color c, Rank r) {
     return r; 
 }
 
+// Map the board to Red's perspective for absolute sharing
+constexpr Square relative_square(Color c, Square s) {
+    if (!is_ok(s)) return s;
+    int f = file_of(s);
+    int r = rank_of(s);
+    if (c == RED) {
+        return s;
+    } else if (c == BLUE) {
+        return make_square(File(15 - r), Rank(f));
+    } else if (c == YELLOW) {
+        return make_square(File(15 - f), Rank(15 - r));
+    } else /* GREEN */ {
+        return make_square(File(r), Rank(15 - f));
+    }
+}
+
 // ------------------------------------
 //  IO & Printing
 // ------------------------------------

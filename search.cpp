@@ -45,7 +45,7 @@ Value value_draw(size_t nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
 Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
 void  update_pv(Move* pv, Move move, const Move* childPv);
-void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
+void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus, Color us);
 void  update_quiet_histories(const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
 void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, Square prevSq, SearchedList& quietsSearched, SearchedList& capturesSearched, Depth depth, Move ttMove);
 
@@ -293,6 +293,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
     
     bool capture = pos.capture_stage(move);
     Piece pc = pos.piece_on(move.from_sq()); // Grab piece before making move
+    Color us = pos.side_to_move();
 
     // Preferable over fetch_add to avoid locking instructions
     nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -301,7 +302,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
 
     if (ss != nullptr) {
         ss->currentMove = move;
-        ss->continuationHistory = &continuationHistory[ss->inCheck][capture][type_of(pc)][move.to_sq()];
+        ss->continuationHistory = &continuationHistory[ss->inCheck][capture][type_of(pc)][relative_square(us, move.to_sq())];
     }
 }
 
@@ -435,8 +436,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 update_quiet_histories(pos, ss, *this, ttData.move, std::min(119 * depth - 74, 855));
 
             // Extra penalty for early quiet moves of the previous ply
-            if (prevSq != SQ_NONE && (ss - 1)->moveCount < 4 && !priorCapture)
-                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2014);
+            if (prevSq != SQ_NONE && (ss - 1)->moveCount < 4 && !priorCapture) {
+                Color prevUs = pos.side_to_move(); --prevUs;
+                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2014, prevUs);
+            }
         }
 
         // Partial workaround for the graph history interaction problem
@@ -540,9 +543,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                           + captureHistory[movedPiece][move.to_sq()][capturedType];
         } else {
             Color us = pos.side_to_move();
+            Square rel_to = relative_square(us, move.to_sq());
             ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
-                          + (*contHist[0])[type_of(movedPiece)][move.to_sq()]
-                          + (*contHist[1])[type_of(movedPiece)][move.to_sq()];
+                          + (*contHist[0])[type_of(movedPiece)][rel_to]
+                          + (*contHist[1])[type_of(movedPiece)][rel_to];
         }
 
         extension = 0;
@@ -606,7 +610,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
 
                 // Post LMR continuation history updates
-                update_continuation_histories(ss, movedPiece, move.to_sq(), 1426);
+                Color us = pos.side_to_move(); --us; // Back to the player who made the move
+                update_continuation_histories(ss, movedPiece, move.to_sq(), 1426, us);
             }
         } 
         // Step 11. Full-depth search when LMR is skipped
@@ -715,10 +720,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         bonusScale = std::max(bonusScale, 0);
         const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale;
 
-        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 221 / 16384);
-
         Color prevPlayer = pos.side_to_move();
         --prevPlayer; // Get the player who made the previous move
+
+        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 221 / 16384, prevPlayer);
+
         mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * 235 / 32768;
     } else if (priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior capture countermove that caused the fail low
@@ -1073,15 +1079,17 @@ void update_pv(Move* pv, Move move, const Move* childPv) {
     *pv = Move::none();
 }
 
-void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
+void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus, Color us) {
     static constexpr std::array<int, 6> conthist_weights = { 1071, 753, 329, 539, 124, 434 };
     constexpr int CMHCMultipliers[] = {96, 100, 100, 100, 115, 118, 129};
     int positiveCount = 0;
+    
+    Square rel_to = relative_square(us, to);
 
     for (int i = 1; i <= 6; ++i) {
         if (ss->inCheck && i > 2) break;
         if (((ss - i)->currentMove).is_ok()) {
-            auto& historyEntry = (*(ss - i)->continuationHistory)[type_of(pc)][to];
+            auto& historyEntry = (*(ss - i)->continuationHistory)[type_of(pc)][rel_to];
             if (historyEntry > 0) positiveCount++;
             int multiplier = CMHCMultipliers[positiveCount];
             historyEntry << (bonus * conthist_weights[i-1] * multiplier / 131072) + 73 * (i < 3);
@@ -1130,8 +1138,10 @@ void update_all_stats(const Position& pos,
 
     bool priorCapture = ((ss - 1)->currentMove).is_ok() && (((ss - 1)->currentMove).type_of() == EN_PASSANT || pos.captured_piece() != NO_PIECE);
 
-    if (prevSq != SQ_NONE && ((ss - 1)->moveCount == 1 + (ss - 1)->ttHit) && !priorCapture)
-        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 616 / 1024);
+    if (prevSq != SQ_NONE && ((ss - 1)->moveCount == 1 + (ss - 1)->ttHit) && !priorCapture) {
+        Color prevPlayer = pos.side_to_move(); --prevPlayer;
+        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 616 / 1024, prevPlayer);
+    }
 
     // Decrease stats for all non-best capture moves
     for (Move move : capturesSearched)
@@ -1149,7 +1159,7 @@ void update_quiet_histories(
 
     Color us = pos.side_to_move();
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
-    update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
+    update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024, us);
 }
 
 } // namespace
