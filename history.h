@@ -69,11 +69,11 @@ using ButterflyHistory = Stats<std::int16_t, 7183, COLOR_NB, MOVE_HISTORY_SIZE>;
 // CapturePieceToHistory is addressed by a move's [moved piece][to][captured piece type]
 using CapturePieceToHistory = Stats<std::int16_t, 10692, PIECE_NB, SQUARE_NB, PIECE_TYPE_NB>;
 
-constexpr int DENSE_PIECE_NB = 24;
+constexpr int DENSE_PIECE_NB = 12;
 
-// Compresses a 4PC Piece (4 colors * 6 piece types) into a 0-23 index
+// Compresses a 4PC Piece into a Team-based 0-11 index 
 inline int dense_piece(Piece pc) {
-    return (color_of(pc) * 6) + (type_of(pc) - PAWN);
+    return (team_of(color_of(pc)) * 6) + (type_of(pc) - PAWN);
 }
 
 // PieceToHistory is addressed by a move's [dense piece][to]
