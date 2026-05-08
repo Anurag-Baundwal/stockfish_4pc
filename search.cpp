@@ -141,7 +141,7 @@ void Search::Worker::iterative_deepening() {
     for (int i = 7; i > 0; --i) {
         (ss - i)->staticEval = VALUE_NONE;
         (ss - i)->statScore = 0;
-        (ss - i)->continuationHistory = &continuationHistory[0][0][NO_PIECE_TYPE][0];
+        (ss - i)->continuationHistory = &continuationHistory[0][0][0][0];
     }
     for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
     ss->pv = pv;
@@ -301,7 +301,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
 
     if (ss != nullptr) {
         ss->currentMove = move;
-        ss->continuationHistory = &continuationHistory[ss->inCheck][capture][type_of(pc)][move.to_sq()];
+        ss->continuationHistory = &continuationHistory[ss->inCheck][capture][dense_piece(pc)][move.to_sq()];
     }
 }
 
@@ -309,7 +309,7 @@ void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss)
     pos.do_null_move(st);
     if (ss != nullptr) {
         ss->currentMove = Move::null();
-        ss->continuationHistory = &continuationHistory[0][0][NO_PIECE_TYPE][0];
+        ss->continuationHistory = &continuationHistory[0][0][0][0];
     }
 }
 
@@ -432,11 +432,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If ttMove is quiet, update move sorting heuristics on TT hit
         if (ttData.move && ttData.value >= beta) {
             if (!ttCapture)
-                update_quiet_histories(pos, ss, *this, ttData.move, std::min(119 * depth - 74, 855));
+                update_quiet_histories(pos, ss, *this, ttData.move, std::min(119 * depth - 74, 855) * 2);
 
             // Extra penalty for early quiet moves of the previous ply
             if (prevSq != SQ_NONE && (ss - 1)->moveCount < 4 && !priorCapture)
-                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2014);
+                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2014 * 2);
         }
 
         // Partial workaround for the graph history interaction problem
@@ -541,8 +541,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         } else {
             Color us = pos.side_to_move();
             ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
-                          + (*contHist[0])[type_of(movedPiece)][move.to_sq()]
-                          + (*contHist[1])[type_of(movedPiece)][move.to_sq()];
+                          + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                          + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
         }
 
         extension = 0;
@@ -606,7 +606,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
 
                 // Post LMR continuation history updates
-                update_continuation_histories(ss, movedPiece, move.to_sq(), 1426);
+                update_continuation_histories(ss, movedPiece, move.to_sq(), 1426 * 2);
             }
         } 
         // Step 11. Full-depth search when LMR is skipped
@@ -713,7 +713,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         bonusScale += 154 * (!(ss - 1)->inCheck && bestValue <= -(ss - 1)->staticEval - 73);
 
         bonusScale = std::max(bonusScale, 0);
-        const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale;
+        const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale * 2;
 
         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 221 / 16384);
 
@@ -724,7 +724,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Bonus for prior capture countermove that caused the fail low
         PieceType capturedType = type_of(pos.captured_piece());
         if (((ss - 1)->currentMove).type_of() == EN_PASSANT) capturedType = PAWN;
-        captureHistory[pos.piece_on(prevSq)][prevSq][capturedType] << 1018;
+        captureHistory[pos.piece_on(prevSq)][prevSq][capturedType] << 1018 * 2;
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -1081,7 +1081,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
     for (int i = 1; i <= 6; ++i) {
         if (ss->inCheck && i > 2) break;
         if (((ss - i)->currentMove).is_ok()) {
-            auto& historyEntry = (*(ss - i)->continuationHistory)[type_of(pc)][to];
+            auto& historyEntry = (*(ss - i)->continuationHistory)[dense_piece(pc)][to];
             if (historyEntry > 0) positiveCount++;
             int multiplier = CMHCMultipliers[positiveCount];
             historyEntry << (bonus * conthist_weights[i-1] * multiplier / 131072) + 73 * (i < 3);
@@ -1103,10 +1103,11 @@ void update_all_stats(const Position& pos,
     Piece                  movedPiece     = pos.moved_piece(bestMove);
     PieceType              capturedPiece;
 
-    int bonus = std::min(128 * depth - 77, 1529);
+    // Multiply by 2 to account for 4PC's larger board (160 active squares vs 64)
+    int bonus = std::min(128 * depth - 77, 1529) * 2;
               // + 353 * (bestMove == ttMove) // commented out for now since it didn't seem to be adding any elo (-1.31 +- 7.51 elo after 8212 games at STC (8+0.08))
               // + (ss - 1)->statScore / 32; // commented out for now for since it dominates the main term and reduces elo. will be re-enabled once the engine searches deep enough that the main term dominates. 
-    int malus = std::min(882 * depth - 204, 2122);
+    int malus = std::min(882 * depth - 204, 2122) * 2;
 
     if (!pos.capture_stage(bestMove))
     {
