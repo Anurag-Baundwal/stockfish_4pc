@@ -142,6 +142,7 @@ class Position {
     bool upcoming_repetition(int ply) const;
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
+    Score psq_score(Color c) const;
 
     // En Passant helpers
     Square ep_square(Color c) const;
@@ -185,6 +186,9 @@ class Position {
     StateInfo* st;
     Color sideToMove;
     int gamePly;
+
+    // Incremental PSQT array
+    Score psq[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
 };
 
 // Inline implementations for speed
@@ -192,6 +196,7 @@ class Position {
 inline Color Position::side_to_move() const { return sideToMove; }
 inline Piece Position::piece_on(Square s) const { return board[s]; }
 inline bool Position::empty(Square s) const { return board[s] == NO_PIECE; }
+inline Score Position::psq_score(Color c) const { return psq[c]; }
 
 inline Bitboard Position::pieces() const { return byTypeBB[ALL_PIECES]; }
 inline Bitboard Position::pieces(PieceType pt) const { return byTypeBB[pt]; }
@@ -291,6 +296,8 @@ inline Bitboard Position::attacks_by(Color c) const {
 //  Piece Management (Low Level)
 // ----------------------------------------------------------------------------
 
+namespace PSQT { extern Score psq[PIECE_NB][SQUARE_NB]; } // Forward declaration
+
 inline void Position::put_piece(Piece pc, Square s) {
     board[s] = pc;
     byTypeBB[ALL_PIECES].set_bit(s);
@@ -299,6 +306,8 @@ inline void Position::put_piece(Piece pc, Square s) {
     
     pieceCount[pc]++;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
+    
+    psq[color_of(pc)] += PSQT::psq[pc][s]; // Update PSQT
 }
 
 inline void Position::remove_piece(Square s) {
@@ -310,6 +319,8 @@ inline void Position::remove_piece(Square s) {
     
     pieceCount[pc]--;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
+    
+    psq[color_of(pc)] -= PSQT::psq[pc][s]; // Update PSQT
 }
 
 inline void Position::move_piece(Square from, Square to) {
@@ -323,6 +334,8 @@ inline void Position::move_piece(Square from, Square to) {
     
     board[from] = NO_PIECE;
     board[to] = pc;
+    
+    psq[color_of(pc)] += PSQT::psq[pc][to] - PSQT::psq[pc][from]; // Update PSQT
 }
 
 inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {
@@ -330,6 +343,11 @@ inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable
 }
 
 inline StateInfo* Position::state() const { return st; }
+
+// Expose PSQT table and initialization just like Stockfish 11
+namespace PSQT {
+    void init();
+}
 
 }  // namespace Stockfish
 

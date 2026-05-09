@@ -17,7 +17,7 @@ namespace Stockfish {
 namespace Trace {
 
   enum Tracing { NO_TRACE, TRACE };
-  enum Term { MATERIAL, MOBILITY, TOTAL, TERM_NB };
+  enum Term { MATERIAL, PSQ, MOBILITY, TOTAL, TERM_NB };
 
   // Trace scores are stored as raw values per color
   Value scores[TERM_NB][COLOR_NB];
@@ -186,11 +186,11 @@ namespace {
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
-    // 1. Calculate material and mobility for all colors
+    // 1. Calculate material, PSQT, and mobility for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
         
-        // Calculate MG/EG material explicitly to support tapered evaluation
+        // Material Base values
         Value matMg = pos.non_pawn_material(col) + pos.count<PAWN>(col) * PawnValueMg;
         Value matEg = pos.count<KNIGHT>(col) * KnightValueEg
                     + pos.count<BISHOP>(col) * BishopValueEg
@@ -198,14 +198,21 @@ namespace {
                     + pos.count<QUEEN>(col)  * QueenValueEg
                     + pos.count<PAWN>(col)   * PawnValueEg;
 
+        // Extract pre-calculated PSQT score from the Position object
+        Value psqMg = mg_value(pos.psq_score(col));
+        Value psqEg = eg_value(pos.psq_score(col));
+
+        // Mobility values
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
-        Value colMg = matMg + mobMg;
-        Value colEg = matEg + mobEg;
+        // Combined per player
+        Value colMg = matMg + psqMg + mobMg;
+        Value colEg = matEg + psqEg + mobEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
+            Trace::add(PSQ, col, psqMg);
             Trace::add(MOBILITY, col, mobMg);
         }
 
@@ -291,6 +298,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[MATERIAL][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][GREEN]) << " |\n"
+       << "|       PSQT | " 
+       << std::setw(6) << to_cp(scores[PSQ][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PSQ][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PSQ][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PSQ][GREEN]) << " |\n"
        << "|   Mobility | " 
        << std::setw(6) << to_cp(scores[MOBILITY][RED]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "

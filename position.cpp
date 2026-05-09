@@ -1672,12 +1672,14 @@ bool Position::check_hash() const {
     Key mk_minor = 0;
     Key npk[COLOR_NB] = {0};
     Value npMat[COLOR_NB] = {VALUE_ZERO};
+    Score testPsq[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
 
     // 1. Piece locations
     for (int s = 0; s < SQUARE_NB; ++s) {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
             k ^= Zobrist::psq[pc][s];
+            testPsq[color_of(pc)] += PSQT::psq[pc][s];
 
             if (type_of(pc) == PAWN) {
                 pk ^= Zobrist::psq[pc][s];
@@ -1711,6 +1713,9 @@ bool Position::check_hash() const {
     if (mk_minor != st->minorPieceKey) { std::cerr << "Minor Piece Key mismatch!\n"; ok = false; }
     
     for (int c = 0; c < COLOR_NB; ++c) {
+        if (testPsq[c] != psq[c]) {
+            std::cerr << "PSQT mismatch for color " << c << "!\n"; ok = false; 
+        }
         if (npk[c] != st->nonPawnKey[c]) { 
             std::cerr << "Non-Pawn Key mismatch for color " << c << "!\n"; ok = false; 
         }
