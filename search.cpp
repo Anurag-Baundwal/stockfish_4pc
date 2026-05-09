@@ -35,6 +35,8 @@ using namespace Search;
 
 namespace {
 
+constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
+
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
@@ -215,7 +217,7 @@ void Search::Worker::iterative_deepening() {
 
                 // When failing high/low give some update before a re-search.
                 if (mainThread && multiPV == 1 && (bestValue <= alpha || bestValue >= beta)
-                    && nodes > 10000000)
+                    && nodes > NODES_LIMIT_OUTPUT)
                     main_manager()->pv(*this, threads, tt, rootDepth);
 
                 // In case of failing low/high increase aspiration window and re-search,
@@ -521,7 +523,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         ss->moveCount = ++moveCount;
         
-        if (rootNode && is_mainthread() && nodes > 500000)
+        if (rootNode && is_mainthread() && nodes > NODES_LIMIT_OUTPUT)
             main_manager()->updates.onIter({depth, UCIEngine::move(move), moveCount + pvIdx});
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
