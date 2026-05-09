@@ -242,6 +242,13 @@ void Search::Worker::iterative_deepening() {
                 assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
             }
 
+            // Sort the PV lines searched so far so the GUI shows them in score order
+            std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1);
+
+            if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT)) {
+                main_manager()->pv(*this, threads, tt, rootDepth);
+            }
+
             if (threads.stop) break;
         }
 
@@ -258,29 +265,16 @@ void Search::Worker::iterative_deepening() {
 
         if (!mainThread) continue;
 
-        // Provide UCI updates
-        if (!threads.stop || nodes > 10000000)
-            main_manager()->pv(*this, threads, tt, rootDepth);
-
         // Do we have time for the next iteration? Can we stop searching now?
-        if (!threads.stop && !mainThread->stopOnPonderhit) {
+        if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit) {
             auto elapsedTime = elapsed();
+            double totalTime = mainThread->tm.optimum(); 
 
-            if (limits.use_time_management()) {
-                double totalTime = mainThread->tm.optimum(); 
-
-                if (elapsedTime > std::min(totalTime, (double)mainThread->tm.maximum())) {
-                    if (mainThread->ponder) mainThread->stopOnPonderhit = true;
-                    else threads.stop = true;
-                } else {
-                    threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.50;
-                }
-            } else if (limits.movetime && elapsedTime >= limits.movetime) {
+            if (elapsedTime > std::min(totalTime, (double)mainThread->tm.maximum())) {
                 if (mainThread->ponder) mainThread->stopOnPonderhit = true;
                 else threads.stop = true;
-            } else if (limits.nodes && threads.nodes_searched() >= limits.nodes) {
-                if (mainThread->ponder) mainThread->stopOnPonderhit = true;
-                else threads.stop = true;
+            } else {
+                threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.50;
             }
         }
     }
