@@ -497,9 +497,15 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     improving |= ss->staticEval >= beta;
 
     // Step 7.5. Internal iterative reductions
-    // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
-    if (!ss->followPV && !allNode && depth >= 6 && !ttData.move && priorReduction <= 3)
-        depth--;
+    // At sufficient depth, reduce depth for nodes without a TTMove.
+    if (!ss->followPV && !ttData.move && depth >= 7)
+    {
+        // Calculate reduction based on node type and previous search history
+        int r = 3 - (PvNode ? 2 : (cutNode ? -1 : (priorReduction >= 3 ? 1 : 0)));
+        
+        // Ensure we don't reduce depth below 0
+        depth = std::max(0, depth - r);
+    }
 
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
