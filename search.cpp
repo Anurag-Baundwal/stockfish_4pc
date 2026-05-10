@@ -340,7 +340,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     Move  move, bestMove;
     Depth extension, newDepth;
     Value bestValue, value, eval;
-    bool  givesCheck, capture, improving, ttCapture;
+    bool  givesCheck, capture, improving, ttCapture, opponentWorsening;
     int   priorReduction;
     Piece movedPiece;
 
@@ -355,6 +355,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ss->statScore = 0;
     bestValue     = -VALUE_INFINITE;
     bestMove      = Move::none();
+
+    ss->followPV = rootNode 
+                || ((ss - 1)->followPV && static_cast<size_t>(ss->ply - 1) < lastIterationPV.size() 
+                    && (ss - 1)->currentMove == lastIterationPV[ss->ply - 1]);
 
     priorReduction = (ss - 1)->reduction;
     (ss - 1)->reduction = 0;
@@ -418,6 +422,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     }
 
     improving = ss->staticEval > (ss - 2)->staticEval;
+    opponentWorsening = ss->staticEval > -(ss - 1)->staticEval;
+
+    // Hindsight adjustment of reductions based on static evaluation difference.
+    if (priorReduction >= 3 && !opponentWorsening)
+        depth++;
+    if (priorReduction >= 2 && depth >= 2 && ss->staticEval + (ss - 1)->staticEval > 195)
+        depth--;
 
     // At non-PV nodes we check for an early TT cutoff
     if (!PvNode && !ss->excludedMove && ttData.depth > depth - (ttData.value <= beta)
@@ -491,6 +502,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     }
 
     improving |= ss->staticEval >= beta;
+
+    // // Step 7.5. Internal iterative reductions (Commented out for now because strength tests don't show a clear elo gain)
+    // // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
+    // if (!ss->followPV && !allNode && depth >= 6 && !ttData.move && priorReduction <= 3)
+    //     depth--;
 
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
