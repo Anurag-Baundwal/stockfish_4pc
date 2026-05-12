@@ -22,7 +22,7 @@
 namespace Stockfish {
 
 constexpr int MOVE_HISTORY_SIZE        = 65536;
-constexpr int LOW_PLY_HISTORY_SIZE     = 5;
+constexpr int LOW_PLY_HISTORY_SIZE     = 10;
 
 // StatsEntry is the container of various numerical statistics. We use a class
 // instead of a naked value to directly call history update operator<<() on
