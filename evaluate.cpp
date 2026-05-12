@@ -17,7 +17,7 @@ namespace Stockfish {
 namespace Trace {
 
   enum Tracing { NO_TRACE, TRACE };
-  enum Term { MATERIAL, MOBILITY, TOTAL, TERM_NB };
+  enum Term { MATERIAL, MOBILITY, PAWN_ADV, TOTAL, TERM_NB };
 
   // Trace scores are stored as raw values per color
   Value scores[TERM_NB][COLOR_NB];
@@ -55,6 +55,24 @@ namespace {
       S( 60,113), S( 66,120), S( 67,123), S( 70,126), S( 71,133), S( 73,136),
       S( 79,140), S( 88,143), S( 88,148), S( 99,166), S(102,170), S(102,175),
       S(106,184), S(109,191), S(113,206), S(116,212) }
+  };
+
+  // PawnAdvancementBonus[relative_rank] contains bonuses for pawn advancement.
+  // In 4PC, pawns start at relative rank 1 and promote at relative rank 10.
+  // This acts as a simplified 1D Piece-Square Table to encourage pushing pawns.
+  constexpr Score PawnAdvancementBonus[16] = {
+      S(  0,   0), // 0
+      S(  0,   0), // 1 (Start rank)
+      S(  3, -10), // 2
+      S( 12,  -5), // 3
+      S( 25,   0), // 4
+      S( 35,   5), // 5
+      S( 25,  10), // 6
+      S( 15,  20), // 7
+      S(  5,  30), // 8
+      S( -5,  40), // 9 (1 step from promotion)
+      S(  0,   0), // 10
+      S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0)
   };
 
   inline Score mobility_bonus(PieceType pt, int mob) {
@@ -104,6 +122,7 @@ namespace {
   Value Evaluation<T>::value() {
 
     Score mobility[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
+    Score pawnAdv[COLOR_NB]  = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
 
     // Initialize mobility area bitboards for all colors
@@ -176,6 +195,19 @@ namespace {
             
             mobility[us] += mobility_bonus(QUEEN, popcount(b & mobilityArea[us]));
         }
+
+        // Pawns (Advancement)
+        Bitboard pawns = pos.pieces(us, PAWN);
+        while (pawns) {
+            Square s = pop_lsb(pawns);
+            int rr = relative_rank(us, s);
+            
+            pawnAdv[us] += PawnAdvancementBonus[rr];
+
+            // Penalty if the pawn's path is blocked by any piece
+            if (pos.pieces() & (s + pawn_push(us)))
+                pawnAdv[us] -= make_score(16, 12); 
+        }
     }
 
     Value teamMg = VALUE_ZERO;
@@ -200,13 +232,16 @@ namespace {
 
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
+        Value advMg = mg_value(pawnAdv[col]);
+        Value advEg = eg_value(pawnAdv[col]);
 
-        Value colMg = matMg + mobMg;
-        Value colEg = matEg + mobEg;
+        Value colMg = matMg + mobMg + advMg;
+        Value colEg = matEg + mobEg + advEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
             Trace::add(MOBILITY, col, mobMg);
+            Trace::add(PAWN_ADV, col, advMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -296,6 +331,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][GREEN]) << " |\n"
+       << "|   Pawn Adv | " 
+       << std::setw(6) << to_cp(scores[PAWN_ADV][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_ADV][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_ADV][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_ADV][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
