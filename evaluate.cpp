@@ -61,18 +61,18 @@ namespace {
   // In 4PC, pawns start at relative rank 1 and promote at relative rank 10.
   // This acts as a simplified 1D Piece-Square Table to encourage pushing pawns.
   constexpr Score PawnAdvancementBonus[16] = {
-      S(  0,   0), // 0
-      S(  0,   0), // 1 (Start rank)
-      S(  3, -10), // 2
-      S( 12,  -5), // 3
-      S( 25,   0), // 4
-      S( 35,   5), // 5
-      S( 25,  10), // 6
-      S( 15,  20), // 7
-      S(  5,  30), // 8
-      S( -5,  40), // 9 (1 step from promotion)
-      S(  0,   0), // 10
-      S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0)
+      S( 0,  0), // 0
+      S( 0,  0), // 1 (Start rank)
+      S( 1,  1), // 2
+      S( 2,  2), // 3
+      S( 3,  5), // 4
+      S( 5,  8), // 5
+      S( 7, 10), // 6
+      S(12, 20), // 7
+      S(17, 30), // 8
+      S(30, 40),// 9 (1 step from promotion)
+      S( 0,  0), // 10
+      S( 0,  0), S( 0,  0), S( 0,  0), S( 0,  0), S( 0,  0)
   };
 
   inline Score mobility_bonus(PieceType pt, int mob) {
