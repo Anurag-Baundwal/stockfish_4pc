@@ -201,12 +201,7 @@ namespace {
         while (pawns) {
             Square s = pop_lsb(pawns);
             int rr = relative_rank(us, s);
-            
             pawnAdv[us] += PawnAdvancementBonus[rr];
-
-            // Penalty if the pawn's path is blocked by any piece
-            if (pos.pieces() & (s + pawn_push(us)))
-                pawnAdv[us] -= make_score(16, 12); 
         }
     }
 
