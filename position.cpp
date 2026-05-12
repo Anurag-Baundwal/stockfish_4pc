@@ -239,7 +239,7 @@ void Position::init() {
 // Board pieces follow.
 
 Position& Position::set(const std::string& fenStr, StateInfo* si) {
-    // Reset position
+    // Reset position. std::memset correctly initializes psq to SCORE_ZERO (0)
     std::memset(static_cast<void*>(this), 0, sizeof(Position));
     std::memset(static_cast<void*>(si), 0, sizeof(StateInfo));
     st = si;
@@ -1672,12 +1672,14 @@ bool Position::check_hash() const {
     Key mk_minor = 0;
     Key npk[COLOR_NB] = {0};
     Value npMat[COLOR_NB] = {VALUE_ZERO};
+    Score testPsq = SCORE_ZERO;
 
     // 1. Piece locations
     for (int s = 0; s < SQUARE_NB; ++s) {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
             k ^= Zobrist::psq[pc][s];
+            testPsq += PSQT::psq[pc][s];
 
             if (type_of(pc) == PAWN) {
                 pk ^= Zobrist::psq[pc][s];
@@ -1706,6 +1708,7 @@ bool Position::check_hash() const {
     // 3. Verification & Error Logging
     bool ok = true;
     if (k != st->key) { std::cerr << "Main Key mismatch! Current: " << std::hex << st->key << " Calculated: " << k << std::dec << "\n"; ok = false; }
+    if (testPsq != psq) { std::cerr << "PSQT mismatch!\n"; ok = false; }
     if (pk != st->pawnKey) { std::cerr << "Pawn Key mismatch!\n"; ok = false; }
     if (mk != st->materialKey) { std::cerr << "Material Key mismatch!\n"; ok = false; }
     if (mk_minor != st->minorPieceKey) { std::cerr << "Minor Piece Key mismatch!\n"; ok = false; }

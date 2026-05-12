@@ -174,29 +174,27 @@ constexpr Value BishopValueMg = 825,   BishopValueEg = 915;
 constexpr Value RookValueMg   = 1276,  RookValueEg   = 1380;
 constexpr Value QueenValueMg  = 2538,  QueenValueEg  = 2682;
 
-// Score enum enforces type safety when dealing with MiddleGame/EndGame pairs packed into an int
-enum Score : int { SCORE_ZERO };
+// Score enum enforces type safety when dealing with MiddleGame/EndGame pairs packed into an int64_t
+enum Score : int64_t { SCORE_ZERO = 0 };
 
 constexpr Score make_score(int mg, int eg) {
-  return Score((int)((unsigned int)eg << 16) + mg);
+  return Score((int64_t)((uint64_t)eg << 32) + (int64_t)mg);
 }
 
 inline Value eg_value(Score s) {
-  union { uint16_t u; int16_t s; } eg = { uint16_t(unsigned(s + 0x8000) >> 16) };
-  return Value(eg.s);
+  return Value((int64_t(s) + 0x80000000LL) >> 32);
 }
 
 inline Value mg_value(Score s) {
-  union { uint16_t u; int16_t s; } mg = { uint16_t(unsigned(s)) };
-  return Value(mg.s);
+  return Value(int32_t(uint32_t(uint64_t(s))));
 }
 
-constexpr Score operator+(Score s1, Score s2) { return Score(int(s1) + int(s2)); }
-constexpr Score operator-(Score s1, Score s2) { return Score(int(s1) - int(s2)); }
-constexpr Score operator*(int i, Score s) { return Score(i * int(s)); }
-constexpr Score operator*(Score s, int i) { return Score(int(s) * i); }
-constexpr Score operator/(Score s, int i) { return Score(int(s) / i); }
-constexpr Score operator-(Score s) { return Score(-int(s)); }
+constexpr Score operator+(Score s1, Score s2) { return Score(int64_t(s1) + int64_t(s2)); }
+constexpr Score operator-(Score s1, Score s2) { return Score(int64_t(s1) - int64_t(s2)); }
+constexpr Score operator*(int i, Score s) { return Score(i * int64_t(s)); }
+constexpr Score operator*(Score s, int i) { return Score(int64_t(s) * i); }
+constexpr Score operator/(Score s, int i) { return Score(int64_t(s) / i); }
+constexpr Score operator-(Score s) { return Score(-int64_t(s)); }
 inline Score& operator+=(Score& s1, Score s2) { return s1 = s1 + s2; }
 inline Score& operator-=(Score& s1, Score s2) { return s1 = s1 - s2; }
 
@@ -229,6 +227,17 @@ constexpr Value PieceValue[PIECE_NB] = {
     VALUE_ZERO, PawnValueMg, KnightValueMg, BishopValueMg, RookValueMg, QueenValueMg, VALUE_ZERO, VALUE_ZERO,
     // Green (Indices 24-31)
     VALUE_ZERO, PawnValueMg, KnightValueMg, BishopValueMg, RookValueMg, QueenValueMg, VALUE_ZERO, VALUE_ZERO
+};
+
+constexpr Value PieceValueEg[PIECE_NB] = {
+    // Red (Indices 0-7)
+    VALUE_ZERO, PawnValueEg, KnightValueEg, BishopValueEg, RookValueEg, QueenValueEg, VALUE_ZERO, VALUE_ZERO,
+    // Blue (Indices 8-15)
+    VALUE_ZERO, PawnValueEg, KnightValueEg, BishopValueEg, RookValueEg, QueenValueEg, VALUE_ZERO, VALUE_ZERO,
+    // Yellow (Indices 16-23)
+    VALUE_ZERO, PawnValueEg, KnightValueEg, BishopValueEg, RookValueEg, QueenValueEg, VALUE_ZERO, VALUE_ZERO,
+    // Green (Indices 24-31)
+    VALUE_ZERO, PawnValueEg, KnightValueEg, BishopValueEg, RookValueEg, QueenValueEg, VALUE_ZERO, VALUE_ZERO
 };
 
 // ------------------------------------

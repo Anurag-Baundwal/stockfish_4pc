@@ -19,11 +19,16 @@ namespace Trace {
   enum Tracing { NO_TRACE, TRACE };
   enum Term { MATERIAL, MOBILITY, TOTAL, TERM_NB };
 
-  // Trace scores are stored as raw values per color
+  // Trace scores are stored per color and per team
   Value scores[TERM_NB][COLOR_NB];
+  Value team_scores[TERM_NB];
 
   static void add(int idx, Color c, Value s) {
       scores[idx][c] = s;
+  }
+
+  static void add_team(int idx, Value s) {
+      team_scores[idx] = s;
   }
 
   static double to_cp(Value v) { 
@@ -178,46 +183,35 @@ namespace {
         }
     }
 
-    Value teamMg = VALUE_ZERO;
-    Value teamEg = VALUE_ZERO;
-    Value enemyMg = VALUE_ZERO;
-    Value enemyEg = VALUE_ZERO;
+    // The piece-square score is incrementally updated within the Position class.
+    // It combines both the base material and piece-square table bonuses, evaluated
+    // from the perspective of the primary team (Red/Yellow).
+    Score psq = pos.psq_score();
+    Value team1Mg = mg_value(psq);
+    Value team1Eg = eg_value(psq);
 
-    Color stm = pos.side_to_move();
-    Team usTeam = team_of(stm);
+    if constexpr (T) {
+        Trace::add_team(MATERIAL, team1Mg);
+    }
 
-    // 1. Calculate material and mobility for all colors
+    // 1. Calculate mobility for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
         
-        // Calculate MG/EG material explicitly to support tapered evaluation
-        Value matMg = pos.non_pawn_material(col) + pos.count<PAWN>(col) * PawnValueMg;
-        Value matEg = pos.count<KNIGHT>(col) * KnightValueEg
-                    + pos.count<BISHOP>(col) * BishopValueEg
-                    + pos.count<ROOK>(col)   * RookValueEg
-                    + pos.count<QUEEN>(col)  * QueenValueEg
-                    + pos.count<PAWN>(col)   * PawnValueEg;
-
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
-        Value colMg = matMg + mobMg;
-        Value colEg = matEg + mobEg;
-
         if constexpr (T) {
-            Trace::add(MATERIAL, col, matMg);
             Trace::add(MOBILITY, col, mobMg);
         }
 
-        // Add to the score if it belongs to our team, otherwise subtract
-        // We use pure 32-bit Value additions instead of `Score` additions here to prevent 
-        // 4PC's massive team material sums from overflowing the packed 16-bit integers
-        if (team_of(col) == usTeam) {
-            teamMg += colMg;
-            teamEg += colEg;
+        // Apply mobility score to the total team evaluation
+        if (team_of(col) == TEAM_RED_YELLOW) {
+            team1Mg += mobMg;
+            team1Eg += mobEg;
         } else {
-            enemyMg += colMg;
-            enemyEg += colEg;
+            team1Mg -= mobMg;
+            team1Eg -= mobEg;
         }
     }
 
@@ -232,15 +226,21 @@ namespace {
               : totalNonPawnMat <= EndgameLimit ? 0
               : ((totalNonPawnMat - EndgameLimit) * 128) / (MidgameLimit - EndgameLimit);
 
-    Value totalMg = teamMg - enemyMg;
-    Value totalEg = teamEg - enemyEg;
-    Value v = (totalMg * phase + totalEg * (128 - phase)) / 128;
+    Value v = (team1Mg * phase + team1Eg * (128 - phase)) / 128;
+
+    Color stm = pos.side_to_move();
+    Team usTeam = team_of(stm);
+
+    // If we're evaluating from Team 2's turn, mirror the result
+    if (usTeam == TEAM_BLUE_GREEN) {
+        v = -v;
+    }
 
     // 3. Add tempo bonus for the side to move
     v += Eval::Tempo;
 
     if constexpr (T) {
-        Trace::add(TOTAL, stm, v);
+        Trace::add_team(TOTAL, v);
     }
 
     // 4. Guarantee evaluation stays within the non-mate bounds
@@ -258,7 +258,7 @@ namespace Eval {
 /// evaluation of the position from the point of view of the side to move.
 
 Value evaluate(const Position& pos) {
-    // static evaluation is generatlly not called when in check.
+    // static evaluation is generally not called when in check.
     assert(!pos.checkers());
 
     return Evaluation<NO_TRACE>(pos).value();
@@ -275,6 +275,7 @@ std::string trace(const Position& pos) {
         return "Final evaluation: none (in check)";
 
     std::memset(scores, 0, sizeof(scores));
+    std::memset(team_scores, 0, sizeof(team_scores));
 
     // Side to move point of view
     Value v = Evaluation<TRACE>(pos).value();
@@ -282,21 +283,21 @@ std::string trace(const Position& pos) {
     std::stringstream ss;
     ss << std::showpoint << std::noshowpos << std::fixed << std::setprecision(2);
 
+    // Material is tracked incrementally as a net team advantage,
+    // so we display it solely in the team difference column.
     ss << " Contributing terms for the evaluation:\n"
-       << "+------------+--------+--------+--------+--------+\n"
-       << "|    Term    |   Red  |  Blue  | Yellow |  Green |\n"
-       << "+------------+--------+--------+--------+--------+\n"
-       << "|   Material | " 
-       << std::setw(6) << to_cp(scores[MATERIAL][RED]) << " | "
-       << std::setw(6) << to_cp(scores[MATERIAL][BLUE]) << " | "
-       << std::setw(6) << to_cp(scores[MATERIAL][YELLOW]) << " | "
-       << std::setw(6) << to_cp(scores[MATERIAL][GREEN]) << " |\n"
+       << "+------------+--------+--------+--------+--------+---------+\n"
+       << "|    Term    |   Red  |  Blue  | Yellow |  Green | RY - BG |\n"
+       << "+------------+--------+--------+--------+--------+---------+\n"
+       << "|   Material |   ---- |   ---- |   ---- |   ---- | "
+       << std::setw(7) << to_cp(team_scores[MATERIAL]) << " |\n"
        << "|   Mobility | " 
        << std::setw(6) << to_cp(scores[MOBILITY][RED]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][YELLOW]) << " | "
-       << std::setw(6) << to_cp(scores[MOBILITY][GREEN]) << " |\n"
-       << "+------------+--------+--------+--------+--------+\n";
+       << std::setw(6) << to_cp(scores[MOBILITY][GREEN]) << " | "
+       << std::setw(7) << to_cp(scores[MOBILITY][RED] + scores[MOBILITY][YELLOW] - scores[MOBILITY][BLUE] - scores[MOBILITY][GREEN]) << " |\n"
+       << "+------------+--------+--------+--------+--------+---------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
     
