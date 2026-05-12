@@ -44,8 +44,10 @@ class MovePicker {
                Move ttm, 
                Depth d,
                const ButterflyHistory* mh,
+               const LowPlyHistory* lph,
                const CapturePieceToHistory* cph,
-               const PieceToHistory** ch);
+               const PieceToHistory** ch,
+               int pl);
 
     Move next_move();
     void skip_quiet_moves();
@@ -62,6 +64,7 @@ class MovePicker {
 
     const Position& pos;
     const ButterflyHistory* mainHistory;
+    const LowPlyHistory* lowPlyHistory;
     const CapturePieceToHistory* captureHistory;
     const PieceToHistory** continuationHistory;
     
@@ -69,6 +72,7 @@ class MovePicker {
     ExtMove *       cur, *endCur, *endBadCaptures, *endCaptures, *endGenerated;
     int             stage;
     Depth           depth;
+    int             ply;
     bool            skipQuiets = false;
     ExtMove         moves[MAX_MOVES];
 };

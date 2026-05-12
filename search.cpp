@@ -112,6 +112,7 @@ Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager>
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(0);
+    lowPlyHistory.fill(98);
     captureHistory.fill(-678);
 
     if (is_mainthread()) {
@@ -216,6 +217,7 @@ void Search::Worker::iterative_deepening() {
     */
 
     // Age the main history
+    lowPlyHistory.fill(98);
     for (int c = 0; c < COLOR_NB; ++c)
         for (int i = 0; i < MOVE_HISTORY_SIZE; i++)
             mainHistory[Color(c)][i] = mainHistory[Color(c)][i] * 820 / 1024;
@@ -591,7 +593,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
     // Prepare to search the moves
-    MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist);
+    MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist, ss->ply);
 
     value = bestValue;
     int moveCount = 0;
@@ -978,7 +980,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     const PieceToHistory* contHist[] = {(ss - 1)->continuationHistory};
 
     // Initialize a MovePicker object for the current position
-    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
+    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, nullptr, &captureHistory, contHist, ss->ply);
 
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
@@ -1271,6 +1273,10 @@ void update_quiet_histories(
 
     Color us = pos.side_to_move();
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
+    
+    if (ss->ply < LOW_PLY_HISTORY_SIZE)
+        workerThread.lowPlyHistory[ss->ply][move.raw() & 0xFFFF] << bonus * 682 / 1024;
+
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
 }
 
