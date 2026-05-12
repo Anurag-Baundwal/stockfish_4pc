@@ -142,6 +142,7 @@ class Position {
     bool upcoming_repetition(int ply) const;
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
+    Score psq_score() const;
 
     // En Passant helpers
     Square ep_square(Color c) const;
@@ -185,6 +186,8 @@ class Position {
     StateInfo* st;
     Color sideToMove;
     int gamePly;
+
+    Score psq = SCORE_ZERO;
 };
 
 // Inline implementations for speed
@@ -235,6 +238,7 @@ inline int Position::rule50_count() const { return st->rule50; }
 inline Key Position::minor_piece_key() const { return st->minorPieceKey; }
 inline Key Position::non_pawn_key(Color c) const { return st->nonPawnKey[c]; }
 inline Value Position::non_pawn_material(Color c) const { return st->nonPawnMaterial[c]; }
+inline Score Position::psq_score() const { return psq; }
 inline Value Position::non_pawn_material() const {
     return st->nonPawnMaterial[RED] + st->nonPawnMaterial[BLUE] + 
            st->nonPawnMaterial[YELLOW] + st->nonPawnMaterial[GREEN];
@@ -291,6 +295,11 @@ inline Bitboard Position::attacks_by(Color c) const {
 //  Piece Management (Low Level)
 // ----------------------------------------------------------------------------
 
+namespace PSQT {
+    extern Score psq[PIECE_NB][SQUARE_NB];
+    void init();
+}
+
 inline void Position::put_piece(Piece pc, Square s) {
     board[s] = pc;
     byTypeBB[ALL_PIECES].set_bit(s);
@@ -299,6 +308,8 @@ inline void Position::put_piece(Piece pc, Square s) {
     
     pieceCount[pc]++;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
+
+    psq += PSQT::psq[pc][s];
 }
 
 inline void Position::remove_piece(Square s) {
@@ -310,6 +321,8 @@ inline void Position::remove_piece(Square s) {
     
     pieceCount[pc]--;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
+
+    psq -= PSQT::psq[pc][s];
 }
 
 inline void Position::move_piece(Square from, Square to) {
@@ -323,6 +336,8 @@ inline void Position::move_piece(Square from, Square to) {
     
     board[from] = NO_PIECE;
     board[to] = pc;
+
+    psq += PSQT::psq[pc][to] - PSQT::psq[pc][from];
 }
 
 inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {

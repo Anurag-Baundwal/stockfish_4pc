@@ -21,6 +21,7 @@ int main(int argc, char* argv[]) {
     std::cout << "Stockfish 4PC" << std::endl;
 
     Bitboards::init();
+    PSQT::init();
     Position::init();
 
     auto uci = std::make_unique<UCIEngine>(argc, argv);

@@ -10,7 +10,7 @@ LDFLAGS += -static -static-libgcc -static-libstdc++ -lpthread
 LDFLAGS += -Wl,--stack,4194304
 endif
 
-SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp
+SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp psqt.cpp search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp
 TARGET = stockfish_4pc.exe
 
 all:

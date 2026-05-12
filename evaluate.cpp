@@ -178,46 +178,41 @@ namespace {
         }
     }
 
-    Value teamMg = VALUE_ZERO;
-    Value teamEg = VALUE_ZERO;
-    Value enemyMg = VALUE_ZERO;
-    Value enemyEg = VALUE_ZERO;
+    Score psq = pos.psq_score();
+    Value team1Mg = mg_value(psq);
+    Value team1Eg = eg_value(psq);
 
-    Color stm = pos.side_to_move();
-    Team usTeam = team_of(stm);
-
-    // 1. Calculate material and mobility for all colors
+    // 1. Calculate mobility for all colors (and material+PST for tracing if enabled)
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
         
-        // Calculate MG/EG material explicitly to support tapered evaluation
-        Value matMg = pos.non_pawn_material(col) + pos.count<PAWN>(col) * PawnValueMg;
-        Value matEg = pos.count<KNIGHT>(col) * KnightValueEg
-                    + pos.count<BISHOP>(col) * BishopValueEg
-                    + pos.count<ROOK>(col)   * RookValueEg
-                    + pos.count<QUEEN>(col)  * QueenValueEg
-                    + pos.count<PAWN>(col)   * PawnValueEg;
-
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
-        Value colMg = matMg + mobMg;
-        Value colEg = matEg + mobEg;
-
         if constexpr (T) {
-            Trace::add(MATERIAL, col, matMg);
+            // Calculate full color advantage (Material + PSQT) for trace view
+            Value psqtMg = 0;
+            Bitboard pieces = pos.pieces(col);
+            while (pieces) {
+                Square s = pop_lsb(pieces);
+                Piece pc = pos.piece_on(s);
+                psqtMg += mg_value(PSQT::psq[pc][s]);
+            }
+            
+            int sign = (team_of(col) == TEAM_RED_YELLOW) ? 1 : -1;
+            psqtMg *= sign; // Neutralize internal sign to print raw team value
+
+            Trace::add(MATERIAL, col, psqtMg);
             Trace::add(MOBILITY, col, mobMg);
         }
 
-        // Add to the score if it belongs to our team, otherwise subtract
-        // We use pure 32-bit Value additions instead of `Score` additions here to prevent 
-        // 4PC's massive team material sums from overflowing the packed 16-bit integers
-        if (team_of(col) == usTeam) {
-            teamMg += colMg;
-            teamEg += colEg;
+        // Apply mobility score using pure additions/subtractions to the team sums
+        if (team_of(col) == TEAM_RED_YELLOW) {
+            team1Mg += mobMg;
+            team1Eg += mobEg;
         } else {
-            enemyMg += colMg;
-            enemyEg += colEg;
+            team1Mg -= mobMg;
+            team1Eg -= mobEg;
         }
     }
 
@@ -232,9 +227,15 @@ namespace {
               : totalNonPawnMat <= EndgameLimit ? 0
               : ((totalNonPawnMat - EndgameLimit) * 128) / (MidgameLimit - EndgameLimit);
 
-    Value totalMg = teamMg - enemyMg;
-    Value totalEg = teamEg - enemyEg;
-    Value v = (totalMg * phase + totalEg * (128 - phase)) / 128;
+    Value v = (team1Mg * phase + team1Eg * (128 - phase)) / 128;
+
+    Color stm = pos.side_to_move();
+    Team usTeam = team_of(stm);
+
+    // If we're evaluating from Team 2's turn, mirror the result
+    if (usTeam == TEAM_BLUE_GREEN) {
+        v = -v;
+    }
 
     // 3. Add tempo bonus for the side to move
     v += Eval::Tempo;
