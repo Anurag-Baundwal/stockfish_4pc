@@ -382,39 +382,15 @@ struct FastUint256 {
     carry = _addcarry_u64(carry, limbs[2], other.limbs[2], &result.limbs[2]);
     _addcarry_u64(carry, limbs[3], other.limbs[3], &result.limbs[3]);
     // Overflow carry is discarded in standard 256-bit addition
-#elif FASTUINT_HAS_GCC_CLANG_INTRINSICS &&                                              \
+#elif FASTUINT_HAS_GCC_CLANG_INTRINSICS && \
     defined(__x86_64__) // Intrinsics typically require x86_64
-    unsigned long long carry_in = 0;
-    unsigned long long carry_out = 0;
-    // Note: __builtin_addcll might not be universally available or might be
-    // under adcx/adox flags Using __builtin_add_overflow is often more portable
-    // within GCC/Clang
-    bool overflow = false;
-    uint64_t carry = 0;
-    result.limbs[0] = limbs[0] + other.limbs[0];
-    overflow =
-        __builtin_add_overflow(limbs[0], other.limbs[0], &result.limbs[0]);
-    carry = overflow;
-    overflow =
-        __builtin_add_overflow(limbs[1], other.limbs[1], &result.limbs[1]);
-    overflow = __builtin_add_overflow(result.limbs[1], carry, &result.limbs[1]);
-    carry = overflow +
-            (limbs[1] + other.limbs[1] < limbs[1]); // Simplified carry check
-    // Let's stick to the addcll style if possible, otherwise use uint128 or
-    // portable
-#if defined(__ADX__)    // Check if ADX instructions are expected (implies
-                        // addc/subc)
-    result.limbs[0] =
-        __builtin_addcll(limbs[0], other.limbs[0], carry_in, &carry_out);
-    carry_in = carry_out;
-    result.limbs[1] =
-        __builtin_addcll(limbs[1], other.limbs[1], carry_in, &carry_out);
-    carry_in = carry_out;
-    result.limbs[2] =
-        __builtin_addcll(limbs[2], other.limbs[2], carry_in, &carry_out);
-    carry_in = carry_out;
-    result.limbs[3] =
-        __builtin_addcll(limbs[3], other.limbs[3], carry_in, &carry_out);
+
+#if defined(__ADX__)
+    unsigned char c = 0;
+    c = _addcarry_u64(c, limbs[0], other.limbs[0], (unsigned long long*)&result.limbs[0]);
+    c = _addcarry_u64(c, limbs[1], other.limbs[1], (unsigned long long*)&result.limbs[1]);
+    c = _addcarry_u64(c, limbs[2], other.limbs[2], (unsigned long long*)&result.limbs[2]);
+    _addcarry_u64(c, limbs[3], other.limbs[3], (unsigned long long*)&result.limbs[3]);
 #elif FASTUINT_HAS_UINT128       // Fallback to uint128 if intrinsics aren't ideal
     uint128_t sum = 0;
     sum = (uint128_t)limbs[0] + other.limbs[0];
@@ -474,22 +450,15 @@ struct FastUint256 {
     borrow = _subborrow_u64(borrow, limbs[2], other.limbs[2], &result.limbs[2]);
     _subborrow_u64(borrow, limbs[3], other.limbs[3], &result.limbs[3]);
     // Underflow borrow is discarded
-#elif FASTUINT_HAS_GCC_CLANG_INTRINSICS && defined(__x86_64__)
-    unsigned long long borrow_in = 0;
-    unsigned long long borrow_out = 0;
-#if defined(__ADX__) // Check if ADX instructions are expected (implies
-                     // addc/subc)
-    result.limbs[0] =
-        __builtin_subcll(limbs[0], other.limbs[0], borrow_in, &borrow_out);
-    borrow_in = borrow_out;
-    result.limbs[1] =
-        __builtin_subcll(limbs[1], other.limbs[1], borrow_in, &borrow_out);
-    borrow_in = borrow_out;
-    result.limbs[2] =
-        __builtin_subcll(limbs[2], other.limbs[2], borrow_in, &borrow_out);
-    borrow_in = borrow_out;
-    result.limbs[3] =
-        __builtin_subcll(limbs[3], other.limbs[3], borrow_in, &borrow_out);
+#elif FASTUINT_HAS_GCC_CLANG_INTRINSICS && \
+    defined(__x86_64__) // Intrinsics typically require x86_64
+
+#if defined(__ADX__)
+    unsigned char b = 0;
+    b = _subborrow_u64(b, limbs[0], other.limbs[0], (unsigned long long*)&result.limbs[0]);
+    b = _subborrow_u64(b, limbs[1], other.limbs[1], (unsigned long long*)&result.limbs[1]);
+    b = _subborrow_u64(b, limbs[2], other.limbs[2], (unsigned long long*)&result.limbs[2]);
+    _subborrow_u64(b, limbs[3], other.limbs[3], (unsigned long long*)&result.limbs[3]);
 #elif FASTUINT_HAS_UINT128    // Fallback to uint128 (less direct for subtraction) or
                      // portable
     // Portable fallback simulation is better here than forcing uint128
