@@ -57,6 +57,10 @@ namespace {
       S(106,184), S(109,191), S(113,206), S(116,212) }
   };
 
+  // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file 
+  // (no pawn of our color) or an open file (no pawns at all).
+  constexpr Score RookOnFile[] = { S(21, 4), S(47, 25) };
+
   inline Score mobility_bonus(PieceType pt, int mob) {
       // Cap the mobility to the maximum limit of the bonus table
       const int max_idx[] = {8, 13, 14, 27};
@@ -164,6 +168,20 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
+
+            // Rook on open or semi-open file bonus
+            // In 4PC, Red/Yellow files are vertical, Blue/Green are horizontal.
+            Bitboard fileBB = (us == RED || us == YELLOW) 
+                            ? (RayAttacks[s][D_N] | RayAttacks[s][D_S])
+                            : (RayAttacks[s][D_E] | RayAttacks[s][D_W]);
+
+            // Semi-open: Rook's own color has no pawns on this line. 
+            // We ignore the teammate here so the bonus triggers even if the partner is blocked.
+            if ((pos.pieces(us, PAWN) & fileBB).is_zero()) {
+                // Open: Absolutely no pawns of any color on this line.
+                bool open = (pos.pieces(PAWN) & fileBB).is_zero();
+                mobility[us] += RookOnFile[open];
+            }
         }
 
         // Queens
