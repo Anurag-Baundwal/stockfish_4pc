@@ -59,7 +59,7 @@ namespace {
 
   // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file 
   // (no pawn of our color) or an open file (no pawns at all).
-  constexpr Score RookOnFile[] = { S(21, 4), S(47, 25) };
+  constexpr Score RookOnFile[] = { S(32, 6), S(71, 38) };
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
