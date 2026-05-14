@@ -4,10 +4,15 @@ LDFLAGS  = -O3 -march=native -flto=auto
 
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
-LDFLAGS += -pthread
+    # macOS
+    LDFLAGS += -pthread
+else ifeq ($(UNAME_S),Linux)
+    # Linux / WSL
+    LDFLAGS += -lpthread
 else
-LDFLAGS += -static -static-libgcc -static-libstdc++ -lpthread
-LDFLAGS += -Wl,--stack,4194304
+    # Windows / MSYS2 / MinGW
+    LDFLAGS += -static -static-libgcc -static-libstdc++ -lpthread
+    LDFLAGS += -Wl,--stack,4194304
 endif
 
 SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp
