@@ -61,6 +61,15 @@ namespace {
   // (no pawn of our color) or an open file (no pawns at all).
   constexpr Score RookOnFile[] = { S(21, 4), S(47, 25) };
 
+  // 4PC Teammate starting territory masks. Used to ignore pawns at the 
+  // far end of the board when calculating Open File bonuses.
+  const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
+  const Bitboard YellowZoneBB = Bitboard(0, 0, 0, 0x0000FFFFFFFFFFFFULL); // Ranks 12-14
+  const Bitboard BlueZoneBB   = Bitboard(0x000E000E000E000EULL, 0x000E000E000E000EULL, 0x000E000E000E000EULL, 0x000E000E000E000EULL);
+  const Bitboard GreenZoneBB  = Bitboard(0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL);
+
+  const Bitboard PartnerDeadZone[COLOR_NB] = { YellowZoneBB, GreenZoneBB, RedZoneBB, BlueZoneBB };
+
   inline Score mobility_bonus(PieceType pt, int mob) {
       // Cap the mobility to the maximum limit of the bonus table
       const int max_idx[] = {8, 13, 14, 27};
@@ -178,8 +187,9 @@ namespace {
             // Semi-open: Rook's own color has no pawns on this line. 
             // We ignore the teammate here so the bonus triggers even if the partner is blocked.
             if ((pos.pieces(us, PAWN) & fileBB).is_zero()) {
-                // Open: Absolutely no pawns of any color on this line.
-                bool open = (pos.pieces(PAWN) & fileBB).is_zero();
+                // Open: No pawns of any color on this line, ignoring the partner's 
+                // home territory where their pawns are likely not blocking us.
+                bool open = (pos.pieces(PAWN) & fileBB & ~PartnerDeadZone[us]).is_zero();
                 mobility[us] += RookOnFile[open];
             }
         }
