@@ -582,6 +582,25 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (ss->ttPv) r += 1013;
 
+        // Step 8.5. Late Move Pruning (LMP)
+        // If we have searched enough moves at a shallow depth, we can
+        // safely skip the remaining quiet moves.
+        if (!PvNode
+            && !capture
+            && !givesCheck
+            && !ss->inCheck
+            && !is_loss(bestValue)
+            && depth < 8)
+        {
+            int lmpThreshold = (3 + depth * depth) / (2 - improving);
+            
+            // Skip quiet moves if movecount exceeds our threshold
+            if (moveCount > lmpThreshold) {
+                mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
+                continue;              // Skip this current move as well
+            }
+        }
+
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
 
