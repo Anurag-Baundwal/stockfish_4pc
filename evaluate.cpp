@@ -61,6 +61,9 @@ namespace {
   // (no pawn of our color) or an open file (no pawns at all).
   constexpr Score RookOnFile[] = { S(32, 6), S(71, 38) };
 
+  // Penalty for rooks staying in their own starting 3-rank/file territory.
+  constexpr Score PassiveRookPenalty = S(-20, -35);
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -69,6 +72,8 @@ namespace {
   const Bitboard GreenZoneBB  = Bitboard(0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL);
 
   const Bitboard PartnerDeadZone[COLOR_NB] = { YellowZoneBB, GreenZoneBB, RedZoneBB, BlueZoneBB };
+
+  const Bitboard OwnZoneBB[COLOR_NB] = { RedZoneBB, BlueZoneBB, YellowZoneBB, GreenZoneBB };
 
   inline Score mobility_bonus(PieceType pt, int mob) {
       // Cap the mobility to the maximum limit of the bonus table
@@ -169,6 +174,10 @@ namespace {
         // Rooks
         // Find attacked squares, including x-ray attacks through queens and rooks
         Bitboard rooks = pos.pieces(us, ROOK);
+
+        // Passive Rook Penalty - penalize rooks that stay in their own home territory
+        mobility[us] += popcount(rooks & OwnZoneBB[us]) * PassiveRookPenalty;
+
         Bitboard occXray = occ ^ pos.pieces(QUEEN) ^ pos.pieces(us, ROOK);
         while (rooks) {
             Square s = pop_lsb(rooks);
