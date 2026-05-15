@@ -589,8 +589,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             && !capture 
             && !givesCheck 
             && !ss->inCheck 
-            && !is_loss(bestValue)
-            && depth < 8) 
+            && !is_loss(bestValue)) 
         {
             int lmpThreshold = (3 + depth * depth) / (2 - improving);
             
