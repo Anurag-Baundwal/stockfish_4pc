@@ -469,6 +469,21 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
+    // Step 6.5. Futility pruning: child node
+    // The depth condition is important for mate finding.
+    {
+        auto futility_margin = [&](Depth d) {
+            Value futilityMult = 76 - 21 * !ss->ttHit;
+
+            return futilityMult * d
+                 - (2686 * improving + 362 * opponentWorsening) * futilityMult / 1024;
+        };
+
+        if (!ss->ttPv && depth < 15 && eval - futility_margin(depth) >= beta && eval >= beta
+            && (!ttData.move || ttCapture) && !is_loss(beta) && !is_win(eval))
+            return (2 * beta + eval) / 3;
+    }
+
     // Step 7. Null move search
     // If the opponent is not threatening us and we have enough material,
     // we can pass the turn to see if the opponent can actually do damage.
@@ -566,6 +581,79 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         int r = reduction(improving, depth, moveCount, delta);
 
         if (ss->ttPv) r += 1013;
+
+        // Step 8.5. Pruning at shallow depths.
+        // Depth conditions are important for mate finding.
+        Color us = pos.side_to_move();
+        if (!rootNode && pos.non_pawn_material(us) && !is_loss(bestValue))
+        {
+            // Skip quiet moves if movecount exceeds our threshold
+            if (moveCount >= (3 + depth * depth) / (2 - improving))
+                mp.skip_quiet_moves();
+
+            // Reduced depth of the next LMR search
+            int lmrDepth = newDepth - r / 1024;
+
+            if (capture || givesCheck)
+            {
+                PieceType capturedType = type_of(pos.piece_on(move.to_sq()));
+                if (move.type_of() == EN_PASSANT) capturedType = PAWN;
+                
+                // 4PC: Capturing a King wins the game, do not prune!
+                if (capturedType != KING)
+                {
+                    int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
+
+                    // Futility pruning for captures
+                    if (!givesCheck && lmrDepth < 7)
+                    {
+                        Value futilityValue = ss->staticEval + 218 + 223 * lmrDepth
+                                            + PieceValue[make_piece(RED, capturedType)] + 131 * captHist / 1024;
+
+                        if (futilityValue <= alpha)
+                            continue;
+                    }
+
+                    // SEE based pruning for captures and checks
+                    // Avoid pruning sacrifices of our last piece for stalemate
+                    int margin = std::max(167 * depth + captHist * 34 / 1024, 0);
+                    if ((alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece])
+                        && !pos.see_ge(move, -margin))
+                        continue;
+                }
+            }
+            else if (!ss->followPV || !PvNode)
+            {
+                int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                            + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+
+                // Continuation history based pruning
+                if (history < -4097 * depth)
+                    continue;
+
+                history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
+
+                lmrDepth += history / 2995;
+
+                Value futilityValue = ss->staticEval + 42 + 151 * (!bestMove) + 120 * lmrDepth
+                                    + 86 * (ss->staticEval > alpha);
+
+                // Futility pruning: parent node
+                if (!ss->inCheck && lmrDepth < 13 && futilityValue <= alpha)
+                {
+                    if (bestValue <= futilityValue && !is_decisive(bestValue)
+                        && !is_win(futilityValue))
+                        bestValue = futilityValue;
+                    continue;
+                }
+
+                lmrDepth = std::max(lmrDepth, 0);
+
+                // Prune moves with negative SEE
+                if (!pos.see_ge(move, -25 * lmrDepth * lmrDepth))
+                    continue;
+            }
+        }
 
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
