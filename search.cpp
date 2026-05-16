@@ -568,8 +568,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             && (!PvNode || !ss->followPV))
         {
             // Sum the main history and the two most recent continuation histories
-            int history = mainHistory[pos.side_to_move()][move.raw() & 0xFFFF]
-                        + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+            int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                         + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
 
             if (history < -4000 * depth) {
