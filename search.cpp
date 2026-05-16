@@ -600,6 +600,27 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             }
         }
 
+        // Step 8.75. Parent Node Futility Pruning (Quiet Moves)
+        // If the static evaluation plus a depth-based margin is still 
+        // strictly worse than alpha, we assume the move is futile.
+        if (!rootNode
+            && !capture
+            && !move.is_promotion()
+            && !givesCheck
+            && !ss->inCheck
+            && !is_loss(bestValue)
+            && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO)
+        {
+            int lmrDepth = std::max(0, newDepth - r / 1024);
+
+            if (lmrDepth < 6 
+                && ss->staticEval + 235 + 172 * lmrDepth <= alpha 
+                && ss->statScore < 25000)
+            {
+                continue;
+            }
+        }
+
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
 
