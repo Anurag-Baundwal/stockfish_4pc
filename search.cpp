@@ -557,6 +557,26 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         movedPiece = pos.moved_piece(move);
         givesCheck = pos.gives_check(move);
 
+        // Step 8.25. History Pruning
+        // If a quiet move has a terrible history score across the search tree,
+        // we prune it entirely. This is completely independent of static eval.
+        if (!rootNode
+            && !capture
+            && !givesCheck
+            && !ss->inCheck
+            && !is_loss(bestValue)
+            && (!PvNode || !ss->followPV))
+        {
+            // Sum the main history and the two most recent continuation histories
+            int history = mainHistory[pos.side_to_move()][move.raw() & 0xFFFF]
+                        + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                        + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+
+            if (history < -4000 * depth) {
+                continue;
+            }
+        }
+
         // Calculate statScore for history updates later
         if (capture) {
             PieceType capturedType = type_of(pos.piece_on(move.to_sq()));
