@@ -586,8 +586,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If we have searched enough moves at a shallow depth, we can
         // safely skip the remaining quiet moves.
         if (!rootNode
-            && !capture
-            && !givesCheck
             && !ss->inCheck
             && !is_loss(bestValue))
         {
@@ -596,7 +594,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             // Skip quiet moves if movecount exceeds our threshold
             if (moveCount > lmpThreshold) {
                 mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
-                continue;              // Skip this current move as well
             }
         }
 
