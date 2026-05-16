@@ -585,7 +585,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Step 8.5. Late Move Pruning (LMP)
         // If we have searched enough moves at a shallow depth, we can 
         // safely skip the remaining quiet moves.
-        if (!PvNode 
+        if (!rootNode 
             && !capture 
             && !givesCheck 
             && !ss->inCheck 
