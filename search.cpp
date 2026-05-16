@@ -589,7 +589,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             && !capture
             && !givesCheck
             && !ss->inCheck
-            && !is_loss(bestValue))
+            && !is_loss(bestValue)
+            && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO)
         {
             int lmpThreshold = (3 + depth * depth) / (2 - improving);
             
