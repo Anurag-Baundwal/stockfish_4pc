@@ -603,13 +603,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Step 8.75. SEE based pruning (Static Exchange Evaluation)
         // Prune moves that lose too much material in the exchange.
         if (!rootNode && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO && !is_loss(bestValue)) {
-            if (capture || givesCheck) {
-                // SEE-based pruning for captures and checks
-                int margin = 167 * depth;
-                if (!pos.see_ge(move, -margin)) {
-                    continue;
-                }
-            } else if (!ss->followPV || !PvNode) {
+            if (!(capture || givesCheck) && (!ss->followPV || !PvNode)) {
                 // Prune quiet moves with negative SEE based on the expected LMR depth
                 int lmrDepth = std::max(0, newDepth - r / 1024);
                 if (!pos.see_ge(move, -25 * lmrDepth * lmrDepth)) {
