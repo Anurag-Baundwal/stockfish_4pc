@@ -586,6 +586,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If we have searched enough moves at a shallow depth, we can
         // safely skip the remaining quiet moves.
         if (!rootNode
+            && !PvNode
             && !capture
             && !givesCheck
             && !ss->inCheck
