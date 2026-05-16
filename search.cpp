@@ -609,12 +609,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 if (!pos.see_ge(move, -margin)) {
                     continue;
                 }
-            } else if (!ss->followPV || !PvNode) {
-                // Prune quiet moves with negative SEE based on the expected LMR depth
-                int lmrDepth = std::max(0, newDepth - r / 1024);
-                if (!pos.see_ge(move, -25 * lmrDepth * lmrDepth)) {
-                    continue;
-                }
             }
         }
         
