@@ -118,19 +118,17 @@ struct LimitsType {
 struct SharedState {
     SharedState(const OptionsMap&   optionsMap,
                 ThreadPool&         threadPool,
-                TranspositionTable& transpositionTable/*,
-                SharedHistories&    sh*/) :
+                TranspositionTable& transpositionTable,
+                SharedHistories&    sh) :
         options(optionsMap),
         threads(threadPool),
-        tt(transpositionTable)/*,
-        sharedHistory(sh)*/ {}
+        tt(transpositionTable),
+        sharedHistory(sh) {}
 
     const OptionsMap&   options;
     ThreadPool&         threads;
     TranspositionTable& tt;
-    /*
     SharedHistories&    sharedHistory;
-    */
 };
 
 class Worker;
@@ -227,10 +225,11 @@ class Worker {
     CapturePieceToHistory           captureHistory;
     ContinuationHistory             continuationHistory[2][2];
     CorrectionHistory<Continuation> continuationCorrectionHistory;
+    
+    SharedHistories& sharedHistory;
     /*
     LowPlyHistory    lowPlyHistory;
     TTMoveHistory    ttMoveHistory;
-    SharedHistories& sharedHistory;
     */
 
    private:

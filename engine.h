@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "history.h"
 #include "position.h"
 #include "search.h"
 #include "thread.h"
@@ -72,6 +73,7 @@ class Engine {
     OptionsMap         options;
     TranspositionTable tt;
     ThreadPool         threads;
+    SharedHistories    sharedHistory;
 
     Search::SearchManager::UpdateContext updateContext;
 };

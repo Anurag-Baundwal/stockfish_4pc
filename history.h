@@ -22,6 +22,8 @@
 namespace Stockfish {
 
 constexpr int MOVE_HISTORY_SIZE        = 65536;
+constexpr int UINT_16_HISTORY_SIZE     = std::numeric_limits<uint16_t>::max() + 1;
+constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
 constexpr int CORRECTION_HISTORY_LIMIT = 1024;
 
 // StatsEntry is the container of various numerical statistics. We use a class
@@ -92,17 +94,44 @@ using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB
 // used by some search heuristics.
 // see https://www.chessprogramming.org/Static_Evaluation_Correction_History
 enum CorrHistType {
-    // Pawn,          // By color and pawn structure
+    Pawn,          // By color and pawn structure
     // Minor,         // By color and positions of minor pieces (Knight, Bishop)
     // NonPawn,       // By non-pawn material positions and color
     PieceTo,       // By [piece][to] move
     Continuation,  // Combined history of move pairs
 };
 
+template<typename T, int D>
+struct CorrectionBundle {
+    StatsEntry<T, D> pawn;
+
+    void operator=(T val) {
+        pawn = val;
+    }
+};
+
+using UnifiedCorrectionHistory = MultiArray<CorrectionBundle<std::int16_t, CORRECTION_HISTORY_LIMIT>, CORRHIST_BASE_SIZE, COLOR_NB>;
+
+struct SharedHistories {
+    auto& pawn_correction_entry(const Position& pos) {
+        return correctionHistory[pos.pawn_key() & (CORRHIST_BASE_SIZE - 1)];
+    }
+    const auto& pawn_correction_entry(const Position& pos) const {
+        return correctionHistory[pos.pawn_key() & (CORRHIST_BASE_SIZE - 1)];
+    }
+
+    UnifiedCorrectionHistory correctionHistory;
+};
+
 namespace Detail {
 
 template<CorrHistType>
 struct CorrHistTypedef {
+};
+
+template<>
+struct CorrHistTypedef<Pawn> {
+    using type = Stats<std::int16_t, CORRECTION_HISTORY_LIMIT, CORRHIST_BASE_SIZE, COLOR_NB>;
 };
 
 template<>

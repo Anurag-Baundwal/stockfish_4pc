@@ -40,14 +40,17 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
-int correction_value(const Position& pos, const Stack* const ss) {
+int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
+    const Color us     = pos.side_to_move();
     const auto  m      = (ss - 1)->currentMove;
-    const int   cntcv =
+    const auto& shared = w.sharedHistory;
+    const int   pcv    = shared.pawn_correction_entry(pos)[us].pawn;
+    const int   cntcv  =
       m.is_ok() ? (*(ss - 2)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                     + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                   : 8;
 
-    return 7982 * cntcv;
+    return 12153 * pcv + 7982 * cntcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -58,8 +61,13 @@ Value to_corrected_static_eval(const Value v, const int cv) {
 
 void update_correction_history(const Position& pos,
                                Stack* const    ss,
+                               Search::Worker& workerThread,
                                const int       bonus) {
     const Move  m  = (ss - 1)->currentMove;
+    const Color us = pos.side_to_move();
+
+    auto& shared = workerThread.sharedHistory;
+    shared.pawn_correction_entry(pos)[us].pawn << bonus;
 
     if (m.is_ok())
     {
@@ -85,7 +93,7 @@ void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThr
 } // namespace
 
 Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
-    : threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
+    : sharedHistory(sharedState.sharedHistory), threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
     clear();
 }
 
@@ -93,6 +101,10 @@ Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager>
 void Search::Worker::clear() {
     mainHistory.fill(0);
     captureHistory.fill(-678);
+
+    if (is_mainthread()) {
+        sharedHistory.correctionHistory.fill(0);
+    }
 
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
@@ -440,7 +452,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     // Step 6. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
-    const auto correctionValue = correction_value(pos, ss);
+    const auto correctionValue = correction_value(*this, pos, ss);
 
     if (ss->inCheck) {
         ss->staticEval = eval = (ss - 2)->staticEval;
@@ -833,7 +845,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         auto bonus =
           std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 17) / 128,
                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
-        update_correction_history(pos, ss, 1069 * bonus / 1024);
+        update_correction_history(pos, ss, *this, 1069 * bonus / 1024);
     }
 
     return bestValue;
@@ -915,7 +927,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     if (ss->inCheck) {
         ss->staticEval = bestValue = futilityBase = -VALUE_INFINITE;
     } else {
-        const auto correctionValue = correction_value(pos, ss);
+        const auto correctionValue = correction_value(*this, pos, ss);
 
         if (ss->ttHit) {
             unadjustedStaticEval = ttData.eval;
