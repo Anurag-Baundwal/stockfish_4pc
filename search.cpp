@@ -600,6 +600,28 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             }
         }
 
+        // Step 8.75. Continuation History Pruning
+        // Prune quiet moves that have consistently failed to produce cutoffs in the past.
+        // We strictly use continuation history (not main history) to avoid scaling issues,
+        // matching Stockfish 18 exactly.
+        if (!rootNode 
+            && !capture 
+            && !move.is_promotion()
+            && !givesCheck 
+            && !ss->inCheck 
+            && !is_loss(bestValue)
+            && (!ss->followPV || !PvNode)) 
+        {
+            // Sum the history of this move acting as a response to the previous 2 plies
+            int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                        + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+
+            // If it has proven universally terrible, prune it.
+            if (history < -3072 * depth) {
+                continue;
+            }
+        }
+
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
 
