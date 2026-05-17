@@ -40,6 +40,37 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+int correction_value(const Position& pos, const Stack* const ss) {
+    const auto  m      = (ss - 1)->currentMove;
+    const int   cntcv =
+      m.is_ok() ? (*(ss - 2)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
+                    + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
+                  : 8;
+
+    return 7982 * cntcv;
+}
+
+// Add correctionHistory value to raw staticEval and guarantee evaluation
+// does not hit the tablebase or mate range.
+Value to_corrected_static_eval(const Value v, const int cv) {
+    return std::clamp(v + cv / 131072, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
+}
+
+void update_correction_history(const Position& pos,
+                               Stack* const    ss,
+                               const int       bonus) {
+    const Move  m  = (ss - 1)->currentMove;
+
+    if (m.is_ok())
+    {
+        const Square to = m.to_sq();
+        const Piece  pc = pos.piece_on(to);
+        const int    dp = dense_piece(pc);
+        (*(ss - 2)->continuationCorrectionHistory)[dp][to] << bonus * 126 / 128;
+        (*(ss - 4)->continuationCorrectionHistory)[dp][to] << bonus * 63 / 128;
+    }
+}
+
 // Add a small random component to draw evaluations to avoid 3-fold blindness
 Value value_draw(size_t nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
 
@@ -62,6 +93,10 @@ Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager>
 void Search::Worker::clear() {
     mainHistory.fill(0);
     captureHistory.fill(-678);
+
+    for (auto& to : continuationCorrectionHistory)
+        for (auto& h : to)
+            h.fill(6);
 
     for (bool inCheck : {false, true})
         for (int c : {0, 1})
@@ -144,6 +179,7 @@ void Search::Worker::iterative_deepening() {
         (ss - i)->staticEval = VALUE_NONE;
         (ss - i)->statScore = 0;
         (ss - i)->continuationHistory = &continuationHistory[0][0][0][0];
+        (ss - i)->continuationCorrectionHistory = &continuationCorrectionHistory[0][0];
     }
     for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
     ss->pv = pv;
@@ -298,6 +334,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
     if (ss != nullptr) {
         ss->currentMove = move;
         ss->continuationHistory = &continuationHistory[ss->inCheck][capture][dense_piece(pc)][move.to_sq()];
+        ss->continuationCorrectionHistory = &continuationCorrectionHistory[dense_piece(pc)][move.to_sq()];
     }
 }
 
@@ -306,6 +343,7 @@ void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss)
     if (ss != nullptr) {
         ss->currentMove = Move::null();
         ss->continuationHistory = &continuationHistory[0][0][0][0];
+        ss->continuationCorrectionHistory = &continuationCorrectionHistory[0][0];
     }
 }
 
@@ -402,6 +440,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     // Step 6. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
+    const auto correctionValue = correction_value(pos, ss);
 
     if (ss->inCheck) {
         ss->staticEval = eval = (ss - 2)->staticEval;
@@ -410,13 +449,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         if (!is_valid(unadjustedStaticEval))
             unadjustedStaticEval = evaluate(pos);
         
-        ss->staticEval = eval = unadjustedStaticEval;
+        ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
         if (is_valid(ttData.value) && (ttData.bound & (ttData.value > eval ? BOUND_LOWER : BOUND_UPPER)))
             eval = ttData.value;
     } else {
         unadjustedStaticEval = evaluate(pos);
-        ss->staticEval = eval = unadjustedStaticEval;
+        ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
         ttWriter.write(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_UNSEARCHED, Move::none(), unadjustedStaticEval, tt.generation());
     }
@@ -786,6 +825,17 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                        moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
                        unadjustedStaticEval, tt.generation());
 
+    // Adjust correction history if the best move is not a capture
+    // and the error direction matches whether we are above/below bounds.
+    if (!ss->inCheck && !(bestMove && pos.capture(bestMove))
+        && (bestValue > ss->staticEval) == bool(bestMove))
+    {
+        auto bonus =
+          std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 17) / 128,
+                     -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
+        update_correction_history(pos, ss, 1069 * bonus / 1024);
+    }
+
     return bestValue;
 }
 
@@ -865,19 +915,21 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     if (ss->inCheck) {
         ss->staticEval = bestValue = futilityBase = -VALUE_INFINITE;
     } else {
+        const auto correctionValue = correction_value(pos, ss);
+
         if (ss->ttHit) {
             unadjustedStaticEval = ttData.eval;
             if (!is_valid(unadjustedStaticEval))
                 unadjustedStaticEval = evaluate(pos);
             
-            ss->staticEval = bestValue = unadjustedStaticEval;
+            ss->staticEval = bestValue = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
             if (is_valid(ttData.value) && !is_decisive(ttData.value)
                 && (ttData.bound & (ttData.value > bestValue ? BOUND_LOWER : BOUND_UPPER)))
                 bestValue = ttData.value;
         } else {
             unadjustedStaticEval = evaluate(pos);
-            ss->staticEval = bestValue = unadjustedStaticEval;
+            ss->staticEval = bestValue = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
         }
 
         // Stand pat. Return immediately if static value is at least beta

@@ -22,6 +22,7 @@
 namespace Stockfish {
 
 constexpr int MOVE_HISTORY_SIZE        = 65536;
+constexpr int CORRECTION_HISTORY_LIMIT = 1024;
 
 // StatsEntry is the container of various numerical statistics. We use a class
 // instead of a naked value to directly call history update operator<<() on
@@ -85,6 +86,39 @@ using PieceToHistory = Stats<std::int16_t, 30000, DENSE_PIECE_NB, SQUARE_NB>;
 // the current one given a previous one. The nested history table is based on
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB>;
+
+// Correction histories record differences between the static evaluation of
+// positions and their search score. It is used to improve the static evaluation
+// used by some search heuristics.
+// see https://www.chessprogramming.org/Static_Evaluation_Correction_History
+enum CorrHistType {
+    // Pawn,          // By color and pawn structure
+    // Minor,         // By color and positions of minor pieces (Knight, Bishop)
+    // NonPawn,       // By non-pawn material positions and color
+    PieceTo,       // By [piece][to] move
+    Continuation,  // Combined history of move pairs
+};
+
+namespace Detail {
+
+template<CorrHistType>
+struct CorrHistTypedef {
+};
+
+template<>
+struct CorrHistTypedef<PieceTo> {
+    using type = Stats<std::int16_t, CORRECTION_HISTORY_LIMIT, DENSE_PIECE_NB, SQUARE_NB>;
+};
+
+template<>
+struct CorrHistTypedef<Continuation> {
+    using type = MultiArray<typename CorrHistTypedef<PieceTo>::type, DENSE_PIECE_NB, SQUARE_NB>;
+};
+
+} // namespace Detail
+
+template<CorrHistType T>
+using CorrectionHistory = typename Detail::CorrHistTypedef<T>::type;
 
 }  // namespace Stockfish
 

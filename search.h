@@ -48,9 +48,7 @@ namespace Search {
 struct Stack {
     Move*                       pv;
     PieceToHistory*             continuationHistory;
-    /*
     CorrectionHistory<PieceTo>* continuationCorrectionHistory;
-    */
     int                         ply;
     Move                        currentMove;
     Move                        excludedMove;
@@ -228,9 +226,9 @@ class Worker {
     ButterflyHistory mainHistory;
     CapturePieceToHistory           captureHistory;
     ContinuationHistory             continuationHistory[2][2];
+    CorrectionHistory<Continuation> continuationCorrectionHistory;
     /*
     LowPlyHistory    lowPlyHistory;
-    CorrectionHistory<Continuation> continuationCorrectionHistory;
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;
     */
