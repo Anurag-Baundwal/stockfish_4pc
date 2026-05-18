@@ -1281,7 +1281,9 @@ bool Position::legal(Move m) const {
                break; 
             }
         }
-        return !attackers_to_exist(ksq, occ, ~team_of(us));
+        Bitboard enemyPieces = pieces(~team_of(us));
+        return !(attacks_bb<ROOK>(ksq, occ) & enemyPieces & (pieces(ROOK) | pieces(QUEEN)))
+            && !(attacks_bb<BISHOP>(ksq, occ) & enemyPieces & (pieces(BISHOP) | pieces(QUEEN)));
     }
 
     if (type_of(piece_on(from)) == KING) {
