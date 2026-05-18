@@ -95,7 +95,7 @@ using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB
 // see https://www.chessprogramming.org/Static_Evaluation_Correction_History
 enum CorrHistType {
     Pawn,          // By color and pawn structure
-    // Minor,         // By color and positions of minor pieces (Knight, Bishop)
+    Minor,         // By color and positions of minor pieces (Knight, Bishop)
     NonPawn,       // By non-pawn material positions and color
     PieceTo,       // By [piece][to] move
     Continuation,  // Combined history of move pairs
@@ -104,10 +104,12 @@ enum CorrHistType {
 template<typename T, int D>
 struct CorrectionBundle {
     StatsEntry<T, D, true> pawn;
+    StatsEntry<T, D, true> minor;
     StatsEntry<T, D, true> nonPawn[COLOR_NB];
 
     void operator=(T val) {
         pawn = val;
+        minor = val;
         for (int i = 0; i < COLOR_NB; ++i) {
             nonPawn[i] = val;
         }
@@ -122,6 +124,13 @@ struct SharedHistories {
     }
     const auto& pawn_correction_entry(const Position& pos) const {
         return correctionHistory[pos.pawn_key() & (CORRHIST_BASE_SIZE - 1)];
+    }
+
+    auto& minor_piece_correction_entry(const Position& pos) {
+        return correctionHistory[pos.minor_piece_key() & (CORRHIST_BASE_SIZE - 1)];
+    }
+    const auto& minor_piece_correction_entry(const Position& pos) const {
+        return correctionHistory[pos.minor_piece_key() & (CORRHIST_BASE_SIZE - 1)];
     }
 
     auto& nonpawn_correction_entry(Color c, const Position& pos) {
