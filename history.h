@@ -23,7 +23,7 @@ namespace Stockfish {
 
 constexpr int MOVE_HISTORY_SIZE        = 65536;
 constexpr int UINT_16_HISTORY_SIZE     = std::numeric_limits<uint16_t>::max() + 1;
-constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
+constexpr int CORRHIST_BASE_SIZE       = 262144;
 constexpr int CORRECTION_HISTORY_LIMIT = 1024;
 
 // StatsEntry is the container of various numerical statistics. We use a class
