@@ -103,8 +103,8 @@ enum CorrHistType {
 
 template<typename T, int D>
 struct CorrectionBundle {
-    StatsEntry<T, D> pawn;
-    StatsEntry<T, D> nonPawn[COLOR_NB];
+    StatsEntry<T, D, true> pawn;
+    StatsEntry<T, D, true> nonPawn[COLOR_NB];
 
     void operator=(T val) {
         pawn = val;
