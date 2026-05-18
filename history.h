@@ -96,7 +96,7 @@ using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB
 enum CorrHistType {
     Pawn,          // By color and pawn structure
     // Minor,         // By color and positions of minor pieces (Knight, Bishop)
-    // NonPawn,       // By non-pawn material positions and color
+    NonPawn,       // By non-pawn material positions and color
     PieceTo,       // By [piece][to] move
     Continuation,  // Combined history of move pairs
 };
@@ -104,9 +104,13 @@ enum CorrHistType {
 template<typename T, int D>
 struct CorrectionBundle {
     StatsEntry<T, D> pawn;
+    StatsEntry<T, D> nonPawn[COLOR_NB];
 
     void operator=(T val) {
         pawn = val;
+        for (int i = 0; i < COLOR_NB; ++i) {
+            nonPawn[i] = val;
+        }
     }
 };
 
@@ -118,6 +122,13 @@ struct SharedHistories {
     }
     const auto& pawn_correction_entry(const Position& pos) const {
         return correctionHistory[pos.pawn_key() & (CORRHIST_BASE_SIZE - 1)];
+    }
+
+    auto& nonpawn_correction_entry(Color c, const Position& pos) {
+        return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
+    }
+    const auto& nonpawn_correction_entry(Color c, const Position& pos) const {
+        return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
     }
 
     UnifiedCorrectionHistory correctionHistory;
@@ -142,6 +153,11 @@ struct CorrHistTypedef<PieceTo> {
 template<>
 struct CorrHistTypedef<Continuation> {
     using type = MultiArray<typename CorrHistTypedef<PieceTo>::type, DENSE_PIECE_NB, SQUARE_NB>;
+};
+
+template<>
+struct CorrHistTypedef<NonPawn> {
+    using type = Stats<std::int16_t, CORRECTION_HISTORY_LIMIT, CORRHIST_BASE_SIZE, COLOR_NB, COLOR_NB>;
 };
 
 } // namespace Detail

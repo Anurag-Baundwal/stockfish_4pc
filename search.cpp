@@ -45,12 +45,18 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     const auto  m      = (ss - 1)->currentMove;
     const auto& shared = w.sharedHistory;
     const int   pcv    = shared.pawn_correction_entry(pos)[us].pawn;
+
+    int npcv = 0;
+    for (int c = 0; c < COLOR_NB; ++c) {
+        npcv += shared.nonpawn_correction_entry(Color(c), pos)[us].nonPawn[c];
+    }
+
     const int   cntcv  =
       m.is_ok() ? (*(ss - 2)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                     + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                   : 8;
 
-    return 12153 * pcv + 7982 * cntcv;
+    return 12153 * pcv + 12355 * npcv + 7982 * cntcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -66,8 +72,14 @@ void update_correction_history(const Position& pos,
     const Move  m  = (ss - 1)->currentMove;
     const Color us = pos.side_to_move();
 
-    auto& shared = workerThread.sharedHistory;
+    constexpr int nonPawnWeight = 187;
+    auto&         shared        = workerThread.sharedHistory;
+
     shared.pawn_correction_entry(pos)[us].pawn << bonus;
+
+    for (int c = 0; c < COLOR_NB; ++c) {
+        shared.nonpawn_correction_entry(Color(c), pos)[us].nonPawn[c] << bonus * nonPawnWeight / 128;
+    }
 
     if (m.is_ok())
     {
