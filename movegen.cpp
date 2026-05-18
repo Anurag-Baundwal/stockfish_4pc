@@ -188,7 +188,31 @@ namespace {
                 
                 if constexpr (Type == EVASIONS) {
                     Square victimSq = Square(epSq + pawn_push(Color(c)));
-                    if (!target.test(victimSq) && !target.test(epSq)) continue;
+                    
+                    if (!target.test(victimSq) && !target.test(epSq)) {
+                        // In 4PC, an en passant move uniquely affects two squares at once:
+                        // the destination square (epSq) and the victim's square (victimSq).
+                        // Therefore, it is the only pawn move that can resolve a double check 
+                        // (e.g., by capturing two checkers at once, or capturing one and blocking another). 
+                        // Since 'target' is strictly restricted to enemy Kings during a double check, 
+                        // we bypass 'target' and manually verify if this EP move resolves all active checks.
+                        
+                        Bitboard remainingCheckers = pos.checkers() & ~(square_bb(victimSq) | square_bb(epSq));
+                        bool resolvesAllChecks = true;
+                        
+                        while (remainingCheckers) {
+                            Square checkerSq = pop_lsb(remainingCheckers);
+                            
+                            // If a remaining checking piece is not blocked by our pawn 
+                            // landing on epSq, then this EP move does not save the King.
+                            if (!between_bb(pos.square<KING>(Us), checkerSq).test(epSq)) {
+                                resolvesAllChecks = false;
+                                break;
+                            }
+                        }
+                        
+                        if (!resolvesAllChecks) continue;
+                    }
                 }
 
                 bool epIsPromo = PromotionMasks[Us].test(epSq);
