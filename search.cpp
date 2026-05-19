@@ -65,7 +65,7 @@ Value to_corrected_static_eval(const Value v, const int cv) {
     return std::clamp(v + cv / 131072, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
 }
 
-void update_correction_history(const Position& pos,
+void  update_correction_history(const Position& pos,
                                Stack* const    ss,
                                Search::Worker& workerThread,
                                const int       bonus) {
@@ -116,6 +116,7 @@ void Search::Worker::clear() {
 
     if (is_mainthread()) {
         sharedHistory.correctionHistory.fill(0);
+        sharedHistory.pawnHistory.fill(-1238);
     }
 
     for (auto& to : continuationCorrectionHistory)
@@ -493,6 +494,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     if (priorReduction >= 2 && depth >= 2 && ss->staticEval + (ss - 1)->staticEval > 195)
         depth--;
 
+    // Use static evaluation difference to improve quiet move ordering
+    if (((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
+    {
+        int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -214, 171) + 60;
+        Color prevPlayer = pos.side_to_move();
+        --prevPlayer;
+        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << evalDiff * 10;
+        if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
+            && ((ss - 1)->currentMove).type_of() != PROMOTION)
+            sharedHistory.pawn_entry(pos)[dense_piece(pos.piece_on(prevSq))][prevSq] << evalDiff * 12;
+    }
+
     // At non-PV nodes we check for an early TT cutoff
     if (!PvNode && !ss->excludedMove && ttData.depth > depth - (ttData.value <= beta)
         && is_valid(ttData.value)
@@ -591,7 +604,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
     // Prepare to search the moves
-    MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist);
+    MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist, &sharedHistory);
 
     value = bestValue;
     int moveCount = 0;
@@ -828,6 +841,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         Color prevPlayer = pos.side_to_move();
         --prevPlayer; // Get the player who made the previous move
         mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * 235 / 32768;
+
+        if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
+            sharedHistory.pawn_entry(pos)[dense_piece(pos.piece_on(prevSq))][prevSq] << scaledBonus * 290 / 8192;
     } else if (priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior capture countermove that caused the fail low
         PieceType capturedType = type_of(pos.captured_piece());
@@ -978,7 +994,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     const PieceToHistory* contHist[] = {(ss - 1)->continuationHistory};
 
     // Initialize a MovePicker object for the current position
-    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
+    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist, &sharedHistory);
 
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
@@ -1272,6 +1288,9 @@ void update_quiet_histories(
     Color us = pos.side_to_move();
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
+
+    workerThread.sharedHistory.pawn_entry(pos)[dense_piece(pos.moved_piece(move))][move.to_sq()]
+      << bonus * (bonus > 0 ? 974 : 543) / 1024;
 }
 
 } // namespace

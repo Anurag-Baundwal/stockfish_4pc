@@ -25,6 +25,7 @@ constexpr int MOVE_HISTORY_SIZE        = 65536;
 constexpr int UINT_16_HISTORY_SIZE     = std::numeric_limits<uint16_t>::max() + 1;
 constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
 constexpr int CORRECTION_HISTORY_LIMIT = 1024;
+constexpr int PAWN_HISTORY_BASE_SIZE   = 8192;
 
 // StatsEntry is the container of various numerical statistics. We use a class
 // instead of a naked value to directly call history update operator<<() on
@@ -66,6 +67,9 @@ struct StatsEntry {
 template<typename T, int D, std::size_t... Sizes>
 using Stats = MultiArray<StatsEntry<T, D>, Sizes...>;
 
+template<typename T, int D, std::size_t... Sizes>
+using AtomicStats = MultiArray<StatsEntry<T, D, true>, Sizes...>;
+
 // ButterflyHistory records how often quiet moves have been successful or unsuccessful
 using ButterflyHistory = Stats<std::int16_t, 7183, COLOR_NB, MOVE_HISTORY_SIZE>;
 
@@ -88,6 +92,9 @@ using PieceToHistory = Stats<std::int16_t, 30000, DENSE_PIECE_NB, SQUARE_NB>;
 // the current one given a previous one. The nested history table is based on
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB>;
+
+// PawnHistory is addressed by the pawn structure and a move's [piece][to]
+using PawnHistory = AtomicStats<std::int16_t, 8192, PAWN_HISTORY_BASE_SIZE, DENSE_PIECE_NB, SQUARE_NB>;
 
 // Correction histories record differences between the static evaluation of
 // positions and their search score. It is used to improve the static evaluation
@@ -140,7 +147,15 @@ struct SharedHistories {
         return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
     }
 
+    auto& pawn_entry(const Position& pos) {
+        return pawnHistory[pos.pawn_key() & (PAWN_HISTORY_BASE_SIZE - 1)];
+    }
+    const auto& pawn_entry(const Position& pos) const {
+        return pawnHistory[pos.pawn_key() & (PAWN_HISTORY_BASE_SIZE - 1)];
+    }
+
     UnifiedCorrectionHistory correctionHistory;
+    PawnHistory              pawnHistory;
 };
 
 namespace Detail {
