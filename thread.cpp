@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <unordered_map>
 #include <vector>
 
 #include "movegen.h"
@@ -244,17 +245,63 @@ void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateL
 Thread* ThreadPool::get_best_thread() const {
 
     Thread* bestThread = threads.front().get();
-    Value   maxScore   = -VALUE_INFINITE;
+    Value   minScore   = VALUE_NONE;
 
-    // Simplified thread voting: We select the absolute highest score.
-    // (Note: Official Stockfish uses a complex heuristic factoring in depth/pv size here)
+    std::unordered_map<Move, int64_t, Move::MoveHash> votes(
+      2 * std::min(size(), bestThread->worker->rootMoves.size()));
+
+    // Find the minimum score of all threads
+    for (auto&& th : threads)
+        minScore = std::min(minScore, th->worker->rootMoves[0].score);
+
+    // Vote according to score and depth, and select the best thread
+    auto thread_voting_value = [minScore](Thread* th) {
+        return (th->worker->rootMoves[0].score - minScore + 14) * int(th->worker->completedDepth);
+    };
+
+    for (auto&& th : threads)
+        votes[th->worker->rootMoves[0].pv[0]] += thread_voting_value(th.get());
+
+    auto has_bound = [](const Thread* th) {
+        return th->worker->rootMoves[0].scoreLowerbound || th->worker->rootMoves[0].scoreUpperbound;
+    };
+
     for (auto&& th : threads)
     {
-        if (th->worker->rootMoves[0].score > maxScore)
+        const auto bestThreadScore = bestThread->worker->rootMoves[0].score;
+        const auto newThreadScore  = th->worker->rootMoves[0].score;
+
+        const auto& bestThreadPV = bestThread->worker->rootMoves[0].pv;
+        const auto& newThreadPV  = th->worker->rootMoves[0].pv;
+
+        const auto bestThreadMoveVote = votes[bestThreadPV[0]];
+        const auto newThreadMoveVote  = votes[newThreadPV[0]];
+
+        // Aborted (d1) searches may lead to inexact win (or loss) scores.
+        const bool bestThreadDecisive = bestThreadScore != -VALUE_INFINITE
+                                     && is_decisive(bestThreadScore) && !has_bound(bestThread);
+        const bool newThreadDecisive =
+          newThreadScore != -VALUE_INFINITE && is_decisive(newThreadScore) && !has_bound(th.get());
+
+        // We make sure not to pick a thread with a truncated principal variation.
+        const bool betterVotingValue =
+          thread_voting_value(th.get()) * int(newThreadPV.size() > 2)
+          > thread_voting_value(bestThread) * int(bestThreadPV.size() > 2);
+
+        if (bestThreadDecisive)
         {
-            maxScore   = th->worker->rootMoves[0].score;
-            bestThread = th.get();
+            assert((is_win(bestThreadScore) && is_win(newThreadScore))
+                   || (is_loss(bestThreadScore) && is_loss(newThreadScore)));
+
+            // Make sure we pick the shortest mate / TB conversion.
+            if (newThreadDecisive && std::abs(newThreadScore) > std::abs(bestThreadScore))
+                bestThread = th.get();
         }
+        else if (newThreadDecisive
+                 || (!is_loss(newThreadScore)
+                     && (newThreadMoveVote > bestThreadMoveVote
+                         || (newThreadMoveVote == bestThreadMoveVote && betterVotingValue))))
+            bestThread = th.get();
     }
 
     return bestThread;

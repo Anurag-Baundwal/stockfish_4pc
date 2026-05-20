@@ -344,6 +344,12 @@ class Move {
     constexpr explicit operator bool() const { return data != 0; }
     constexpr uint32_t raw() const { return data; }
 
+    struct MoveHash {
+        std::size_t operator()(const Move& m) const {
+            return m.data * 6364136223846793005ULL + 1442695040888963407ULL;
+        }
+    };
+
    protected:
     uint32_t data;
 };
