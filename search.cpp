@@ -503,7 +503,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << evalDiff * 10;
         if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
             && ((ss - 1)->currentMove).type_of() != PROMOTION)
-            sharedHistory.pawn_entry(pos)[dense_piece(pos.piece_on(prevSq))][prevSq] << evalDiff * 12;
+            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 12;
     }
 
     // At non-PV nodes we check for an early TT cutoff
@@ -843,7 +843,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * 235 / 32768;
 
         if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
-            sharedHistory.pawn_entry(pos)[dense_piece(pos.piece_on(prevSq))][prevSq] << scaledBonus * 290 / 8192;
+            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 290 / 8192;
     } else if (priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior capture countermove that caused the fail low
         PieceType capturedType = type_of(pos.captured_piece());
@@ -1289,7 +1289,7 @@ void update_quiet_histories(
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
 
-    workerThread.sharedHistory.pawn_entry(pos)[dense_piece(pos.moved_piece(move))][move.to_sq()]
+    workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
       << bonus * (bonus > 0 ? 974 : 543) / 1024;
 }
 

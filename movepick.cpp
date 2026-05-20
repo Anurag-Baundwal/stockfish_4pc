@@ -126,7 +126,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         {
             m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
 
-            m.value += 2 * sharedHistory->pawn_entry(pos)[dp][to];
+            m.value += 2 * sharedHistory->pawn_entry(pos)[pc][to];
 
             if (continuationHistory) {
                 if (depth > 0) { // Main search
