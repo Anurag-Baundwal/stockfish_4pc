@@ -242,6 +242,9 @@ void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateL
     main_thread()->start_searching();
 }
 
+// Selects the best thread using a voting mechanism derived from the Berserk engine.
+// This approach evaluates thread candidates by comparing relative score margins,
+// which prevents incorrect evaluations during extreme variance and forced mate scenarios.
 Thread* ThreadPool::get_best_thread() const {
 
     Thread* bestThread = threads.front().get();
@@ -250,26 +253,54 @@ Thread* ThreadPool::get_best_thread() const {
     std::unordered_map<Move, int64_t, Move::MoveHash> votes(
       2 * std::min(size(), bestThread->worker->rootMoves.size()));
 
-    // Find the minimum score of all threads
-    for (auto&& th : threads)
-        minScore = std::min(minScore, th->worker->rootMoves[0].score);
-
-    // Vote according to score and depth, and select the best thread
-    auto thread_voting_value = [minScore](Thread* th) {
-        return (th->worker->rootMoves[0].score - minScore + 14) * int(th->worker->completedDepth);
-    };
-
-    for (auto&& th : threads)
-        votes[th->worker->rootMoves[0].pv[0]] += thread_voting_value(th.get());
-
-    auto has_bound = [](const Thread* th) {
-        return th->worker->rootMoves[0].scoreLowerbound || th->worker->rootMoves[0].scoreUpperbound;
-    };
-
+    // Establish a baseline by finding the minimum valid score among all active threads.
     for (auto&& th : threads)
     {
+        Value score = th->worker->rootMoves[0].score;
+        if (score != VALUE_NONE && score != VALUE_INFINITE && score != -VALUE_INFINITE)
+        {
+            if (minScore == VALUE_NONE || score < minScore)
+                minScore = score;
+        }
+    }
+
+    // Return immediately if all searches were aborted before completing depth 1.
+    if (minScore == VALUE_NONE)
+        return bestThread;
+
+    // Calculate the weight of a thread's vote. The lowest-scoring thread receives zero weight.
+    auto thread_voting_value = [minScore](Thread* th) {
+        return (th->worker->rootMoves[0].score - minScore) * int(th->worker->completedDepth);
+    };
+
+    // Accumulate votes for the root moves.
+    for (auto&& th : threads)
+    {
+        Value score = th->worker->rootMoves[0].score;
+        if (score != VALUE_NONE && score != VALUE_INFINITE && score != -VALUE_INFINITE)
+            votes[th->worker->rootMoves[0].pv[0]] += thread_voting_value(th.get());
+    }
+
+    // Identify the best thread by comparing scores, vote totals, and principal variation depth.
+    for (auto&& th : threads)
+    {
+        if (th.get() == threads.front().get())
+            continue;
+
+        const auto newThreadScore = th->worker->rootMoves[0].score;
+
+        // Ignore threads with invalid or incomplete scores.
+        if (newThreadScore == VALUE_NONE || newThreadScore == VALUE_INFINITE || newThreadScore == -VALUE_INFINITE)
+            continue;
+
         const auto bestThreadScore = bestThread->worker->rootMoves[0].score;
-        const auto newThreadScore  = th->worker->rootMoves[0].score;
+
+        // Always replace a candidate if its underlying score is invalid.
+        if (bestThreadScore == VALUE_NONE || bestThreadScore == VALUE_INFINITE || bestThreadScore == -VALUE_INFINITE)
+        {
+            bestThread = th.get();
+            continue;
+        }
 
         const auto& bestThreadPV = bestThread->worker->rootMoves[0].pv;
         const auto& newThreadPV  = th->worker->rootMoves[0].pv;
@@ -277,31 +308,24 @@ Thread* ThreadPool::get_best_thread() const {
         const auto bestThreadMoveVote = votes[bestThreadPV[0]];
         const auto newThreadMoveVote  = votes[newThreadPV[0]];
 
-        // Aborted (d1) searches may lead to inexact win (or loss) scores.
-        const bool bestThreadDecisive = bestThreadScore != -VALUE_INFINITE
-                                     && is_decisive(bestThreadScore) && !has_bound(bestThread);
-        const bool newThreadDecisive =
-          newThreadScore != -VALUE_INFINITE && is_decisive(newThreadScore) && !has_bound(th.get());
-
-        // We make sure not to pick a thread with a truncated principal variation.
-        const bool betterVotingValue =
-          thread_voting_value(th.get()) * int(newThreadPV.size() > 2)
-          > thread_voting_value(bestThread) * int(bestThreadPV.size() > 2);
-
-        if (bestThreadDecisive)
+        // For decisive evaluations, strictly prefer the path that maximizes the score
+        // (i.e., the shortest path to victory or the longest path to defeat).
+        if (is_decisive(bestThreadScore))
         {
-            assert((is_win(bestThreadScore) && is_win(newThreadScore))
-                   || (is_loss(bestThreadScore) && is_loss(newThreadScore)));
-
-            // Make sure we pick the shortest mate / TB conversion.
-            if (newThreadDecisive && std::abs(newThreadScore) > std::abs(bestThreadScore))
+            if (newThreadScore > bestThreadScore)
                 bestThread = th.get();
         }
-        else if (newThreadDecisive
-                 || (!is_loss(newThreadScore)
-                     && (newThreadMoveVote > bestThreadMoveVote
-                         || (newThreadMoveVote == bestThreadMoveVote && betterVotingValue))))
+        // For non-decisive evaluations, prefer moves that avoid forced losses and have
+        // accumulated the highest vote weight. In case of a tie, prioritize the thread
+        // with the deeper principal variation to avoid truncated PVs.
+        else if (!is_loss(newThreadScore) &&
+                 (newThreadMoveVote > bestThreadMoveVote ||
+                  (newThreadMoveVote == bestThreadMoveVote &&
+                   (thread_voting_value(th.get()) * int(newThreadPV.size() > 2)) >
+                   (thread_voting_value(bestThread) * int(bestThreadPV.size() > 2)))))
+        {
             bestThread = th.get();
+        }
     }
 
     return bestThread;
