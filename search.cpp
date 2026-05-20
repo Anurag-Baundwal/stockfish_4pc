@@ -495,7 +495,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         depth--;
 
     // Use static evaluation difference to improve quiet move ordering
-    if (((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
+    if (!ss->inCheck && ((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
     {
         int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -214, 171) + 60;
         Color prevPlayer = pos.side_to_move();
