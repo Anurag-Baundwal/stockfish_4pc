@@ -17,7 +17,13 @@ namespace Stockfish {
 namespace Trace {
 
   enum Tracing { NO_TRACE, TRACE };
-  enum Term { MATERIAL, MOBILITY, TOTAL, TERM_NB };
+  enum Term { 
+      // The first 8 entries are implicitly reserved for PieceType (PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING)
+      MATERIAL = 8, 
+      MOBILITY, 
+      TOTAL, 
+      TERM_NB 
+  };
 
   // Trace scores are stored as raw values per color
   Value scores[TERM_NB][COLOR_NB];
@@ -89,6 +95,34 @@ namespace {
       }
   }
 
+  // Generates a pawn shield mask in front of the king relative to the color's perspective
+  inline Bitboard pawn_shield_mask(Color us, Square ksq) {
+      Bitboard mask = Bitboard::zero();
+      Direction push = pawn_push(us);
+      
+      // Determine relative directions
+      Direction left  = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
+      Direction right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
+
+      // Inner shield squares (1 step forward and diagonals)
+      Square f = ksq + push;
+      Square l = ksq + left;
+      Square r = ksq + right;
+      if (is_ok(f)) mask.set_bit(f);
+      if (is_ok(l)) mask.set_bit(l);
+      if (is_ok(r)) mask.set_bit(r);
+
+      // Outer shield squares (2 steps forward and diagonals)
+      Square f2 = ksq + push + push;
+      Square l2 = ksq + push + left;
+      Square r2 = ksq + push + right;
+      if (is_ok(f2)) mask.set_bit(f2);
+      if (is_ok(l2)) mask.set_bit(l2);
+      if (is_ok(r2)) mask.set_bit(r2);
+
+      return mask;
+  }
+
   // Evaluation class computes and stores attacks tables and other working data
   template<Tracing T>
   class Evaluation {
@@ -117,6 +151,7 @@ namespace {
   Value Evaluation<T>::value() {
 
     Score mobility[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
+    Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
 
     // Initialize mobility area bitboards for all colors
@@ -206,6 +241,115 @@ namespace {
         }
     }
 
+    // Compute King Safety
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
+
+        if (ksq == SQ_NONE) continue;
+
+        // 1. Pawn Shield Assessment
+        Bitboard shieldPawns = pos.pieces(us, PAWN) & pawn_shield_mask(us, ksq);
+        int shieldCount = popcount(shieldPawns);
+        int relRank = relative_rank(us, ksq);
+
+        // 2. Attacker Proximity Assessment
+        Bitboard kingRing = PseudoAttacks[KING][ksq] | square_bb(ksq);
+        Team enemies = ~team_of(us);
+        Color enemy1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color enemy2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+        int attackersCount = 0;
+        int attackersWeight = 0;
+        int attackerColorsCount = 0;
+        bool enemy1Attacks = false;
+        bool enemy2Attacks = false;
+
+        auto check_attackers = [&](Color enemyCol, bool& attacksFlag) {
+            if ((pawnAttacks[enemyCol] & kingRing).operator bool()) {
+                attackersCount++;
+                attackersWeight += 10;
+                attacksFlag = true;
+            }
+
+            Bitboard knights = pos.pieces(enemyCol, KNIGHT);
+            while (knights) {
+                Square s = pop_lsb(knights);
+                if ((attacks_bb<KNIGHT>(s, occ) & kingRing).operator bool()) {
+                    attackersCount++;
+                    attackersWeight += 40;
+                    attacksFlag = true;
+                }
+            }
+
+            Bitboard bishops = pos.pieces(enemyCol, BISHOP);
+            while (bishops) {
+                Square s = pop_lsb(bishops);
+                if ((attacks_bb<BISHOP>(s, occ) & kingRing).operator bool()) {
+                    attackersCount++;
+                    attackersWeight += 30;
+                    attacksFlag = true;
+                }
+            }
+
+            Bitboard rooks = pos.pieces(enemyCol, ROOK);
+            while (rooks) {
+                Square s = pop_lsb(rooks);
+                if ((attacks_bb<ROOK>(s, occ) & kingRing).operator bool()) {
+                    attackersCount++;
+                    attackersWeight += 20;
+                    attacksFlag = true;
+                }
+            }
+
+            Bitboard queens = pos.pieces(enemyCol, QUEEN);
+            while (queens) {
+                Square s = pop_lsb(queens);
+                if ((attacks_bb<QUEEN>(s, occ) & kingRing).operator bool()) {
+                    attackersCount++;
+                    attackersWeight += 10;
+                    attacksFlag = true;
+                }
+            }
+        };
+
+        check_attackers(enemy1, enemy1Attacks);
+        check_attackers(enemy2, enemy2Attacks);
+
+        if (enemy1Attacks) attackerColorsCount++;
+        if (enemy2Attacks) attackerColorsCount++;
+
+        int mg_penalty = 0;
+
+        // Apply pawn shield penalties
+        if (shieldCount == 0)      mg_penalty -= 150;
+        else if (shieldCount == 1) mg_penalty -= 75;
+
+        // Apply penalty if the king steps away from the back rank
+        if (relRank > 0) mg_penalty -= 50;
+
+        // Apply piece attacker penalty
+        if (attackersCount > 0) {
+            mg_penalty -= (attackersCount * attackersWeight) / 2;
+        }
+
+        // Apply multi-color attacker coordination penalty
+        if (attackerColorsCount > 1) {
+            mg_penalty -= 150;
+        }
+
+        // Scale down penalties if neither opponent has a Queen on the board
+        bool enemy_has_queen = !pos.pieces(enemy1, QUEEN).is_zero() || !pos.pieces(enemy2, QUEEN).is_zero();
+        if (!enemy_has_queen) {
+            mg_penalty /= 2;
+        }
+
+        // Taper evaluation: King danger is reduced in the endgame
+        int eg_penalty = mg_penalty / 4;
+
+        kingSafety[us] = make_score(mg_penalty, eg_penalty);
+    }
+
     Value teamMg = VALUE_ZERO;
     Value teamEg = VALUE_ZERO;
     Value enemyMg = VALUE_ZERO;
@@ -214,7 +358,7 @@ namespace {
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
-    // 1. Calculate material and mobility for all colors
+    // 1. Calculate material, mobility, and king safety for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
         
@@ -229,12 +373,16 @@ namespace {
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
-        Value colMg = matMg + mobMg;
-        Value colEg = matEg + mobEg;
+        Value safetyMg = mg_value(kingSafety[col]);
+        Value safetyEg = eg_value(kingSafety[col]);
+
+        Value colMg = matMg + mobMg + safetyMg;
+        Value colEg = matEg + mobEg + safetyEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
             Trace::add(MOBILITY, col, mobMg);
+            Trace::add(KING, col, safetyMg); // Maps to Stockfish::KING (6)
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -324,6 +472,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][GREEN]) << " |\n"
+       << "| King Safety| " 
+       << std::setw(6) << to_cp(scores[KING][RED]) << " | "
+       << std::setw(6) << to_cp(scores[KING][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[KING][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[KING][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
