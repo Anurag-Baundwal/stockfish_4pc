@@ -17,7 +17,13 @@ namespace Stockfish {
 namespace Trace {
 
   enum Tracing { NO_TRACE, TRACE };
-  enum Term { MATERIAL, MOBILITY, TOTAL, TERM_NB };
+  enum Term {
+      // Indices 0-7 are reserved for PieceType values (such as KING = 6)
+      MATERIAL = 8,
+      MOBILITY,
+      TOTAL,
+      TERM_NB
+  };
 
   // Trace scores are stored as raw values per color
   Value scores[TERM_NB][COLOR_NB];
@@ -60,6 +66,9 @@ namespace {
   // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file 
   // (no pawn of our color) or an open file (no pawns at all).
   constexpr Score RookOnFile[] = { S(32, 6), S(71, 38) };
+
+  // KingAttackWeights contains evaluation weights for attackers by piece type
+  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 81, 52, 44, 10 };
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
@@ -117,16 +126,23 @@ namespace {
   Value Evaluation<T>::value() {
 
     Score mobility[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
+    Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
 
-    // Initialize mobility area bitboards for all colors
+    // King Safety variables
+    Bitboard kingRing[COLOR_NB];
+    int kingAttackersCount[COLOR_NB] = {0};
+    int kingAttackWeight[COLOR_NB] = {0};
+    int kingAttacksCount[COLOR_NB] = {0};
+
+    // Initialize mobility area bitboards and king rings for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
         
-        Bitboard enemyPawnAttacks = (enemies == TEAM_RED_YELLOW) 
-                                    ? (pawnAttacks[RED]  | pawnAttacks[YELLOW])
-                                    : (pawnAttacks[BLUE] | pawnAttacks[GREEN]);
+        Bitboard enemyPawnAttacks = pawnAttacks[e1] | pawnAttacks[e2];
 
         Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
         
@@ -134,9 +150,45 @@ namespace {
         // or controlled by enemy pawns are excluded from the mobility area.
         mobilityArea[us] = ~(blocked | pos.pieces(us, KING) | pos.pieces(us, QUEEN) 
                              | pos.blockers_for_king(us) | enemyPawnAttacks);
+
+        // Define the virtual King Ring (the king square plus adjacent squares)
+        if (pos.count<KING>(us) == 1) {
+            Square ksq = pos.square<KING>(us);
+            kingRing[us] = PseudoAttacks[KING][ksq] | square_bb(ksq);
+
+            // Register initial pawn attackers to the King Ring
+            if (kingRing[us] & enemyPawnAttacks) {
+                kingAttackersCount[us] += popcount(kingRing[us] & enemyPawnAttacks);
+            }
+        } else {
+            kingRing[us] = Bitboard::zero();
+        }
     }
 
-    // Compute mobility for all pieces
+    // Helper lambda to track attacks by minor and major pieces against enemy king rings
+    auto update_king_attacks = [&](Color us, const Bitboard& b, PieceType pt) {
+        Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+        int weight = KingAttackWeights[pt];
+
+        Bitboard att1 = b & kingRing[e1];
+        if (att1) {
+            kingAttackersCount[e1]++;
+            kingAttackWeight[e1] += weight;
+            kingAttacksCount[e1] += popcount(att1);
+        }
+
+        Bitboard att2 = b & kingRing[e2];
+        if (att2) {
+            kingAttackersCount[e2]++;
+            kingAttackWeight[e2] += weight;
+            kingAttacksCount[e2] += popcount(att2);
+        }
+    };
+
+    // Compute mobility and king danger for all pieces
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
@@ -151,6 +203,7 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(KNIGHT, popcount(b & mobilityArea[us]));
+            update_king_attacks(us, b, KNIGHT);
         }
 
         // Bishops
@@ -164,6 +217,7 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(BISHOP, popcount(b & mobilityArea[us]));
+            update_king_attacks(us, b, BISHOP);
         }
 
         // Rooks
@@ -177,6 +231,7 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
+            update_king_attacks(us, b, ROOK);
 
             // Rook on open or semi-open file bonus
             // In 4PC, Red/Yellow files are vertical, Blue/Green are horizontal.
@@ -203,6 +258,32 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(QUEEN, popcount(b & mobilityArea[us]));
+            update_king_attacks(us, b, QUEEN);
+        }
+    }
+
+    // Evaluate King Danger for each active player
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        if (pos.count<KING>(us) != 1) continue;
+
+        Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+        bool opponent_has_queen = pos.count<QUEEN>(e1) > 0 || pos.count<QUEEN>(e2) > 0;
+
+        int danger = kingAttackersCount[us] * kingAttackWeight[us] + 69 * kingAttacksCount[us];
+
+        // Scale down danger dynamically if no enemy queen is present on the board
+        danger -= 873 * !opponent_has_queen;
+
+        if (danger > 100) {
+            int penalty = danger * danger / 4096;
+            penalty = std::min(penalty, 1000); // Cap extreme bounds
+
+            // Taper the safety penalty as the game state approaches an endgame
+            kingSafety[us] = make_score(-penalty, -penalty / 16);
         }
     }
 
@@ -214,7 +295,7 @@ namespace {
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
-    // 1. Calculate material and mobility for all colors
+    // 1. Calculate material, mobility, and safety for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
         
@@ -229,12 +310,16 @@ namespace {
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
-        Value colMg = matMg + mobMg;
-        Value colEg = matEg + mobEg;
+        Value safeMg = mg_value(kingSafety[col]);
+        Value safeEg = eg_value(kingSafety[col]);
+
+        Value colMg = matMg + mobMg + safeMg;
+        Value colEg = matEg + mobEg + safeEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
             Trace::add(MOBILITY, col, mobMg);
+            Trace::add(KING, col, safeMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -286,7 +371,7 @@ namespace Eval {
 /// evaluation of the position from the point of view of the side to move.
 
 Value evaluate(const Position& pos) {
-    // static evaluation is generatlly not called when in check.
+    // static evaluation is generally not called when in check.
     assert(!pos.checkers());
 
     return Evaluation<NO_TRACE>(pos).value();
@@ -324,6 +409,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][GREEN]) << " |\n"
+       << "| King Safety| " 
+       << std::setw(6) << to_cp(scores[KING][RED]) << " | "
+       << std::setw(6) << to_cp(scores[KING][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[KING][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[KING][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
