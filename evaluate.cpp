@@ -327,7 +327,7 @@ namespace {
             danger += 150; // Extra flat penalty if coordinated by both enemies
         }
 
-        // 2. Weak and Undefended Squares in King Ring
+        // 2. Weak, Critically Weak, and Undefended Squares in King Ring
         Bitboard attackedByEnemies = attackedBy[e1] | attackedBy[e2];
         Bitboard attackedByEnemies2 = attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2]);
 
@@ -337,10 +337,12 @@ namespace {
 
         // Weak: Attacked by enemies, but not defended twice by our team
         Bitboard weak = kingRing[us] & attackedByEnemies & ~defendedByTeam2;
+        // Critically Weak: Attacked twice by enemies, but not defended twice by our team
+        Bitboard criticallyWeak = kingRing[us] & attackedByEnemies2 & ~defendedByTeam2;
         // Undefended: Attacked by enemies, but completely undefended by our team
         Bitboard undefended = kingRing[us] & attackedByEnemies & ~defendedByTeam;
 
-        danger += 80 * popcount(weak) + 100 * popcount(undefended);
+        danger += 80 * popcount(weak) + 40 * popcount(criticallyWeak) + 100 * popcount(undefended);
 
         // 3. Lightweight Pawn Shield Evaluation
         Square ksq = pos.square<KING>(us);
