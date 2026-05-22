@@ -101,6 +101,14 @@ namespace {
       }
   }
 
+  // Helper to calculate double pawn attacks for a given color
+  inline Bitboard pawn_double_attacks_bb(Color c, const Bitboard& b) {
+      if (c == RED)         return shift<NORTH_WEST>(b) & shift<NORTH_EAST>(b);
+      else if (c == BLUE)   return shift<NORTH_EAST>(b) & shift<SOUTH_EAST>(b);
+      else if (c == YELLOW) return shift<SOUTH_EAST>(b) & shift<SOUTH_WEST>(b);
+      else                  return shift<SOUTH_WEST>(b) & shift<NORTH_WEST>(b);
+  }
+
   // Evaluation class computes and stores attacks tables and other working data
   template<Tracing T>
   class Evaluation {
@@ -152,9 +160,16 @@ namespace {
         
         Bitboard enemyPawnAttacks = pawnAttacks[e1] | pawnAttacks[e2];
 
-        // Initialize attack maps with pawn attacks
-        attackedBy[us] = pawnAttacks[us];
-        attackedBy2[us] = Bitboard::zero();
+        // Initialize pawn and king attacks for defense tracking
+        Bitboard pawns = pos.pieces(us, PAWN);
+        Bitboard dblPawnAttacks = pawn_double_attacks_bb(us, pawns);
+        Bitboard kingAttacks = (pos.count<KING>(us) == 1) 
+                             ? PseudoAttacks[KING][pos.square<KING>(us)] 
+                             : Bitboard::zero();
+
+        // Initialize attack maps incorporating pawn and king attacks
+        attackedBy[us] = pawnAttacks[us] | kingAttacks;
+        attackedBy2[us] = dblPawnAttacks | (pawnAttacks[us] & kingAttacks);
         defendedByMinorsAndPawns[us] = Bitboard::zero();
 
         Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
@@ -294,8 +309,10 @@ namespace {
             }
         }
 
-        // At this point, attackedBy[us] contains Pawns + Knights + Bishops + Rooks
-        defendedByMinorsAndPawns[us] = attackedBy[us];
+        // At this point, attackedBy[us] contains Pawns + King + Knights + Bishops + Rooks.
+        // We exclude King attacks to accurately isolate minors and pawns for defense tracking.
+        Bitboard kingAttacks = (ksq != SQ_NONE) ? PseudoAttacks[KING][ksq] : Bitboard::zero();
+        defendedByMinorsAndPawns[us] = attackedBy[us] & ~kingAttacks;
 
         // Queens
         Bitboard queens = pos.pieces(us, QUEEN);
