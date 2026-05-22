@@ -367,8 +367,18 @@ namespace {
         Bitboard blockers = pos.blockers_for_king(us);
         danger += 98 * popcount(blockers);
 
-        // 4. Lightweight Pawn Shield Evaluation
+        // 4. Slider Ray Threats
         Square ksq = pos.square<KING>(us);
+        Bitboard rookRays = attacks_bb<ROOK>(ksq, occ);
+        Bitboard bishopRays = attacks_bb<BISHOP>(ksq, occ);
+
+        Bitboard enemyRooks = pos.pieces(e1, ROOK) | pos.pieces(e1, QUEEN) | pos.pieces(e2, ROOK) | pos.pieces(e2, QUEEN);
+        Bitboard enemyBishops = pos.pieces(e1, BISHOP) | pos.pieces(e1, QUEEN) | pos.pieces(e2, BISHOP) | pos.pieces(e2, QUEEN);
+
+        int rayThreats = popcount(rookRays & enemyRooks) + popcount(bishopRays & enemyBishops);
+        danger += 80 * rayThreats;
+
+        // 5. Lightweight Pawn Shield Evaluation
         Direction Up = pawn_push(us);
         Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
         Direction Right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
