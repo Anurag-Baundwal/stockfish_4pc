@@ -141,6 +141,10 @@ namespace {
 
     Bitboard attackedBy[COLOR_NB];
     Bitboard attackedBy2[COLOR_NB];
+    Bitboard attackedByRooks[COLOR_NB];
+    Bitboard attackedByBishops[COLOR_NB];
+    Bitboard attackedByKnights[COLOR_NB];
+    Bitboard attackedByQueens[COLOR_NB];
 
     // Initialize mobility area bitboards and king rings for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
@@ -154,6 +158,10 @@ namespace {
         // Initialize attack maps with pawn attacks
         attackedBy[us] = pawnAttacks[us];
         attackedBy2[us] = Bitboard::zero();
+        attackedByRooks[us] = Bitboard::zero();
+        attackedByBishops[us] = Bitboard::zero();
+        attackedByKnights[us] = Bitboard::zero();
+        attackedByQueens[us] = Bitboard::zero();
 
         Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
         
@@ -227,6 +235,7 @@ namespace {
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
+            attackedByKnights[us] |= b;
 
             // King Protector penalty
             if (ksq != SQ_NONE) {
@@ -251,6 +260,7 @@ namespace {
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
+            attackedByBishops[us] |= b;
 
             // King Protector penalty
             if (ksq != SQ_NONE) {
@@ -275,6 +285,7 @@ namespace {
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
+            attackedByRooks[us] |= b;
 
             // Rook on open or semi-open file bonus
             // In 4PC, Red/Yellow files are vertical, Blue/Green are horizontal.
@@ -306,6 +317,7 @@ namespace {
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
+            attackedByQueens[us] |= b;
         }
     }
 
@@ -313,6 +325,8 @@ namespace {
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         if (pos.count<KING>(us) != 1) continue;
+
+        Square ksq = pos.square<KING>(us);
 
         Team enemies = ~team_of(us);
         Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
@@ -342,8 +356,59 @@ namespace {
 
         danger += 80 * popcount(weak) + 100 * popcount(undefended);
 
-        // 3. Lightweight Pawn Shield Evaluation
-        Square ksq = pos.square<KING>(us);
+        // 3. Slider Ray Threats (Safe/Unsafe Checks Evaluation)
+        Bitboard unsafeChecks = Bitboard::zero();
+
+        // X-ray through our team's queens (both ours and partner's)
+        Bitboard b1 = attacks_bb<ROOK>(ksq, occ ^ pos.pieces(us, QUEEN) ^ pos.pieces(partner, QUEEN));
+        Bitboard b2 = attacks_bb<BISHOP>(ksq, occ ^ pos.pieces(us, QUEEN) ^ pos.pieces(partner, QUEEN));
+
+        // "Safe" squares: not occupied by enemy, and either undefended by our team or
+        // classified as a weak square doubly attacked by enemies
+        Bitboard safe = ~pos.pieces(e1) & ~pos.pieces(e2);
+        safe &= ~(attackedBy[us] | attackedBy[partner]) 
+              | (weak & (attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2])));
+
+        Bitboard enemyRookAttacks = attackedByRooks[e1] | attackedByRooks[e2];
+        Bitboard enemyBishopAttacks = attackedByBishops[e1] | attackedByBishops[e2];
+        Bitboard enemyQueenAttacks = attackedByQueens[e1] | attackedByQueens[e2];
+        Bitboard enemyKnightAttacks = attackedByKnights[e1] | attackedByKnights[e2];
+
+        // Rook checks
+        Bitboard rookChecks = b1 & safe & enemyRookAttacks;
+        if (rookChecks) {
+            danger += 1080;
+        } else {
+            unsafeChecks |= b1 & enemyRookAttacks;
+        }
+
+        // Queen checks (safe, undefended by our team's queens, and no rook checks)
+        Bitboard queenChecks = (b1 | b2) & enemyQueenAttacks & safe 
+                             & ~attackedByQueens[us] & ~attackedByQueens[partner] 
+                             & ~rookChecks;
+        if (queenChecks) {
+            danger += 780;
+        }
+
+        // Bishop checks
+        Bitboard bishopChecks = b2 & safe & enemyBishopAttacks & ~queenChecks;
+        if (bishopChecks) {
+            danger += 635;
+        } else {
+            unsafeChecks |= b2 & enemyBishopAttacks;
+        }
+
+        // Knight checks
+        Bitboard knightChecks = PseudoAttacks[KNIGHT][ksq] & enemyKnightAttacks;
+        if (knightChecks & safe) {
+            danger += 790;
+        } else {
+            unsafeChecks |= knightChecks;
+        }
+
+        danger += 148 * popcount(unsafeChecks);
+
+        // 4. Lightweight Pawn Shield Evaluation
         Direction Up = pawn_push(us);
         Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
         Direction Right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
