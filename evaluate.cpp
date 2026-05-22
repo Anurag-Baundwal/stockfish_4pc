@@ -141,6 +141,7 @@ namespace {
 
     Bitboard attackedBy[COLOR_NB];
     Bitboard attackedBy2[COLOR_NB];
+    Bitboard defendedByMinorsAndPawns[COLOR_NB];
 
     // Initialize mobility area bitboards and king rings for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
@@ -154,6 +155,7 @@ namespace {
         // Initialize attack maps with pawn attacks
         attackedBy[us] = pawnAttacks[us];
         attackedBy2[us] = Bitboard::zero();
+        defendedByMinorsAndPawns[us] = Bitboard::zero();
 
         Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
         
@@ -292,6 +294,9 @@ namespace {
             }
         }
 
+        // At this point, attackedBy[us] contains Pawns + Knights + Bishops + Rooks
+        defendedByMinorsAndPawns[us] = attackedBy[us];
+
         // Queens
         Bitboard queens = pos.pieces(us, QUEEN);
         while (queens) {
@@ -327,20 +332,18 @@ namespace {
             danger += 150; // Extra flat penalty if coordinated by both enemies
         }
 
-        // 2. Weak and Undefended Squares in King Ring
+        // 2. Weak Squares in King Ring (Stockfish 11 formulation adapted for 4PC)
         Bitboard attackedByEnemies = attackedBy[e1] | attackedBy[e2];
-        Bitboard attackedByEnemies2 = attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2]);
 
         Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
-        Bitboard defendedByTeam = attackedBy[us] | attackedBy[partner];
         Bitboard defendedByTeam2 = attackedBy2[us] | attackedBy2[partner] | (attackedBy[us] & attackedBy[partner]);
+        Bitboard defendedByTeamMinorsAndPawns = defendedByMinorsAndPawns[us] | defendedByMinorsAndPawns[partner];
 
-        // Weak: Attacked by enemies, but not defended twice by our team
-        Bitboard weak = kingRing[us] & attackedByEnemies & ~defendedByTeam2;
-        // Undefended: Attacked by enemies, but completely undefended by our team
-        Bitboard undefended = kingRing[us] & attackedByEnemies & ~defendedByTeam;
+        // Weak: Attacked by enemies, not defended twice by our team, and any defense
+        // is not coming from our team's minor pieces or pawns.
+        Bitboard weak = kingRing[us] & attackedByEnemies & ~defendedByTeam2 & ~defendedByTeamMinorsAndPawns;
 
-        danger += 80 * popcount(weak) + 100 * popcount(undefended);
+        danger += 185 * popcount(weak);
 
         // 3. Lightweight Pawn Shield Evaluation
         Square ksq = pos.square<KING>(us);
