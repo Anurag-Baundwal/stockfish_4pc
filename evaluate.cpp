@@ -134,6 +134,7 @@ namespace {
     int kingAttackersCount[COLOR_NB] = {0};
     int kingAttackWeight[COLOR_NB] = {0};
     int kingAttacksCount[COLOR_NB] = {0};
+    bool attackedByColor[COLOR_NB][COLOR_NB] = {{false}};
 
     // Initialize mobility area bitboards and king rings for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
@@ -160,6 +161,12 @@ namespace {
             if (kingRing[us] & enemyPawnAttacks) {
                 kingAttackersCount[us] += popcount(kingRing[us] & enemyPawnAttacks);
             }
+            if (kingRing[us] & pawnAttacks[e1]) {
+                attackedByColor[us][e1] = true;
+            }
+            if (kingRing[us] & pawnAttacks[e2]) {
+                attackedByColor[us][e2] = true;
+            }
         } else {
             kingRing[us] = Bitboard::zero();
         }
@@ -178,6 +185,7 @@ namespace {
             kingAttackersCount[e1]++;
             kingAttackWeight[e1] += weight;
             kingAttacksCount[e1] += popcount(att1);
+            attackedByColor[e1][us] = true;
         }
 
         Bitboard att2 = b & kingRing[e2];
@@ -185,6 +193,7 @@ namespace {
             kingAttackersCount[e2]++;
             kingAttackWeight[e2] += weight;
             kingAttacksCount[e2] += popcount(att2);
+            attackedByColor[e2][us] = true;
         }
     };
 
@@ -274,6 +283,30 @@ namespace {
         bool opponent_has_queen = pos.count<QUEEN>(e1) > 0 || pos.count<QUEEN>(e2) > 0;
 
         int danger = kingAttackersCount[us] * kingAttackWeight[us] + 69 * kingAttacksCount[us];
+
+        // 1. Multiple Attacking Colors Penalty
+        if (attackedByColor[us][e1] && attackedByColor[us][e2]) {
+            danger += 150; // Extra flat penalty if coordinated by both enemies
+        }
+
+        // 2. Lightweight Pawn Shield Evaluation
+        Square ksq = pos.square<KING>(us);
+        Direction Up = pawn_push(us);
+        Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
+        Direction Right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
+
+        auto has_friendly_pawn = [&](Square sq) {
+            return is_ok(sq) && pos.pieces(us, PAWN).test(sq);
+        };
+
+        int shield_count = has_friendly_pawn(ksq + Up) 
+                         + has_friendly_pawn(ksq + (Up + Left)) 
+                         + has_friendly_pawn(ksq + (Up + Right));
+
+        if (opponent_has_queen) {
+            if (shield_count == 0)      danger += 120; // Complete lack of pawn shelter
+            else if (shield_count == 1) danger += 40;  // Weak pawn shelter
+        }
 
         // Scale down danger dynamically if no enemy queen is present on the board
         danger -= 873 * !opponent_has_queen;
