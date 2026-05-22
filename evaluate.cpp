@@ -70,6 +70,9 @@ namespace {
   // KingAttackWeights contains evaluation weights for attackers by piece type
   constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 81, 52, 44, 10 };
 
+  // KingProtector penalty
+  constexpr Score KingProtector = S(7, 8);
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -129,12 +132,15 @@ namespace {
     Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
 
-    // King Safety variables
+    // King Safety and Attack Map variables
     Bitboard kingRing[COLOR_NB];
     int kingAttackersCount[COLOR_NB] = {0};
     int kingAttackWeight[COLOR_NB] = {0};
     int kingAttacksCount[COLOR_NB] = {0};
     bool attackedByColor[COLOR_NB][COLOR_NB] = {{false}};
+
+    Bitboard attackedBy[COLOR_NB];
+    Bitboard attackedBy2[COLOR_NB];
 
     // Initialize mobility area bitboards and king rings for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
@@ -144,6 +150,10 @@ namespace {
         Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
         
         Bitboard enemyPawnAttacks = pawnAttacks[e1] | pawnAttacks[e2];
+
+        // Initialize attack maps with pawn attacks
+        attackedBy[us] = pawnAttacks[us];
+        attackedBy2[us] = Bitboard::zero();
 
         Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
         
@@ -213,6 +223,16 @@ namespace {
             
             mobility[us] += mobility_bonus(KNIGHT, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, KNIGHT);
+
+            // Accumulate attack maps
+            attackedBy2[us] |= attackedBy[us] & b;
+            attackedBy[us] |= b;
+
+            // King Protector penalty
+            if (ksq != SQ_NONE) {
+                int dist = distance(s, ksq);
+                mobility[us] -= KingProtector * dist;
+            }
         }
 
         // Bishops
@@ -227,6 +247,16 @@ namespace {
             
             mobility[us] += mobility_bonus(BISHOP, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, BISHOP);
+
+            // Accumulate attack maps
+            attackedBy2[us] |= attackedBy[us] & b;
+            attackedBy[us] |= b;
+
+            // King Protector penalty
+            if (ksq != SQ_NONE) {
+                int dist = distance(s, ksq);
+                mobility[us] -= KingProtector * dist;
+            }
         }
 
         // Rooks
@@ -241,6 +271,10 @@ namespace {
             
             mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, ROOK);
+
+            // Accumulate attack maps
+            attackedBy2[us] |= attackedBy[us] & b;
+            attackedBy[us] |= b;
 
             // Rook on open or semi-open file bonus
             // In 4PC, Red/Yellow files are vertical, Blue/Green are horizontal.
@@ -268,6 +302,10 @@ namespace {
             
             mobility[us] += mobility_bonus(QUEEN, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, QUEEN);
+
+            // Accumulate attack maps
+            attackedBy2[us] |= attackedBy[us] & b;
+            attackedBy[us] |= b;
         }
     }
 
@@ -289,7 +327,22 @@ namespace {
             danger += 150; // Extra flat penalty if coordinated by both enemies
         }
 
-        // 2. Lightweight Pawn Shield Evaluation
+        // 2. Weak and Undefended Squares in King Ring
+        Bitboard attackedByEnemies = attackedBy[e1] | attackedBy[e2];
+        Bitboard attackedByEnemies2 = attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2]);
+
+        Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+        Bitboard defendedByTeam = attackedBy[us] | attackedBy[partner];
+        Bitboard defendedByTeam2 = attackedBy2[us] | attackedBy2[partner] | (attackedBy[us] & attackedBy[partner]);
+
+        // Weak: Attacked by enemies, but not defended twice by our team
+        Bitboard weak = kingRing[us] & attackedByEnemies & ~defendedByTeam2;
+        // Undefended: Attacked by enemies, but completely undefended by our team
+        Bitboard undefended = kingRing[us] & attackedByEnemies & ~defendedByTeam;
+
+        danger += 80 * popcount(weak) + 100 * popcount(undefended);
+
+        // 3. Lightweight Pawn Shield Evaluation
         Square ksq = pos.square<KING>(us);
         Direction Up = pawn_push(us);
         Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
