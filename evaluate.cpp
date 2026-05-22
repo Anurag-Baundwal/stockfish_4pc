@@ -362,7 +362,12 @@ namespace {
 
         danger += 185 * popcount(weak);
 
-        // 3. Lightweight Pawn Shield Evaluation
+        // 3. King Blockers Penalty
+        // Friendly pieces blocking enemy slider attacks against our king
+        Bitboard blockers = pos.blockers_for_king(us);
+        danger += 98 * popcount(blockers);
+
+        // 4. Lightweight Pawn Shield Evaluation
         Square ksq = pos.square<KING>(us);
         Direction Up = pawn_push(us);
         Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
