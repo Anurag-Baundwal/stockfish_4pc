@@ -366,8 +366,7 @@ namespace {
         // "Safe" squares: not occupied by enemy, and either undefended by our team or
         // classified as a weak square doubly attacked by enemies
         Bitboard safe = ~pos.pieces(e1) & ~pos.pieces(e2);
-        safe &= ~(attackedBy[us] | attackedBy[partner]) 
-              | (weak & (attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2])));
+        safe &= ~(attackedBy[us] | attackedBy[partner]) | (weak & attackedByEnemies2);
 
         Bitboard enemyRookAttacks = attackedByRooks[e1] | attackedByRooks[e2];
         Bitboard enemyBishopAttacks = attackedByBishops[e1] | attackedByBishops[e2];
