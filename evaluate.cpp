@@ -21,6 +21,7 @@ namespace Trace {
       // Indices 0-7 are reserved for PieceType values (such as KING = 6)
       MATERIAL = 8,
       MOBILITY,
+      THREAT,
       TOTAL,
       TERM_NB
   };
@@ -70,8 +71,21 @@ namespace {
   // KingAttackWeights contains evaluation weights for attackers by piece type
   constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 81, 52, 44, 10 };
 
-  // KingProtector penalty
+  // King Protector penalty
   constexpr Score KingProtector = S(7, 8);
+
+  // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
+  // which piece type attacks which one.
+  constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
+    S(0, 0), S(6, 32), S(59, 41), S(79, 56), S(90, 119), S(79, 161), S(0, 0), S(0, 0)
+  };
+
+  constexpr Score ThreatByRook[PIECE_TYPE_NB] = {
+    S(0, 0), S(3, 44), S(38, 71), S(38, 61), S(0, 38), S(51, 38), S(0, 0), S(0, 0)
+  };
+
+  // Hanging pieces bonus
+  constexpr Score Hanging = S(69, 36);
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
@@ -130,6 +144,7 @@ namespace {
 
     Score mobility[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
+    Score threats[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
 
     // King Safety and Attack Map variables
@@ -321,6 +336,66 @@ namespace {
         }
     }
 
+    // Evaluate threats for each color using the accumulated attack maps
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+        Bitboard enemyPieces = pos.pieces(e1) | pos.pieces(e2);
+
+        // Defenders of the enemy team (teammates defend each other)
+        Bitboard defendedByEnemies = attackedBy[e1] | attackedBy[e2];
+        Bitboard defendedByEnemies2 = attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2]);
+
+        // Squares strongly protected by the enemy, either because they defend the
+        // square with a pawn, or because they defend the square twice and we don't.
+        Bitboard stronglyProtected = pawnAttacks[e1] | pawnAttacks[e2]
+                                   | (defendedByEnemies2 & ~attackedBy2[us]);
+
+        // Enemies under our attack
+        Bitboard attackedEnemies = enemyPieces & attackedBy[us];
+
+        // Enemies not strongly protected and under our attack
+        Bitboard weak = attackedEnemies & ~stronglyProtected;
+
+        // Enemies strongly protected and under our attack
+        Bitboard defended = attackedEnemies & stronglyProtected;
+
+        // 1. Threat by our pawns on non-pawn enemy pieces (always favorable)
+        Bitboard threatenedByPawn = enemyPieces & ~pos.pieces(PAWN) & pawnAttacks[us];
+        while (threatenedByPawn) {
+            Square s = pop_lsb(threatenedByPawn);
+            PieceType pt = type_of(pos.piece_on(s));
+            bool isWeak = weak.test(s);
+            if (pt == KNIGHT || pt == BISHOP) threats[us] += isWeak ? make_score(64, 48) : make_score(48, 32);
+            else if (pt == ROOK)              threats[us] += isWeak ? make_score(96, 64) : make_score(72, 48);
+            else if (pt == QUEEN)             threats[us] += isWeak ? make_score(160, 110) : make_score(120, 80);
+        }
+
+        // 2. Threats by our minor pieces (Knights/Bishops) on weak enemies and defended non-pawns
+        Bitboard defendedNonPawn = defended & ~pos.pieces(PAWN);
+        Bitboard threatenedByMinor = (defendedNonPawn | weak) & (attackedByKnights[us] | attackedByBishops[us]);
+        while (threatenedByMinor) {
+            Square s = pop_lsb(threatenedByMinor);
+            PieceType pt = type_of(pos.piece_on(s));
+            threats[us] += ThreatByMinor[pt];
+        }
+
+        // 3. Threats by our Rooks on weak enemy pieces and defended enemy Queens
+        Bitboard threatenedByRook = (weak | (defended & pos.pieces(QUEEN))) & attackedByRooks[us];
+        while (threatenedByRook) {
+            Square s = pop_lsb(threatenedByRook);
+            PieceType pt = type_of(pos.piece_on(s));
+            threats[us] += ThreatByRook[pt];
+        }
+
+        // 4. Hanging pieces (undefended or doubly attacked but only singly defended)
+        Bitboard hangingEnemies = weak & (~defendedByEnemies | (~pos.pieces(PAWN) & attackedBy2[us]));
+        threats[us] += Hanging * popcount(hangingEnemies);
+    }
+
     // Evaluate King Danger for each active player
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
@@ -463,13 +538,17 @@ namespace {
         Value safeMg = mg_value(kingSafety[col]);
         Value safeEg = eg_value(kingSafety[col]);
 
-        Value colMg = matMg + mobMg + safeMg;
-        Value colEg = matEg + mobEg + safeEg;
+        Value thrMg = mg_value(threats[col]);
+        Value thrEg = eg_value(threats[col]);
+
+        Value colMg = matMg + mobMg + safeMg + thrMg;
+        Value colEg = matEg + mobEg + safeEg + thrEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
             Trace::add(MOBILITY, col, mobMg);
             Trace::add(KING, col, safeMg);
+            Trace::add(THREAT, col, thrMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -564,6 +643,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[KING][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[KING][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[KING][GREEN]) << " |\n"
+       << "|    Threats | " 
+       << std::setw(6) << to_cp(scores[THREAT][RED]) << " | "
+       << std::setw(6) << to_cp(scores[THREAT][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[THREAT][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[THREAT][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
