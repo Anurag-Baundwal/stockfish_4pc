@@ -87,6 +87,9 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
+  // Queen Target Threat bonuses
+  constexpr Score SliderOnQueen = S(59, 18);
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -394,6 +397,20 @@ namespace {
         // 4. Hanging pieces (undefended or doubly attacked but only singly defended)
         Bitboard hangingEnemies = weak & (~defendedByEnemies | (~pos.pieces(PAWN) & attackedBy2[us]));
         threats[us] += Hanging * popcount(hangingEnemies);
+
+        // 5. Threats against enemy Queens (SliderOnQueen)
+        for (Color enemy : {e1, e2}) {
+            if (pos.count<QUEEN>(enemy) == 1) {
+                Square qsq = pos.square<QUEEN>(enemy);
+                Bitboard safeSquares = mobilityArea[us] & ~stronglyProtected;
+
+                // Slider threats on Queen
+                Bitboard bishopThreats = attackedByBishops[us] & attacks_bb<BISHOP>(qsq, occ);
+                Bitboard rookThreats = attackedByRooks[us] & attacks_bb<ROOK>(qsq, occ);
+                Bitboard sliderThreats = (bishopThreats | rookThreats) & safeSquares & attackedBy2[us];
+                threats[us] += SliderOnQueen * popcount(sliderThreats);
+            }
+        }
     }
 
     // Evaluate King Danger for each active player
