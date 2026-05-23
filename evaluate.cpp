@@ -132,6 +132,29 @@ namespace {
     Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
 
+    // Precompute color mapping and general properties to avoid branching/conditionals in inner loops
+    Color e1_of[COLOR_NB];
+    Color e2_of[COLOR_NB];
+    Color partner_of[COLOR_NB];
+    Direction pawn_left_of[COLOR_NB];
+    Direction pawn_right_of[COLOR_NB];
+    bool hasKing[COLOR_NB];
+
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color col = Color(c);
+        Team enemies = ~team_of(col);
+        e1_of[col] = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        e2_of[col] = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+        partner_of[col] = (col == RED) ? YELLOW : (col == YELLOW) ? RED : (col == BLUE) ? GREEN : BLUE;
+        pawn_left_of[col]  = (col == RED) ? NORTH_WEST : (col == BLUE) ? NORTH_EAST : (col == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
+        pawn_right_of[col] = (col == RED) ? NORTH_EAST : (col == BLUE) ? SOUTH_EAST : (col == YELLOW) ? SOUTH_WEST : NORTH_WEST;
+        hasKing[col] = (pos.count<KING>(col) == 1);
+    }
+
+    bool team_has_queen[TEAM_NB];
+    team_has_queen[TEAM_RED_YELLOW] = pos.count<QUEEN>(RED) > 0 || pos.count<QUEEN>(YELLOW) > 0;
+    team_has_queen[TEAM_BLUE_GREEN] = pos.count<QUEEN>(BLUE) > 0 || pos.count<QUEEN>(GREEN) > 0;
+
     // King Safety and Attack Map variables
     Bitboard kingRing[COLOR_NB];
     int kingAttackersCount[COLOR_NB] = {0};
@@ -149,9 +172,8 @@ namespace {
     // Initialize mobility area bitboards and king rings for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
-        Team enemies = ~team_of(us);
-        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
-        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+        Color e1 = e1_of[us];
+        Color e2 = e2_of[us];
         
         Bitboard enemyPawnAttacks = pawnAttacks[e1] | pawnAttacks[e2];
 
@@ -171,18 +193,19 @@ namespace {
                              | pos.blockers_for_king(us) | enemyPawnAttacks);
 
         // Define the virtual King Ring (the king square plus adjacent squares)
-        if (pos.count<KING>(us) == 1) {
+        if (hasKing[us]) {
             Square ksq = pos.square<KING>(us);
             kingRing[us] = PseudoAttacks[KING][ksq] | square_bb(ksq);
 
             // Register initial pawn attackers to the King Ring
-            if (kingRing[us] & enemyPawnAttacks) {
-                kingAttackersCount[us] += popcount(kingRing[us] & enemyPawnAttacks);
+            Bitboard initPawnAttacks = kingRing[us] & enemyPawnAttacks;
+            if (!initPawnAttacks.is_zero()) {
+                kingAttackersCount[us] += popcount(initPawnAttacks);
             }
-            if (kingRing[us] & pawnAttacks[e1]) {
+            if (!(kingRing[us] & pawnAttacks[e1]).is_zero()) {
                 attackedByColor[us][e1] = true;
             }
-            if (kingRing[us] & pawnAttacks[e2]) {
+            if (!(kingRing[us] & pawnAttacks[e2]).is_zero()) {
                 attackedByColor[us][e2] = true;
             }
         } else {
@@ -192,33 +215,35 @@ namespace {
 
     // Helper lambda to track attacks by minor and major pieces against enemy king rings
     auto update_king_attacks = [&](Color us, const Bitboard& b, PieceType pt) {
-        Team enemies = ~team_of(us);
-        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
-        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-
+        Color e1 = e1_of[us];
+        Color e2 = e2_of[us];
         int weight = KingAttackWeights[pt];
 
-        Bitboard att1 = b & kingRing[e1];
-        if (att1) {
-            kingAttackersCount[e1]++;
-            kingAttackWeight[e1] += weight;
-            kingAttacksCount[e1] += popcount(att1);
-            attackedByColor[e1][us] = true;
+        if (hasKing[e1]) {
+            Bitboard att1 = b & kingRing[e1];
+            if (!att1.is_zero()) {
+                kingAttackersCount[e1]++;
+                kingAttackWeight[e1] += weight;
+                kingAttacksCount[e1] += popcount(att1);
+                attackedByColor[e1][us] = true;
+            }
         }
 
-        Bitboard att2 = b & kingRing[e2];
-        if (att2) {
-            kingAttackersCount[e2]++;
-            kingAttackWeight[e2] += weight;
-            kingAttacksCount[e2] += popcount(att2);
-            attackedByColor[e2][us] = true;
+        if (hasKing[e2]) {
+            Bitboard att2 = b & kingRing[e2];
+            if (!att2.is_zero()) {
+                kingAttackersCount[e2]++;
+                kingAttackWeight[e2] += weight;
+                kingAttacksCount[e2] += popcount(att2);
+                attackedByColor[e2][us] = true;
+            }
         }
     };
 
     // Compute mobility and king danger for all pieces
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
-        Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
+        Square ksq = hasKing[us] ? pos.square<KING>(us) : SQ_NONE;
         Bitboard blockers = pos.blockers_for_king(us);
 
         // Knights
@@ -321,18 +346,43 @@ namespace {
         }
     }
 
+    // Precompute team-level attack maps to avoid redundant union/intersection operations in the loop
+    Bitboard attackedByTeam[TEAM_NB];
+    attackedByTeam[TEAM_RED_YELLOW] = attackedBy[RED] | attackedBy[YELLOW];
+    attackedByTeam[TEAM_BLUE_GREEN] = attackedBy[BLUE] | attackedBy[GREEN];
+
+    Bitboard attackedByTeam2[TEAM_NB];
+    attackedByTeam2[TEAM_RED_YELLOW] = attackedBy2[RED] | attackedBy2[YELLOW] | (attackedBy[RED] & attackedBy[YELLOW]);
+    attackedByTeam2[TEAM_BLUE_GREEN] = attackedBy2[BLUE] | attackedBy2[GREEN] | (attackedBy[BLUE] & attackedBy[GREEN]);
+
+    Bitboard attackedByRooksTeam[TEAM_NB];
+    attackedByRooksTeam[TEAM_RED_YELLOW] = attackedByRooks[RED] | attackedByRooks[YELLOW];
+    attackedByRooksTeam[TEAM_BLUE_GREEN] = attackedByRooks[BLUE] | attackedByRooks[GREEN];
+
+    Bitboard attackedByBishopsTeam[TEAM_NB];
+    attackedByBishopsTeam[TEAM_RED_YELLOW] = attackedByBishops[RED] | attackedByBishops[YELLOW];
+    attackedByBishopsTeam[TEAM_BLUE_GREEN] = attackedByBishops[BLUE] | attackedByBishops[GREEN];
+
+    Bitboard attackedByQueensTeam[TEAM_NB];
+    attackedByQueensTeam[TEAM_RED_YELLOW] = attackedByQueens[RED] | attackedByQueens[YELLOW];
+    attackedByQueensTeam[TEAM_BLUE_GREEN] = attackedByQueens[BLUE] | attackedByQueens[GREEN];
+
+    Bitboard attackedByKnightsTeam[TEAM_NB];
+    attackedByKnightsTeam[TEAM_RED_YELLOW] = attackedByKnights[RED] | attackedByKnights[YELLOW];
+    attackedByKnightsTeam[TEAM_BLUE_GREEN] = attackedByKnights[BLUE] | attackedByKnights[GREEN];
+
     // Evaluate King Danger for each active player
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
-        if (pos.count<KING>(us) != 1) continue;
+        if (!hasKing[us]) continue;
 
         Square ksq = pos.square<KING>(us);
+        Team usTeam = team_of(us);
+        Team enemyTeam = ~usTeam;
+        Color e1 = e1_of[us];
+        Color e2 = e2_of[us];
 
-        Team enemies = ~team_of(us);
-        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
-        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-
-        bool opponent_has_queen = pos.count<QUEEN>(e1) > 0 || pos.count<QUEEN>(e2) > 0;
+        bool opponent_has_queen = team_has_queen[enemyTeam];
 
         int danger = kingAttackersCount[us] * kingAttackWeight[us] + 69 * kingAttacksCount[us];
 
@@ -342,12 +392,12 @@ namespace {
         }
 
         // 2. Weak and Undefended Squares in King Ring
-        Bitboard attackedByEnemies = attackedBy[e1] | attackedBy[e2];
-        Bitboard attackedByEnemies2 = attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2]);
+        Bitboard attackedByEnemies = attackedByTeam[enemyTeam];
+        Bitboard attackedByEnemies2 = attackedByTeam2[enemyTeam];
 
-        Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
-        Bitboard defendedByTeam = attackedBy[us] | attackedBy[partner];
-        Bitboard defendedByTeam2 = attackedBy2[us] | attackedBy2[partner] | (attackedBy[us] & attackedBy[partner]);
+        Color partner = partner_of[us];
+        Bitboard defendedByTeam = attackedByTeam[usTeam];
+        Bitboard defendedByTeam2 = attackedByTeam2[usTeam];
 
         // Weak: Attacked by enemies, but not defended twice by our team
         Bitboard weak = kingRing[us] & attackedByEnemies & ~defendedByTeam2;
@@ -365,17 +415,17 @@ namespace {
 
         // "Safe" squares: not occupied by enemy, and either undefended by our team or
         // classified as a weak square doubly attacked by enemies
-        Bitboard safe = ~pos.pieces(e1) & ~pos.pieces(e2);
-        safe &= ~(attackedBy[us] | attackedBy[partner]) | (weak & attackedByEnemies2);
+        Bitboard safe = ~pos.pieces(enemyTeam);
+        safe &= ~defendedByTeam | (weak & attackedByEnemies2);
 
-        Bitboard enemyRookAttacks = attackedByRooks[e1] | attackedByRooks[e2];
-        Bitboard enemyBishopAttacks = attackedByBishops[e1] | attackedByBishops[e2];
-        Bitboard enemyQueenAttacks = attackedByQueens[e1] | attackedByQueens[e2];
-        Bitboard enemyKnightAttacks = attackedByKnights[e1] | attackedByKnights[e2];
+        Bitboard enemyRookAttacks = attackedByRooksTeam[enemyTeam];
+        Bitboard enemyBishopAttacks = attackedByBishopsTeam[enemyTeam];
+        Bitboard enemyQueenAttacks = attackedByQueensTeam[enemyTeam];
+        Bitboard enemyKnightAttacks = attackedByKnightsTeam[enemyTeam];
 
         // Rook checks
         Bitboard rookChecks = b1 & safe & enemyRookAttacks;
-        if (rookChecks) {
+        if (!rookChecks.is_zero()) {
             danger += 1080;
         } else {
             unsafeChecks |= b1 & enemyRookAttacks;
@@ -385,13 +435,13 @@ namespace {
         Bitboard queenChecks = (b1 | b2) & enemyQueenAttacks & safe 
                              & ~attackedByQueens[us] & ~attackedByQueens[partner] 
                              & ~rookChecks;
-        if (queenChecks) {
+        if (!queenChecks.is_zero()) {
             danger += 780;
         }
 
         // Bishop checks
         Bitboard bishopChecks = b2 & safe & enemyBishopAttacks & ~queenChecks;
-        if (bishopChecks) {
+        if (!bishopChecks.is_zero()) {
             danger += 635;
         } else {
             unsafeChecks |= b2 & enemyBishopAttacks;
@@ -399,7 +449,7 @@ namespace {
 
         // Knight checks
         Bitboard knightChecks = PseudoAttacks[KNIGHT][ksq] & enemyKnightAttacks;
-        if (knightChecks & safe) {
+        if (!(knightChecks & safe).is_zero()) {
             danger += 790;
         } else {
             unsafeChecks |= knightChecks;
@@ -409,8 +459,8 @@ namespace {
 
         // 4. Lightweight Pawn Shield Evaluation
         Direction Up = pawn_push(us);
-        Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
-        Direction Right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
+        Direction Left = pawn_left_of[us];
+        Direction Right = pawn_right_of[us];
 
         auto has_friendly_pawn = [&](Square sq) {
             return is_ok(sq) && pos.pieces(us, PAWN).test(sq);
