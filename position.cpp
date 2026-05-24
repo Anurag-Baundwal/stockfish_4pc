@@ -1258,6 +1258,81 @@ bool Position::gives_check(Move m) const {
     return false;
 }
 
+bool Position::gives_check_to(Move m, Color them) const {
+    Square from = m.from_sq();
+    Square to = m.to_sq();
+    Piece pc = piece_on(from);
+    
+    assert(team_of(them) != team_of(sideToMove));
+    
+    Square k = (count<KING>(them) == 1) ? square<KING>(them) : SQ_NONE;
+    if (k == SQ_NONE) return false;
+
+    // 1. Direct Check
+    if (!m.is_promotion()) {
+        if (type_of(pc) == PAWN) {
+            if (PawnAttacks[sideToMove][to].test(k)) return true;
+        } else {
+            if (attacks_bb(type_of(pc), to, pieces()).test(k)) return true;
+        }
+    }
+
+    // 2. Discovered Check
+    if (st->blockersForKing[them].test(from)) {
+        if (!line_bb(k, to).test(from) || m.type_of() == CASTLING) return true;
+    }
+
+    switch (m.type_of()) {
+        case NORMAL:
+            return false;
+
+        case PROMOTION: {
+            Bitboard occ = pieces();
+            occ.clear_bit(from);
+            Bitboard att = attacks_bb(m.promotion_type(), to, occ);
+            if (att.test(k)) return true;
+            return false;
+        }
+
+        case EN_PASSANT: {
+            Square victimSq = SQ_NONE;
+            for (int c = 0; c < COLOR_NB; ++c) {
+                if (st->epSquares[c] == to) {
+                   victimSq = Square(to + pawn_push(Color(c)));
+                   break; 
+                }
+            }
+            if (victimSq != SQ_NONE) {
+                Bitboard occ = pieces();
+                occ.clear_bit(from);
+                occ.clear_bit(victimSq);
+                occ.set_bit(to);
+
+                Bitboard teamPieces = pieces(team_of(sideToMove));
+                Bitboard rookQueens = teamPieces & (pieces(ROOK) | pieces(QUEEN));
+                Bitboard bishopQueens = teamPieces & (pieces(BISHOP) | pieces(QUEEN));
+
+                if ((attacks_bb<ROOK>  (k, occ) & rookQueens  ).operator bool()) return true;
+                if ((attacks_bb<BISHOP>(k, occ) & bishopQueens).operator bool()) return true;
+
+                if (m.is_promotion()) {
+                    return attacks_bb(m.promotion_type(), to, occ).test(k);
+                } else {
+                    return PawnAttacks[sideToMove][to].test(k);
+                }
+            }
+            return false;
+        }
+
+        case CASTLING: {
+            Square rto = Square((from + to) / 2);
+            if (attacks_bb<ROOK>(rto, pieces()).test(k)) return true;
+            return false;
+        }
+    }
+    return false;
+}
+
 bool Position::legal(Move m) const {
     // Fast path: Capturing an enemy king is ALWAYS legal because it immediately wins us the game.
     if (type_of(piece_on(m.to_sq())) == KING) {

@@ -389,8 +389,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     const bool     allNode  = !(PvNode || cutNode);
 
     // Dive into quiescence search when the depth reaches zero
-    if (depth <= 0)
+    if (depth <= 0) {
+        ss->checksDepth = 1;
+        ss->qsearchStartNodes = nodes.load(std::memory_order_relaxed);
         return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
+    }
 
     // Limit the depth if extensions made it too large
     depth = std::min(depth, MAX_PLY - 1);
@@ -902,6 +905,21 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     ss->inCheck = pos.checkers().operator bool();
     moveCount   = 0;
 
+    // If we are in check, the sequence is only preserved if we have <= 1 evasion.
+    // Extremely fast evasion counting without full MoveList<LEGAL> memory footprint.
+    if (ss->inCheck && ss->checksDepth > 0) {
+        MoveList<EVASIONS> ml(pos);
+        int num_evasions = 0;
+        for (const auto& m : ml) {
+            if (pos.legal(m)) {
+                if (++num_evasions > 1) {
+                    ss->checksDepth = 0;
+                    break;
+                }
+            }
+        }
+    }
+
     // Used to send selDepth info to GUI
     if (PvNode && selDepth < ss->ply + 1)
         selDepth = ss->ply + 1;
@@ -993,7 +1011,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         moveCount++;
 
         // Step 7. Pruning
-        if (!is_loss(bestValue)) {
+        // IMPORTANT: Must NOT prune evasions when inCheck is true!
+        if (!ss->inCheck && !is_loss(bestValue)) {
             // Futility pruning and moveCount pruning
             if (!givesCheck 
                 && move.to_sq() != prevSq 
@@ -1026,6 +1045,13 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         }
 
         // Step 8. Make and search the move
+        if (ss->inCheck || givesCheck) {
+            (ss + 1)->checksDepth = ss->checksDepth;
+        } else {
+            (ss + 1)->checksDepth = 0; // Captures not giving check break sequence
+        }
+        (ss + 1)->qsearchStartNodes = ss->qsearchStartNodes;
+
         do_move(pos, move, st, givesCheck, ss);
 
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
@@ -1052,6 +1078,107 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                     alpha = value;
                 else
                     break; // Fail high
+            }
+        }
+    }
+
+    // Step 9a. Generate and search quiet checks if in an active sequence
+    bool generate_checks = !ss->inCheck 
+                        && ss->checksDepth > 0 
+                        && (nodes.load(std::memory_order_relaxed) - ss->qsearchStartNodes < 500)
+                        && bestValue < beta;
+
+    if (generate_checks) {
+        Color next_player = pos.side_to_move();
+        ++next_player;
+
+        Square ksq = (pos.count<KING>(next_player) == 1) ? pos.square<KING>(next_player) : SQ_NONE;
+
+        if (ksq != SQ_NONE) {
+            Color us = pos.side_to_move();
+            Bitboard occ = pos.pieces();
+            
+            // Ultra-fast check squares lookup map caching
+            Bitboard check_sq_pawn   = PawnAttacks[Color((us + 2) % 4)][ksq];
+            Bitboard check_sq_knight = attacks_bb<KNIGHT>(ksq, occ);
+            Bitboard check_sq_bishop = attacks_bb<BISHOP>(ksq, occ);
+            Bitboard check_sq_rook   = attacks_bb<ROOK>(ksq, occ);
+            Bitboard check_sq_queen  = check_sq_bishop | check_sq_rook;
+            
+            Bitboard dc_blockers = pos.blockers_for_king(next_player) & pos.pieces(us);
+
+            MoveList<QUIETS> ml(pos);
+            std::vector<Move> quietChecks;
+            
+            for (const auto& m : ml) {
+                Square from = m.from_sq();
+                Square to = m.to_sq();
+                Piece pc = pos.piece_on(from);
+                bool m_gives_check = false;
+
+                if (!m.is_promotion()) {
+                    PieceType pt = type_of(pc);
+                    if (pt == PAWN) m_gives_check = check_sq_pawn.test(to);
+                    else if (pt == KNIGHT) m_gives_check = check_sq_knight.test(to);
+                    else if (pt == BISHOP) m_gives_check = check_sq_bishop.test(to);
+                    else if (pt == ROOK) m_gives_check = check_sq_rook.test(to);
+                    else if (pt == QUEEN) m_gives_check = check_sq_queen.test(to);
+                }
+
+                if (!m_gives_check && dc_blockers.test(from)) {
+                    if (!line_bb(ksq, to).test(from) || m.type_of() == CASTLING) {
+                        m_gives_check = true;
+                    }
+                }
+
+                if (!m_gives_check && m.type_of() != NORMAL) {
+                    m_gives_check = pos.gives_check_to(m, next_player);
+                }
+
+                if (m_gives_check && pos.legal(m)) {
+                    quietChecks.push_back(m);
+                }
+            }
+
+            if (!quietChecks.empty()) {
+                // Sort the moves directly using history heuristics
+                std::sort(quietChecks.begin(), quietChecks.end(), [&](Move a, Move b) {
+                    return mainHistory[us][a.raw() & 0xFFFF] > mainHistory[us][b.raw() & 0xFFFF];
+                });
+
+                for (Move m : quietChecks) {
+                    if (bestValue >= beta || threads.stop.load(std::memory_order_relaxed))
+                        break;
+
+                    bool q_givesCheck = true;
+                    moveCount++;
+
+                    if (!pos.see_ge(m, -73))
+                        continue;
+
+                    (ss + 1)->checksDepth = ss->checksDepth;
+                    (ss + 1)->qsearchStartNodes = ss->qsearchStartNodes;
+
+                    do_move(pos, m, st, q_givesCheck, ss);
+                    value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
+                    undo_move(pos, m);
+
+                    if (threads.stop.load(std::memory_order_relaxed))
+                        return VALUE_ZERO;
+
+                    if (value > bestValue) {
+                        bestValue = value;
+                        if (value > alpha) {
+                            bestMove = m;
+                            if (PvNode)
+                                update_pv(ss->pv, m, (ss + 1)->pv);
+                            if (value < beta)
+                                alpha = value;
+                            else
+                                break; // Fail high
+                        }
+                    }
+                }
             }
         }
     }
