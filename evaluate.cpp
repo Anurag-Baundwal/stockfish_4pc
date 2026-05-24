@@ -74,6 +74,9 @@ namespace {
   // King Protector penalty
   constexpr Score KingProtector = S(7, 8);
 
+  // Penalty for a King being in check
+  constexpr Score KingInCheckPenalty = S(250, 40);
+
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
   constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
@@ -509,6 +512,11 @@ namespace {
 
             // Taper the safety penalty as the game state approaches an endgame
             kingSafety[us] = make_score(-penalty, -penalty / 16);
+        }
+
+        // Apply a penalty if the king is currently in check
+        if (pos.attackers_to_exist(ksq, occ, enemies)) {
+            kingSafety[us] -= KingInCheckPenalty;
         }
     }
 
