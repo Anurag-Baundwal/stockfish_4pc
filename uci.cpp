@@ -106,7 +106,7 @@ std::string UCIEngine::move(Move m) {
     std::ostringstream ss;
     ss << m.from_sq() << m.to_sq();
 
-    if (m.type_of() == PROMOTION)
+    if (m.is_promotion())
         ss << " pnbrqk"[m.promotion_type()];
 
     return ss.str();
