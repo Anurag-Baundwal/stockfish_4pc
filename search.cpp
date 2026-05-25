@@ -998,7 +998,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
             if (!givesCheck 
                 && move.to_sq() != prevSq 
                 && !is_loss(futilityBase)
-                && move.type_of() != PROMOTION
+                && !move.is_promotion()
                 && type_of(pos.piece_on(move.to_sq())) != KING) {
                 if (moveCount > 2)
                     continue;
