@@ -20,8 +20,8 @@
 #define TT_H_INCLUDED
 
 #include <tuple>
-#include <vector>
 
+#include "memory.h"
 #include "types.h"
 
 #if defined(_MSC_VER) && defined(_M_X64)
@@ -31,6 +31,7 @@
 namespace Stockfish {
 
 class ThreadPool; // Forward Declaration
+struct Cluster;   // Forward Declaration
 
 // Utility to calculate the high 64 bits of a 128-bit multiplication.
 inline size_t mul_hi64(uint64_t a, uint64_t b) {
@@ -92,17 +93,10 @@ struct TTWriter {
 // With 4 bytes padding, a Cluster perfectly fits inside a 64-byte CPU cache line.
 static constexpr int ClusterSize = 5;
 
-// Force 64-byte memory alignment to prevent cache-line spanning
-struct alignas(64) Cluster;
-
 class TranspositionTable {
 
    public:
-    TranspositionTable();
-    ~TranspositionTable();
-
-    TranspositionTable(const TranspositionTable&) = delete;
-    TranspositionTable& operator=(const TranspositionTable&) = delete;
+    ~TranspositionTable() { aligned_large_pages_free(table); }
 
     void resize(size_t mbSize, ThreadPool& threads); // Set TT size
     void clear(ThreadPool& threads);                 // Re-initialize memory, multithreaded
@@ -118,8 +112,10 @@ class TranspositionTable {
       const;  // This is the hash function; its only external use is memory prefetching.
 
    private:
-    mutable std::vector<Cluster> table;
-    size_t                       clusterCount = 0;
+    friend struct TTEntry;
+
+    size_t   clusterCount = 0;
+    Cluster* table = nullptr;
 
     uint8_t generation8 = 0;  // Size must be not bigger than TTEntry::genBound8
 };

@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <iostream>
+#include <cstdlib>
 #include "thread.h"
 
 namespace Stockfish {
@@ -137,16 +139,23 @@ struct alignas(64) Cluster {
 
 static_assert(sizeof(Cluster) == 64, "Suboptimal Cluster size! Expected exactly 64 bytes for cache line alignment.");
 
-TranspositionTable::TranspositionTable() = default;
-TranspositionTable::~TranspositionTable() = default;
 
 // Sets the size of the transposition table,
 // measured in megabytes. Transposition table consists
 // of clusters and each cluster consists of ClusterSize number of TTEntry.
 void TranspositionTable::resize(size_t mbSize, ThreadPool& threads) {
-    size_t size = (mbSize * 1024 * 1024) / sizeof(Cluster);
-    table.assign(size, Cluster{});
-    clusterCount = size;
+    aligned_large_pages_free(table);
+
+    clusterCount = (mbSize * 1024 * 1024) / sizeof(Cluster);
+
+    table = static_cast<Cluster*>(aligned_large_pages_alloc(clusterCount * sizeof(Cluster)));
+
+    if (!table)
+    {
+        std::cerr << "Failed to allocate " << mbSize << "MB for transposition table." << std::endl;
+        exit(EXIT_FAILURE);
+    }
+
     clear(threads);
 }
 
@@ -157,7 +166,7 @@ void TranspositionTable::clear(ThreadPool& threads) {
     generation8 = 0;
     const size_t threadCount = threads.num_threads();
     
-    if (threadCount == 0 || table.empty()) return;
+    if (threadCount == 0 || !table) return;
 
     for (size_t i = 0; i < threadCount; ++i) {
         threads.run_on_thread(i, [this, i, threadCount]() {

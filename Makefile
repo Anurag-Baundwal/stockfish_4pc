@@ -18,7 +18,7 @@ else
     EXE ?= stockfish_4pc.exe
 endif
 
-SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp
+SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp memory.cpp misc.cpp movegen.cpp movepick.cpp position.cpp search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp
 
 all:
 	$(CXX) $(CXXFLAGS) $(SRCS) $(LDFLAGS) -o $(EXE)
