@@ -1259,21 +1259,24 @@ bool Position::gives_check(Move m) const {
 }
 
 bool Position::gives_check_to(Move m, Color them) const {
-    Square from = m.from_sq();
-    Square to = m.to_sq();
-    Piece pc = piece_on(from);
-    
     assert(team_of(them) != team_of(sideToMove));
     
     Square k = (count<KING>(them) == 1) ? square<KING>(them) : SQ_NONE;
     if (k == SQ_NONE) return false;
 
+    Square from = m.from_sq();
+    Square to = m.to_sq();
+    Piece pc = piece_on(from);
+    
     // 1. Direct Check
     if (!m.is_promotion()) {
         if (type_of(pc) == PAWN) {
             if (PawnAttacks[sideToMove][to].test(k)) return true;
         } else {
-            if (attacks_bb(type_of(pc), to, pieces()).test(k)) return true;
+            // Use occ with 'from' cleared to avoid self-blocking when moving along a ray
+            Bitboard occ = pieces();
+            occ.clear_bit(from);
+            if (attacks_bb(type_of(pc), to, occ).test(k)) return true;
         }
     }
 
@@ -1289,8 +1292,7 @@ bool Position::gives_check_to(Move m, Color them) const {
         case PROMOTION: {
             Bitboard occ = pieces();
             occ.clear_bit(from);
-            Bitboard att = attacks_bb(m.promotion_type(), to, occ);
-            if (att.test(k)) return true;
+            if (attacks_bb(m.promotion_type(), to, occ).test(k)) return true;
             return false;
         }
 

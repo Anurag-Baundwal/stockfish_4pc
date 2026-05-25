@@ -390,7 +390,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0) {
-        ss->checksDepth = 1;
+        ss->checksDepth = 3; // Enforce depth cascade (3 -> 2 -> 1 -> 0 limit)
         ss->qsearchStartNodes = nodes.load(std::memory_order_relaxed);
         return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
     }
@@ -744,6 +744,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Step 12. Undo move
         undo_move(pos, move);
 
+        assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
+        
         // Finished searching the move. If a stop occurred, return immediately.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
@@ -906,7 +908,6 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     moveCount   = 0;
 
     // If we are in check, the sequence is only preserved if we have <= 1 evasion.
-    // Extremely fast evasion counting without full MoveList<LEGAL> memory footprint.
     if (ss->inCheck && ss->checksDepth > 0) {
         MoveList<EVASIONS> ml(pos);
         int num_evasions = 0;
@@ -998,16 +999,69 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Initialize a MovePicker object for the current position
     MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
 
-    // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
-    while ((move = mp.next_move()) != Move::none()) {
-        assert(move.is_ok());
+    ExtMove badCaptures[MAX_MOVES];
+    int badCapCount = 0;
+    int badCapIdx = 0;
 
-        if (!pos.legal(move))
-            continue;
+    ExtMove quietChecks[MAX_MOVES];
+    int qcCount = 0;
+    int qcIdx = 0;
+
+    int phase = 0; // 0: Good Captures, 1: Quiet Checks, 2: Bad Captures
+
+    // Step 6. Multi-phase loop to process Good Captures -> Quiet Checks -> Bad Captures
+    while (true) {
+        if (phase == 0) {
+            move = mp.next_move();
+            
+            if (move == Move::none()) {
+                phase = 1;
+                // Generate and cleanly sort quiet checks
+                if (!ss->inCheck && ss->checksDepth > 0 && (nodes.load(std::memory_order_relaxed) - ss->qsearchStartNodes < 500) && bestValue < beta) {
+                    Color next_player = pos.side_to_move();
+                    ++next_player;
+                    
+                    if (pos.count<KING>(next_player) == 1) {
+                        Color us = pos.side_to_move();
+                        for (const auto& m : MoveList<QUIETS>(pos)) {
+                            if (m == ttData.move) continue;
+                            if (pos.gives_check_to(m, next_player) && pos.legal(m)) {
+                                quietChecks[qcCount] = m;
+                                quietChecks[qcCount].value = mainHistory[us][m.raw() & 0xFFFF];
+                                qcCount++;
+                            }
+                        }
+                        std::sort(quietChecks, quietChecks + qcCount, [](const ExtMove& a, const ExtMove& b) {
+                            return a.value > b.value;
+                        });
+                    }
+                }
+                continue;
+            }
+            if (!pos.legal(move)) continue;
+
+            // Defer bad captures to phase 2
+            if (move != ttData.move && pos.capture_stage(move) && !pos.see_ge(move, 0)) {
+                badCaptures[badCapCount++] = move;
+                continue;
+            }
+        } else if (phase == 1) {
+            if (qcIdx < qcCount) {
+                move = quietChecks[qcIdx++];
+            } else {
+                phase = 2;
+                continue;
+            }
+        } else {
+            if (badCapIdx < badCapCount) {
+                move = badCaptures[badCapIdx++];
+            } else {
+                break; // All phases complete
+            }
+        }
 
         givesCheck = pos.gives_check(move);
         capture    = pos.capture_stage(move);
-
         moveCount++;
 
         // Step 7. Pruning
@@ -1035,20 +1089,31 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 }
             }
 
-            // Skip non-captures
-            if (!capture)
+            // Skip non-captures unless it is a tactical quiet check to the next player
+            bool is_quiet_check_to_next = false;
+            if (!capture && ss->checksDepth > 0) {
+                Color next_player = pos.side_to_move();
+                ++next_player;
+                if (pos.gives_check_to(move, next_player)) {
+                    is_quiet_check_to_next = true;
+                }
+            }
+
+            if (!capture && !is_quiet_check_to_next)
                 continue;
 
             // Do not search moves with bad enough SEE values
-            if (!pos.see_ge(move, -73))
+            // Quiet checks are permitted deeper thresholding (-200 vs standard -73)
+            int see_threshold = (phase == 1 || is_quiet_check_to_next) ? -200 : -73;
+            if (!pos.see_ge(move, see_threshold))
                 continue;
         }
 
         // Step 8. Make and search the move
-        if (ss->inCheck || givesCheck) {
-            (ss + 1)->checksDepth = ss->checksDepth;
+        if (ss->inCheck || givesCheck || (phase == 1)) {
+            (ss + 1)->checksDepth = ss->checksDepth - 1;
         } else {
-            (ss + 1)->checksDepth = 0; // Captures not giving check break sequence
+            (ss + 1)->checksDepth = 0; // Standard non-checking captures break sequence
         }
         (ss + 1)->qsearchStartNodes = ss->qsearchStartNodes;
 
@@ -1078,107 +1143,6 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                     alpha = value;
                 else
                     break; // Fail high
-            }
-        }
-    }
-
-    // Step 9a. Generate and search quiet checks if in an active sequence
-    bool generate_checks = !ss->inCheck 
-                        && ss->checksDepth > 0 
-                        && (nodes.load(std::memory_order_relaxed) - ss->qsearchStartNodes < 500)
-                        && bestValue < beta;
-
-    if (generate_checks) {
-        Color next_player = pos.side_to_move();
-        ++next_player;
-
-        Square ksq = (pos.count<KING>(next_player) == 1) ? pos.square<KING>(next_player) : SQ_NONE;
-
-        if (ksq != SQ_NONE) {
-            Color us = pos.side_to_move();
-            Bitboard occ = pos.pieces();
-            
-            // Ultra-fast check squares lookup map caching
-            Bitboard check_sq_pawn   = PawnAttacks[Color((us + 2) % 4)][ksq];
-            Bitboard check_sq_knight = attacks_bb<KNIGHT>(ksq, occ);
-            Bitboard check_sq_bishop = attacks_bb<BISHOP>(ksq, occ);
-            Bitboard check_sq_rook   = attacks_bb<ROOK>(ksq, occ);
-            Bitboard check_sq_queen  = check_sq_bishop | check_sq_rook;
-            
-            Bitboard dc_blockers = pos.blockers_for_king(next_player) & pos.pieces(us);
-
-            MoveList<QUIETS> ml(pos);
-            std::vector<Move> quietChecks;
-            
-            for (const auto& m : ml) {
-                Square from = m.from_sq();
-                Square to = m.to_sq();
-                Piece pc = pos.piece_on(from);
-                bool m_gives_check = false;
-
-                if (!m.is_promotion()) {
-                    PieceType pt = type_of(pc);
-                    if (pt == PAWN) m_gives_check = check_sq_pawn.test(to);
-                    else if (pt == KNIGHT) m_gives_check = check_sq_knight.test(to);
-                    else if (pt == BISHOP) m_gives_check = check_sq_bishop.test(to);
-                    else if (pt == ROOK) m_gives_check = check_sq_rook.test(to);
-                    else if (pt == QUEEN) m_gives_check = check_sq_queen.test(to);
-                }
-
-                if (!m_gives_check && dc_blockers.test(from)) {
-                    if (!line_bb(ksq, to).test(from) || m.type_of() == CASTLING) {
-                        m_gives_check = true;
-                    }
-                }
-
-                if (!m_gives_check && m.type_of() != NORMAL) {
-                    m_gives_check = pos.gives_check_to(m, next_player);
-                }
-
-                if (m_gives_check && pos.legal(m)) {
-                    quietChecks.push_back(m);
-                }
-            }
-
-            if (!quietChecks.empty()) {
-                // Sort the moves directly using history heuristics
-                std::sort(quietChecks.begin(), quietChecks.end(), [&](Move a, Move b) {
-                    return mainHistory[us][a.raw() & 0xFFFF] > mainHistory[us][b.raw() & 0xFFFF];
-                });
-
-                for (Move m : quietChecks) {
-                    if (bestValue >= beta || threads.stop.load(std::memory_order_relaxed))
-                        break;
-
-                    bool q_givesCheck = true;
-                    moveCount++;
-
-                    if (!pos.see_ge(m, -73))
-                        continue;
-
-                    (ss + 1)->checksDepth = ss->checksDepth;
-                    (ss + 1)->qsearchStartNodes = ss->qsearchStartNodes;
-
-                    do_move(pos, m, st, q_givesCheck, ss);
-                    value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
-                    undo_move(pos, m);
-
-                    if (threads.stop.load(std::memory_order_relaxed))
-                        return VALUE_ZERO;
-
-                    if (value > bestValue) {
-                        bestValue = value;
-                        if (value > alpha) {
-                            bestMove = m;
-                            if (PvNode)
-                                update_pv(ss->pv, m, (ss + 1)->pv);
-                            if (value < beta)
-                                alpha = value;
-                            else
-                                break; // Fail high
-                        }
-                    }
-                }
             }
         }
     }
