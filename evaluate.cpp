@@ -22,6 +22,7 @@ namespace Trace {
       MATERIAL = 8,
       MOBILITY,
       THREAT,
+      IMBALANCE,
       TOTAL,
       TERM_NB
   };
@@ -586,14 +587,50 @@ namespace {
     Value totalEg = teamEg - enemyEg;
     Value v = (totalMg * phase + totalEg * (128 - phase)) / 128;
 
-    // 3. Add tempo bonus for the side to move
+    // 3. Piece Imbalance Evaluation
+    // Penalize imbalances in the distribution of major and minor pieces between teammates.
+    int nMajorRed    = pos.count<KNIGHT>(RED)    + pos.count<BISHOP>(RED)    + pos.count<ROOK>(RED)    + pos.count<QUEEN>(RED);
+    int nMajorYellow = pos.count<KNIGHT>(YELLOW) + pos.count<BISHOP>(YELLOW) + pos.count<ROOK>(YELLOW) + pos.count<QUEEN>(YELLOW);
+    int nMajorBlue   = pos.count<KNIGHT>(BLUE)   + pos.count<BISHOP>(BLUE)   + pos.count<ROOK>(BLUE)   + pos.count<QUEEN>(BLUE);
+    int nMajorGreen  = pos.count<KNIGHT>(GREEN)  + pos.count<BISHOP>(GREEN)  + pos.count<ROOK>(GREEN)  + pos.count<QUEEN>(GREEN);
+
+    int diffRY = std::abs(nMajorRed - nMajorYellow);
+    int diffBG = std::abs(nMajorBlue - nMajorGreen);
+
+    // Teammate piece imbalance penalty table
+    constexpr Value PieceImbalanceTable[] = {
+        0, 16, 32, 96, 192, 224, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256
+    };
+
+    int idxRY = std::min<int>(diffRY, 15);
+    int idxBG = std::min<int>(diffBG, 15);
+
+    Value penaltyRY = PieceImbalanceTable[idxRY];
+    Value penaltyBG = PieceImbalanceTable[idxBG];
+
+    Value imbalanceScore = penaltyBG - penaltyRY;
+
+    if (usTeam == TEAM_BLUE_GREEN) {
+        v -= imbalanceScore;
+    } else {
+        v += imbalanceScore;
+    }
+
+    if constexpr (T) {
+        Trace::add(IMBALANCE, RED, -penaltyRY / 2);
+        Trace::add(IMBALANCE, YELLOW, -penaltyRY / 2);
+        Trace::add(IMBALANCE, BLUE, -penaltyBG / 2);
+        Trace::add(IMBALANCE, GREEN, -penaltyBG / 2);
+    }
+
+    // 4. Add tempo bonus for the side to move
     v += Eval::Tempo;
 
     if constexpr (T) {
         Trace::add(TOTAL, stm, v);
     }
 
-    // 4. Guarantee evaluation stays within the non-mate bounds
+    // 5. Guarantee evaluation stays within the non-mate bounds
     v = std::clamp(v, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
 
     return v;
@@ -656,6 +693,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[THREAT][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][GREEN]) << " |\n"
+       << "|  Imbalance | " 
+       << std::setw(6) << to_cp(scores[IMBALANCE][RED]) << " | "
+       << std::setw(6) << to_cp(scores[IMBALANCE][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[IMBALANCE][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[IMBALANCE][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
