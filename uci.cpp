@@ -87,8 +87,8 @@ std::string UCIEngine::format_score(Value v) {
     std::stringstream ss;
     if (std::abs(v) >= VALUE_MATE_IN_MAX_PLY)
     {
-        // Distance to mate calculation
-        int mate_dist = (v > 0 ? VALUE_MATE - v + 1 : -VALUE_MATE - v) / 2;
+        // Distance to mate calculation (in plies)
+        int mate_dist = (v > 0 ? VALUE_MATE - v : -VALUE_MATE - v);
         ss << "mate " << mate_dist;
     }
     else
