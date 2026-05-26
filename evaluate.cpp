@@ -90,7 +90,7 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
-  // Knight proximity bonus (knight is exactly 2 moves away from an enemy king)
+  // Knight proximity bonus (knight is exactly 2 moves away from an enemy king and on a safe square)
   constexpr Score KnightProximityBonus = S(111, 55);
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
@@ -242,13 +242,6 @@ namespace {
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
         Bitboard blockers = pos.blockers_for_king(us);
 
-        Team enemies = ~team_of(us);
-        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
-        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-
-        Square k1 = (pos.count<KING>(e1) == 1) ? pos.square<KING>(e1) : SQ_NONE;
-        Square k2 = (pos.count<KING>(e2) == 1) ? pos.square<KING>(e2) : SQ_NONE;
-
         // Knights
         Bitboard knights = pos.pieces(us, KNIGHT);
         while (knights) {
@@ -259,18 +252,6 @@ namespace {
             
             mobility[us] += mobility_bonus(KNIGHT, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, KNIGHT);
-
-            // Knight Proximity to Enemy Kings (2-move threat range)
-            int proximity_count = 0;
-            if (k1 != SQ_NONE && !(PseudoAttacks[KNIGHT][s] & PseudoAttacks[KNIGHT][k1]).is_zero()) {
-                proximity_count++;
-            }
-            if (k2 != SQ_NONE && !(PseudoAttacks[KNIGHT][s] & PseudoAttacks[KNIGHT][k2]).is_zero()) {
-                proximity_count++;
-            }
-            if (proximity_count > 0) {
-                mobility[us] += KnightProximityBonus * proximity_count;
-            }
 
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
@@ -419,6 +400,31 @@ namespace {
         // 4. Hanging pieces (undefended or doubly attacked but only singly defended)
         Bitboard hangingEnemies = weak & (~defendedByEnemies | (~pos.pieces(PAWN) & attackedBy2[us]));
         threats[us] += Hanging * popcount(hangingEnemies);
+
+        // 5. Safe Knight Proximity Bonus (2-move threat range to enemy kings)
+        Square k1 = (pos.count<KING>(e1) == 1) ? pos.square<KING>(e1) : SQ_NONE;
+        Square k2 = (pos.count<KING>(e2) == 1) ? pos.square<KING>(e2) : SQ_NONE;
+        
+        // Isolate knights that are completely safe from any enemy attacks
+        Bitboard safeKnights = pos.pieces(us, KNIGHT) & ~defendedByEnemies;
+        
+        while (safeKnights) {
+            Square s = pop_lsb(safeKnights);
+            int proximity_count = 0;
+            
+            // Check if the knight's 1-jump attack intersects with the king's 1-jump attack
+            // (meaning they are exactly 2 knight jumps apart)
+            if (k1 != SQ_NONE && !(PseudoAttacks[KNIGHT][s] & PseudoAttacks[KNIGHT][k1]).is_zero()) {
+                proximity_count++;
+            }
+            if (k2 != SQ_NONE && !(PseudoAttacks[KNIGHT][s] & PseudoAttacks[KNIGHT][k2]).is_zero()) {
+                proximity_count++;
+            }
+            
+            if (proximity_count > 0) {
+                threats[us] += KnightProximityBonus * proximity_count;
+            }
+        }
     }
 
     // Evaluate King Danger for each active player
