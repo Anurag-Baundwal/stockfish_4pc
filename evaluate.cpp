@@ -90,6 +90,9 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
+  // Knight proximity bonus (knight is exactly 2 moves away from an enemy king)
+  constexpr Score KnightProximityBonus = S(68, 35);
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -239,6 +242,13 @@ namespace {
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
         Bitboard blockers = pos.blockers_for_king(us);
 
+        Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
+        Square k1 = (pos.count<KING>(e1) == 1) ? pos.square<KING>(e1) : SQ_NONE;
+        Square k2 = (pos.count<KING>(e2) == 1) ? pos.square<KING>(e2) : SQ_NONE;
+
         // Knights
         Bitboard knights = pos.pieces(us, KNIGHT);
         while (knights) {
@@ -249,6 +259,18 @@ namespace {
             
             mobility[us] += mobility_bonus(KNIGHT, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, KNIGHT);
+
+            // Knight Proximity to Enemy Kings (2-move threat range)
+            int proximity_count = 0;
+            if (k1 != SQ_NONE && !(PseudoAttacks[KNIGHT][s] & PseudoAttacks[KNIGHT][k1]).is_zero()) {
+                proximity_count++;
+            }
+            if (k2 != SQ_NONE && !(PseudoAttacks[KNIGHT][s] & PseudoAttacks[KNIGHT][k2]).is_zero()) {
+                proximity_count++;
+            }
+            if (proximity_count > 0) {
+                mobility[us] += KnightProximityBonus * proximity_count;
+            }
 
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
