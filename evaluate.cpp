@@ -91,7 +91,7 @@ namespace {
   constexpr Score Hanging = S(69, 36);
 
   // Knight proximity bonus (knight is exactly 2 moves away from an enemy king)
-  constexpr Score KnightProximityBonus = S(68, 35);
+  constexpr Score KnightProximityBonus = S(111, 55);
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
