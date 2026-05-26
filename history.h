@@ -99,8 +99,8 @@ using PieceToHistory = Stats<std::int16_t, 30000, DENSE_PIECE_NB, SQUARE_NB>;
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB>;
 
-// PawnHistory is addressed by the pawn structure and a move's [dense piece][to]
-using PawnHistory = MultiArray<StatsEntry<std::int16_t, 8192, true>, PAWN_HISTORY_BASE_SIZE, DENSE_PIECE_NB, SQUARE_NB>;
+// PawnHistory is addressed by the pawn structure and a move's [piece][to]
+using PawnHistory = MultiArray<StatsEntry<std::int16_t, 8192, true>, PAWN_HISTORY_BASE_SIZE, PIECE_NB, SQUARE_NB>;
 
 // Correction histories record differences between the static evaluation of
 // positions and their search score. It is used to improve the static evaluation
