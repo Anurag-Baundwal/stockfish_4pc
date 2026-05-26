@@ -75,11 +75,13 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
                        const ButterflyHistory* mh,
                        const CapturePieceToHistory* cph,
-                       const PieceToHistory** ch) :
+                       const PieceToHistory** ch,
+                       const SharedHistories* sh) :
     pos(p),
     mainHistory(mh),
     captureHistory(cph),
     continuationHistory(ch),
+    sharedHistory(sh),
     ttMove(ttm),
     depth(d) {
 
@@ -123,6 +125,10 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         else if constexpr (Type == QUIETS)
         {
             m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
+
+            if (sharedHistory) {
+                m.value += 2 * sharedHistory->pawn_entry(pos)[pc][to];
+            }
 
             if (continuationHistory) {
                 if (depth > 0) { // Main search
