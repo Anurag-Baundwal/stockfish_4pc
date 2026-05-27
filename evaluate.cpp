@@ -77,6 +77,12 @@ namespace {
   // Penalty for a King being in check
   constexpr Score KingInCheckPenalty = S(250, 40);
 
+  // Individual back-rank penalties derived from the average of back-rank PSQT values
+  constexpr Score KnightBackRankPenalty = S(104, 58);
+  constexpr Score BishopBackRankPenalty = S(22, 34);
+  constexpr Score RookBackRankPenalty   = S(18, 10);
+  constexpr Score QueenBackRankPenalty  = S(1, 50);
+
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
   constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
@@ -260,6 +266,11 @@ namespace {
                 int dist = distance(s, ksq);
                 mobility[us] -= KingProtector * dist;
             }
+
+            // Back rank penalty to encourage development
+            if (int(relative_rank(us, s)) == 0) {
+                mobility[us] -= KnightBackRankPenalty;
+            }
         }
 
         // Bishops
@@ -284,6 +295,11 @@ namespace {
             if (ksq != SQ_NONE) {
                 int dist = distance(s, ksq);
                 mobility[us] -= KingProtector * dist;
+            }
+
+            // Back rank penalty to encourage development
+            if (int(relative_rank(us, s)) == 0) {
+                mobility[us] -= BishopBackRankPenalty;
             }
         }
 
@@ -319,6 +335,11 @@ namespace {
                 bool open = (pos.pieces(PAWN) & fileBB & ~PartnerDeadZone[us]).is_zero();
                 mobility[us] += RookOnFile[open];
             }
+
+            // Back rank penalty to encourage development
+            if (int(relative_rank(us, s)) == 0) {
+                mobility[us] -= RookBackRankPenalty;
+            }
         }
 
         // Queens
@@ -336,6 +357,11 @@ namespace {
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
             attackedByQueens[us] |= b;
+
+            // Back rank penalty to encourage development
+            if (int(relative_rank(us, s)) == 0) {
+                mobility[us] -= QueenBackRankPenalty;
+            }
         }
     }
 
