@@ -122,19 +122,13 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         }
         else if constexpr (Type == QUIETS)
         {
+            // histories
             m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
-
-            if (continuationHistory) {
-                if (depth > 0) { // Main search
-                    m.value += (*continuationHistory[0])[dp][to];
-                    m.value += (*continuationHistory[1])[dp][to];
-                    m.value += (*continuationHistory[2])[dp][to];
-                    m.value += (*continuationHistory[3])[dp][to];
-                    m.value += (*continuationHistory[5])[dp][to];
-                } else { // Qsearch
-                    m.value += (*continuationHistory[0])[dp][to];
-                }
-            }
+            m.value += (*continuationHistory[0])[dp][to];
+            m.value += (*continuationHistory[1])[dp][to];
+            m.value += (*continuationHistory[2])[dp][to];
+            m.value += (*continuationHistory[3])[dp][to];
+            m.value += (*continuationHistory[5])[dp][to];
 
             // Ensure quiet promotions are still evaluated favorably.
             if (m.is_promotion())
@@ -157,10 +151,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             }
             else
             {
-                m.value = (*mainHistory)[us][m.raw() & 0xFFFF];
-                if (continuationHistory && continuationHistory[0]) {
-                    m.value += (*continuationHistory[0])[dp][to];
-                }
+                m.value = (*mainHistory)[us][m.raw() & 0xFFFF] + (*continuationHistory[0])[dp][to];
             }
         }
     }
