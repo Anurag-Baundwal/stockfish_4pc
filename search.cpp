@@ -502,11 +502,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If ttMove is quiet, update move sorting heuristics on TT hit
         if (ttData.move && ttData.value >= beta) {
             if (!ttCapture)
-                update_quiet_histories(pos, ss, *this, ttData.move, std::min(119 * depth - 74, 855) * 2);
+                update_quiet_histories(pos, ss, *this, ttData.move, std::min(119 * depth - 74, 855));
 
             // Extra penalty for early quiet moves of the previous ply
             if (prevSq != SQ_NONE && (ss - 1)->moveCount < 4 && !priorCapture)
-                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2014 * 2);
+                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2014);
         }
 
         // Partial workaround for the graph history interaction problem
@@ -714,7 +714,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
 
                 // Post LMR continuation history updates
-                update_continuation_histories(ss, movedPiece, move.to_sq(), 1426 * 2);
+                update_continuation_histories(ss, movedPiece, move.to_sq(), 1426);
             }
         } 
         // Step 11. Full-depth search when LMR is skipped
@@ -821,7 +821,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         bonusScale += 154 * (!(ss - 1)->inCheck && bestValue <= -(ss - 1)->staticEval - 73);
 
         bonusScale = std::max(bonusScale, 0);
-        const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale * 2;
+        const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale;
 
         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 221 / 16384);
 
@@ -832,7 +832,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Bonus for prior capture countermove that caused the fail low
         PieceType capturedType = type_of(pos.captured_piece());
         if (((ss - 1)->currentMove).type_of() == EN_PASSANT) capturedType = PAWN;
-        captureHistory[pos.piece_on(prevSq)][prevSq][capturedType] << 1018 * 2;
+        captureHistory[pos.piece_on(prevSq)][prevSq][capturedType] << 1018;
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -1224,11 +1224,10 @@ void update_all_stats(const Position& pos,
     Piece                  movedPiece     = pos.moved_piece(bestMove);
     PieceType              capturedPiece;
 
-    // Multiply by 2 to account for 4PC's larger board (160 active squares vs 64)
-    int bonus = std::min(128 * depth - 77, 1529) * 2;
+    int bonus = std::min(128 * depth - 77, 1529);
               // + 353 * (bestMove == ttMove) // commented out for now since it didn't seem to be adding any elo (-1.31 +- 7.51 elo after 8212 games at STC (8+0.08))
               // + (ss - 1)->statScore / 32; // commented out for now for since it dominates the main term and reduces elo. will be re-enabled once the engine searches deep enough that the main term dominates. 
-    int malus = std::min(882 * depth - 204, 2122) * 2;
+    int malus = std::min(882 * depth - 204, 2122);
 
     if (!pos.capture_stage(bestMove))
     {
