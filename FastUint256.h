@@ -1,3 +1,8 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  FastUint256 Header
+*/
+
 #ifndef MYPROJECT_FAST_UINT256_HPP // Choose a unique guard name
 #define MYPROJECT_FAST_UINT256_HPP
 

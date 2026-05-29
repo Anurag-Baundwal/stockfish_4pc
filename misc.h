@@ -1,3 +1,8 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Misc Header
+*/
+
 #ifndef MISC_H_INCLUDED
 #define MISC_H_INCLUDED
 

@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Position Implementation
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Position Implementation
 */
 
 #include "position.h"

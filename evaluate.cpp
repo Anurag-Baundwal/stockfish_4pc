@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Evaluation Implementation
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Evaluation Implementation
 */
 
 #include "evaluate.h"

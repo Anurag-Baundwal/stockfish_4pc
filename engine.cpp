@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Engine Implementation
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Engine Implementation
 */
 
 #include "engine.h"

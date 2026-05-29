@@ -1,3 +1,8 @@
+#
+# Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+# Makefile
+#
+
 CXX      = g++
 CXXFLAGS = -std=c++17 -O3 -march=native -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra
 LDFLAGS  = -O3 -march=native -flto=auto

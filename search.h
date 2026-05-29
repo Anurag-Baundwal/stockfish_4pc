@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Search Header
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Search Header
 */
 
 #ifndef SEARCH_H_INCLUDED

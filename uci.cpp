@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - UCI Implementation
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  UCI Implementation
 */
 
 #include "uci.h"

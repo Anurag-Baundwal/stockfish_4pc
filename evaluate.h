@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Evaluation Header
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Evaluation Header
 */
 
 #ifndef EVALUATE_H_INCLUDED

@@ -1,3 +1,8 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Bitboard Implementation
+*/
+
 #include "bitboard.h"
 #include <cstring>
 #include <iostream>

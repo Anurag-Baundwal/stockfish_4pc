@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Time Management Implementation
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Time Management Implementation
 */
 
 #include "timeman.h"

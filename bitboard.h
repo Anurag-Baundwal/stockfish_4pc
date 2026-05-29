@@ -1,3 +1,8 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Bitboard Header
+*/
+
 #ifndef BITBOARD_H_INCLUDED
 #define BITBOARD_H_INCLUDED
 

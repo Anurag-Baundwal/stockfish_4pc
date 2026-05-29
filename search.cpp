@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Search Implementation
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Search Implementation
 */
 
 #include "search.h"

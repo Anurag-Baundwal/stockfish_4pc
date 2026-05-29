@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Time Management Header
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Time Management Header
 */
 
 #ifndef TIMEMAN_H_INCLUDED

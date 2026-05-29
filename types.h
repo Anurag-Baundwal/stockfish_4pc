@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Types Header
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Types Header
 */
 
 #ifndef TYPES_H_INCLUDED

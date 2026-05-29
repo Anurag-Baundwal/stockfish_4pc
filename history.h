@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - History Header
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  History Header
 */
 
 #ifndef HISTORY_H_INCLUDED

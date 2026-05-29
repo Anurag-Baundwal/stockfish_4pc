@@ -1,3 +1,8 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Movegen Header
+*/
+
 #ifndef MOVEGEN_H_INCLUDED
 #define MOVEGEN_H_INCLUDED
 

@@ -1,5 +1,6 @@
 /*
-  Stockfish 4PC - Perft
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Perft Header
 */
 
 #ifndef PERFT_H_INCLUDED

@@ -1,3 +1,8 @@
+/*
+  Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
+  Movegen Implementation
+*/
+
 #include "movegen.h"
 #include "position.h"
 #include "bitboard.h"
