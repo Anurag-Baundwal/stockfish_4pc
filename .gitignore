@@ -1,1 +1,24 @@
-stockfish_4pc.exe
+# Compiled binaries
+stockfish_4pc*
+
+# Python environment
+__pycache__/
+.venv/
+*.pyc
+
+# Editor and IDE
+.vscode/
+
+# Local assets
+assets/
+
+# Ignore all text and markdown files by default (notes, logs, prompts, etc.)
+*.txt
+*.md
+
+# Exceptions (files to track)
+!README.md
+!requirements.txt
+
+# Secrets (kept at the bottom to override any exceptions above)
+api_key*.txt
