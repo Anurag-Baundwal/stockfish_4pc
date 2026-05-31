@@ -155,10 +155,12 @@ void Search::Worker::start_searching() {
         rootMoves.emplace_back(Move::none());
         Value v = rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW;
         main_manager()->updates.onUpdateNoMoves({0, make_score(v, v)});
-    } else {
-        threads.start_searching();  // start non-main threads
-        iterative_deepening();      // main thread starts searching
+        main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
+        return;
     }
+
+    threads.start_searching();  // start non-main threads
+    bool uciPvSent = iterative_deepening();      // main thread starts searching
 
     // Wait until the GUI sends a "stop" or "ponderhit" command.
     while (!threads.stop && (main_manager()->ponder || limits.infinite)) {}
@@ -181,7 +183,7 @@ void Search::Worker::start_searching() {
     if (bestThread->rootMoves[0].pv.size() > 1)
         ponder = UCIEngine::move(bestThread->rootMoves[0].pv[1]);
 
-    if (bestThread != this)
+    if (!uciPvSent || bestThread != this)
         main_manager()->pv(*bestThread, threads, tt, bestThread->completedDepth);
 
     auto bestmove = UCIEngine::move(bestThread->rootMoves[0].pv[0]);
@@ -190,9 +192,14 @@ void Search::Worker::start_searching() {
 
 // Main iterative deepening loop. It calls search() repeatedly with increasing depth 
 // until the allocated thinking time has been consumed or the user stops the search.
-void Search::Worker::iterative_deepening() {
+bool Search::Worker::iterative_deepening() {
     SearchManager* mainThread = (is_mainthread() ? main_manager() : nullptr);
     Move pv[MAX_PLY + 1];
+
+    Depth lastBestMoveDepth = 0;
+    double timeReduction = 1, totBestMoveChanges = 0;
+    int    iterIdx = 0;
+    bool   uciPvSent = false;
 
     Value alpha, beta, bestValue = -VALUE_INFINITE;
     (void)bestValue; 
@@ -209,6 +216,14 @@ void Search::Worker::iterative_deepening() {
     for (int i = 0; i <= MAX_PLY + 2; ++i) (ss + i)->ply = i;
     ss->pv = pv;
 
+    if (mainThread) 
+    {
+        if (mainThread->bestPreviousScore == VALUE_INFINITE)
+            mainThread->iterValue.fill(VALUE_ZERO);
+        else
+            mainThread->iterValue.fill(mainThread->bestPreviousScore);
+    }
+
     size_t multiPV = std::min(size_t(options["MultiPV"]), rootMoves.size());
 
     /*
@@ -223,6 +238,11 @@ void Search::Worker::iterative_deepening() {
 
     // Iterative deepening loop until requested to stop or the target depth is reached
     while (++rootDepth < MAX_PLY && !threads.stop && !(limits.depth && mainThread && rootDepth > limits.depth)) {
+
+        if (mainThread) {
+            totBestMoveChanges /= 2;
+            uciPvSent = false;
+        }
 
         // Save the last iteration's scores before searching the new PV line
         for (RootMove& rm : rootMoves)
@@ -308,6 +328,7 @@ void Search::Worker::iterative_deepening() {
 
             if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT)) {
                 main_manager()->pv(*this, threads, tt, rootDepth);
+                uciPvSent = (pvIdx + 1 == multiPV);
             }
 
             if (threads.stop) break;
@@ -315,7 +336,35 @@ void Search::Worker::iterative_deepening() {
 
         if (!threads.stop) {
             completedDepth = rootDepth;
+
+            // Track how long the best move has been stable for time reduction scaling
+            if (lastIterationPV.empty() || rootMoves[0].pv[0] != lastIterationPV[0])
+                lastBestMoveDepth = rootDepth;
+
             lastIterationPV = rootMoves[0].pv;
+        }
+        // A mated-in score from an aborted search cannot be trusted: the loss
+        // could be delayed or refuted upon exploring the remaining root-moves.
+        // Thus here we roll back to the score from the previous iteration.
+        else if (rootMoves[0].score != -VALUE_INFINITE && is_loss(rootMoves[0].score)) {
+            // Bring the last best move to the front for best thread selection.
+            if (!lastIterationPV.empty()) {
+                auto it = std::find_if(rootMoves.begin(), rootMoves.end(),
+                                       [&](const RootMove& rm) { return rm == lastIterationPV[0]; });
+                if (it != rootMoves.end()) {
+                    std::rotate(rootMoves.begin(), it, it + 1);
+                }
+                
+                rootMoves[0].pv    = lastIterationPV;
+                rootMoves[0].score = rootMoves[0].uciScore = rootMoves[0].previousScore;
+
+                if (mainThread)
+                    uciPvSent = true;
+            }
+            // For an aborted d1 search we label the loss score as inexact.
+            else if (!rootMoves[0].scoreLowerbound) {
+                rootMoves[0].scoreUpperbound = true;
+            }
         }
 
         // Have we found a "mate in x" after a completed iteration?
@@ -324,12 +373,45 @@ void Search::Worker::iterative_deepening() {
                 || (rootMoves[0].score <= VALUE_MATED_IN_MAX_PLY && VALUE_MATE + rootMoves[0].score <= 2 * limits.mate)))
             threads.stop = true;
 
-        if (!mainThread) continue;
+        if (!mainThread) 
+            continue;
+
+        // Use part of the gained time from a previous stable move for the current move
+        for (auto&& th : threads) {
+            totBestMoveChanges += th->worker->bestMoveChanges;
+            th->worker->bestMoveChanges = 0;
+        }
 
         // Do we have time for the next iteration? Can we stop searching now?
-        if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit) {
+        if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit) 
+        {
+            uint64_t nodesEffort = rootMoves[0].effort * 100000 / std::max(uint64_t(1), uint64_t(nodes));
+
+            double fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
+                                  + 0.95 * (mainThread->iterValue[iterIdx] - bestValue))
+                               / 100.0;
+            fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+
+            // If the bestMove is stable over several iterations, reduce time accordingly
+            double k      = 0.476;
+            double center = lastBestMoveDepth + 11.565;
+
+            timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
+
+            double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
+
+            double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+
+            double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+
+            double totalTime = mainThread->tm.optimum() * fallingEval * reduction
+                             * bestMoveInstability * highBestMoveEffort;
+
+            // Cap used time in case of a single legal move for a better viewer experience
+            if (rootMoves.size() == 1)
+                totalTime = std::min(504.4, totalTime);
+
             auto elapsedTime = elapsed();
-            double totalTime = mainThread->tm.optimum(); 
 
             if (elapsedTime > std::min(totalTime, (double)mainThread->tm.maximum())) {
                 if (mainThread->ponder) mainThread->stopOnPonderhit = true;
@@ -338,7 +420,16 @@ void Search::Worker::iterative_deepening() {
                 threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.50;
             }
         }
+
+        mainThread->iterValue[iterIdx] = bestValue;
+        iterIdx                        = (iterIdx + 1) & 3;
     }
+
+    if (!mainThread) 
+        return false;
+
+    mainThread->previousTimeReduction = timeReduction;
+    return uciPvSent;
 }
 
 void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
