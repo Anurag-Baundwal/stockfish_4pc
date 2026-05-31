@@ -234,7 +234,7 @@ class Worker {
     */
 
    private:
-    void iterative_deepening();
+    bool iterative_deepening();
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
     void do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss);
