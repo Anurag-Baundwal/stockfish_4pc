@@ -582,10 +582,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     improving |= ss->staticEval >= beta;
 
-    // // Step 7.5. Internal iterative reductions (Commented out for now because strength tests don't show a clear elo gain)
-    // // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
-    // if (!ss->followPV && !allNode && depth >= 6 && !ttData.move && priorReduction <= 3)
-    //     depth--;
+    // Step 7.5. Internal iterative reductions
+    // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
+    if (!ss->followPV && !allNode && depth >= 8 && !ttData.move && priorReduction <= 3)
+        depth--;
 
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
