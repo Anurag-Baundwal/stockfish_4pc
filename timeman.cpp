@@ -66,6 +66,9 @@ void TimeManagement::init(Search::LimitsType& limits,
     TimePoint timeLeft = std::max(TimePoint(1),
                  limits.time[us] + (limits.inc[us] * (centiMTG - 100) - moveOverhead * (200 + centiMTG)) / 100);
 
+    // 4PC: scale ply to match standard chess progression rate
+    double scaledPly = ply / 2.0;
+
     if (limits.movestogo == 0)
     {
         if (originalTimeAdjust < 0)
@@ -75,15 +78,15 @@ void TimeManagement::init(Search::LimitsType& limits,
         double optConstant  = std::min(0.0029869 + 0.00033554 * logTimeInSec, 0.004905);
         double maxConstant  = std::max(3.3744 + 3.0608 * logTimeInSec, 3.1441);
 
-        optScale = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * optConstant,
+        optScale = std::min(0.012112 + std::pow(scaledPly + 3.22713, 0.46866) * optConstant,
                             0.19404 * limits.time[us] / timeLeft) * originalTimeAdjust;
 
         // 4PC: Cap maxScale aggressively to 3.5 to avoid over-allocating time on a low clock
-        maxScale = std::min(3.5, maxConstant + ply / 12.352);
+        maxScale = std::min(3.5, maxConstant + scaledPly / 12.352);
     }
     else
     {
-        optScale = std::min((0.88 + ply / 116.4) / (centiMTG / 100.0), 0.88 * limits.time[us] / timeLeft);
+        optScale = std::min((0.88 + scaledPly / 116.4) / (centiMTG / 100.0), 0.88 * limits.time[us] / timeLeft);
         // 4PC: Cap maxScale aggressively to 3.5 to avoid over-allocating time on a low clock
         maxScale = std::min(3.5, 1.3 + 0.11 * (centiMTG / 100.0));
     }
