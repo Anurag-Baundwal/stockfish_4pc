@@ -78,12 +78,14 @@ void TimeManagement::init(Search::LimitsType& limits,
         optScale = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * optConstant,
                             0.19404 * limits.time[us] / timeLeft) * originalTimeAdjust;
 
-        maxScale = std::min(6.873, maxConstant + ply / 12.352);
+        // 4PC: Cap maxScale aggressively to 3.5 to avoid over-allocating time on a low clock
+        maxScale = std::min(3.5, maxConstant + ply / 12.352);
     }
     else
     {
         optScale = std::min((0.88 + ply / 116.4) / (centiMTG / 100.0), 0.88 * limits.time[us] / timeLeft);
-        maxScale = 1.3 + 0.11 * (centiMTG / 100.0);
+        // 4PC: Cap maxScale aggressively to 3.5 to avoid over-allocating time on a low clock
+        maxScale = std::min(3.5, 1.3 + 0.11 * (centiMTG / 100.0));
     }
 
     optimumTime = TimePoint(std::max(1.0, optScale * timeLeft));
