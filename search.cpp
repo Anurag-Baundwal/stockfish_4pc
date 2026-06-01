@@ -772,6 +772,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         r += 691;
         r -= moveCount * 40;
+        r -= std::abs(correctionValue) / 25600;
 
         if (cutNode)
             r += 3611 + 985 * !ttData.move;
