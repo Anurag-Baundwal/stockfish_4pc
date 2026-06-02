@@ -202,7 +202,6 @@ bool Search::Worker::iterative_deepening() {
     bool   uciPvSent = false;
 
     Value alpha, beta, bestValue = -VALUE_INFINITE;
-    (void)bestValue; 
 
     // Search stack setup
     Stack stack[MAX_PLY + 10] = {};
@@ -393,8 +392,12 @@ bool Search::Worker::iterative_deepening() {
             fallingEval = std::clamp(fallingEval, 0.581, 1.655);
 
             // If the bestMove is stable over several iterations, reduce time accordingly
+            // Stockfish uses center = lastBestMoveDepth + 11.565, calibrated for depths of 25-40+.
+            // Stockfish_4PC searches shallower (typically depths ~11-18), meaning the stable window 
+            // (completedDepth - lastBestMoveDepth) is narrower. We scale the offset down to 7.0
+            // so the sigmoid activates properly within this actual search range.
             double k      = 0.476;
-            double center = lastBestMoveDepth + 11.565;
+            double center = lastBestMoveDepth + 7.0;
 
             timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
 
