@@ -158,7 +158,7 @@ Search::LimitsType UCIEngine::parse_limits(std::istringstream& is) {
             while (is >> token)
                 limits.searchmoves.push_back(token);
         }
-        else if (token == "wtime" || token == "rtime")
+        else if (token == "rtime")
             is >> limits.time[RED];
         else if (token == "btime")
             is >> limits.time[BLUE];
@@ -166,7 +166,7 @@ Search::LimitsType UCIEngine::parse_limits(std::istringstream& is) {
             is >> limits.time[YELLOW];
         else if (token == "gtime")
             is >> limits.time[GREEN];
-        else if (token == "winc" || token == "rinc")
+        else if (token == "rinc")
             is >> limits.inc[RED];
         else if (token == "binc")
             is >> limits.inc[BLUE];
