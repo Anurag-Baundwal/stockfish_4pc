@@ -402,7 +402,7 @@ bool Search::Worker::iterative_deepening() {
 
             double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
 
-            double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+            double highBestMoveEffort = nodesEffort > 75000 ? 0.74 : 0.96;
 
             double totalTime = mainThread->tm.optimum() * fallingEval * reduction
                              * bestMoveInstability * highBestMoveEffort;
