@@ -788,9 +788,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 return value;
             }
             else if (ttData.value >= beta)
-                extension = -3;
-            else if (cutNode)
                 extension = -2;
+            else if (cutNode)
+                extension = -1;
         }
 
         // Step 9. Make the move
