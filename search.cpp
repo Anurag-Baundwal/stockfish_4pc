@@ -387,10 +387,15 @@ bool Search::Worker::iterative_deepening() {
         {
             uint64_t nodesEffort = rootMoves[0].effort * 100000 / std::max(uint64_t(1), uint64_t(nodes));
 
-            double fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
-                                  + 0.95 * (mainThread->iterValue[iterIdx] - bestValue))
+            // Fix fallingEval for Move 1:
+            // If bestPreviousAverageScore is VALUE_INFINITE (on move 1), keep fallingEval flat at 1.0
+            double fallingEval = 1.0;
+            if (mainThread->bestPreviousAverageScore != VALUE_INFINITE && mainThread->iterValue[iterIdx] != VALUE_INFINITE) {
+                fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
+                                      + 0.95 * (mainThread->iterValue[iterIdx] - bestValue))
                                / 100.0;
-            fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+                fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+            }
 
             // If the bestMove is stable over several iterations, reduce time accordingly
             double k      = 0.476;
