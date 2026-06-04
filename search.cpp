@@ -102,6 +102,7 @@ void  update_pv(Move* pv, Move move, const Move* childPv);
 void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
 void  update_quiet_histories(const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
 void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, Square prevSq, SearchedList& quietsSearched, SearchedList& capturesSearched, Depth depth, Move ttMove);
+bool  is_shuffling(Move move, Stack* const ss, const Position& pos);
 
 } // namespace
 
@@ -114,6 +115,8 @@ Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager>
 void Search::Worker::clear() {
     mainHistory.fill(0);
     captureHistory.fill(-678);
+    
+    ttMoveHistory = 0;
 
     if (is_mainthread()) {
         sharedHistory.correctionHistory.fill(0);
@@ -551,7 +554,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ss->ttHit = ttHit;
     ttData.move = rootNode ? rootMoves[pvIdx].pv[0] : ttHit ? ttData.move : Move::none();
     ttData.value = ttHit ? value_from_tt(ttData.value, ss->ply, pos.rule50_count()) : VALUE_NONE;
-    ss->ttPv = PvNode || (ttHit && ttData.is_pv);
+    ss->ttPv = ss->excludedMove ? ss->ttPv : PvNode || (ttHit && ttData.is_pv);
     ttCapture = ttData.move && pos.capture_stage(ttData.move);
 
     // Step 6. Static evaluation of the position
@@ -560,6 +563,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     if (ss->inCheck) {
         ss->staticEval = eval = (ss - 2)->staticEval;
+    } else if (ss->excludedMove) {
+        unadjustedStaticEval = eval = ss->staticEval;
     } else if (ss->ttHit) {
         unadjustedStaticEval = ttData.eval;
         if (!is_valid(unadjustedStaticEval))
@@ -694,6 +699,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
 
+        if (move == ss->excludedMove)
+            continue;
+
         // Check for legality
         if (!pos.legal(move)) continue;
 
@@ -755,6 +763,34 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
                 continue;              // Skip this current move as well
             }
+        }
+
+        // Step 8.75. Singular extension search.
+        if (!rootNode && move == ttData.move && !ss->excludedMove && depth >= 6 + ss->ttPv
+            && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
+            && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
+        {
+            Value singularBeta  = ttData.value - 2 * depth;
+            Depth singularDepth = newDepth / 2;
+
+            ss->excludedMove = move;
+            value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
+            ss->excludedMove = Move::none();
+
+            if (value < singularBeta)
+            {
+                extension = 1;
+                depth++;
+            }
+            else if (value >= beta && !is_decisive(value))
+            {
+                ttMoveHistory << std::max(-424 - 107 * depth, -3375);
+                return value;
+            }
+            else if (ttData.value >= beta)
+                extension = -2;
+            else if (cutNode)
+                extension = -1;
         }
 
         // Step 9. Make the move
@@ -905,6 +941,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If there is a move that produces search value greater than alpha,
         // we update the stats of searched moves.
         update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched, depth, ttData.move);
+        
+        if (!PvNode)
+            ttMoveHistory << (bestMove == ttData.move ? 805 : -787);
     } else if (!priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior quiet countermove that caused the fail low
         int bonusScale = -232;
@@ -935,7 +974,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         ss->ttPv = ss->ttPv || (ss - 1)->ttPv;
 
     // Step 15. Save gathered info in transposition table.
-    if (!(rootNode && pvIdx))
+    if (!ss->excludedMove && !(rootNode && pvIdx))
         ttWriter.write(posKey, value_to_tt(bestValue, ss->ply), ss->ttPv,
                        bestValue >= beta    ? BOUND_LOWER
                        : PvNode && bestMove ? BOUND_EXACT
@@ -1366,6 +1405,15 @@ void update_quiet_histories(
     Color us = pos.side_to_move();
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
+}
+
+bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
+    if (pos.capture_stage(move) || pos.rule50_count() < 11)
+        return false;
+    if (ss->ply < 18)
+        return false;
+    return move.from_sq() == (ss - 2)->currentMove.to_sq()
+        && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
 }
 
 } // namespace
