@@ -91,6 +91,9 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
+  // Trapped Rook penalty
+  constexpr Score TrappedRook = S(52, 10);
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -298,7 +301,8 @@ namespace {
             
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
-            mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
+            int mob = popcount(b & mobilityArea[us]);
+            mobility[us] += mobility_bonus(ROOK, mob);
             update_king_attacks(us, b, ROOK);
 
             // Accumulate attack maps
@@ -319,6 +323,16 @@ namespace {
                 // home territory where their pawns are likely not blocking us.
                 bool open = (pos.pieces(PAWN) & fileBB & ~PartnerDeadZone[us]).is_zero();
                 mobility[us] += RookOnFile[open];
+            }
+            // Penalty when trapped by the king in the corner
+            else if (mob <= 3 && ksq != SQ_NONE) {
+                int kf  = (us == RED || us == YELLOW) ? int(file_of(ksq)) : int(rank_of(ksq));
+                int rf  = (us == RED || us == YELLOW) ? int(file_of(s))   : int(rank_of(s));
+                int mid = 8;
+                
+                if ((kf < mid) == (rf < kf)) {
+                    mobility[us] -= TrappedRook;
+                }
             }
         }
 
