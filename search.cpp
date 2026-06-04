@@ -401,6 +401,7 @@ bool Search::Worker::iterative_deepening() {
             double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
 
             double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+            bestMoveInstability = std::clamp(bestMoveInstability, 1.0, 2.5);
 
             double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
 
