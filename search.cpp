@@ -697,7 +697,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Check for legality
         if (!pos.legal(move)) continue;
 
-        // At root obey the "searchmoves" option and skip moves not listed in Root Root Move List.
+        // At root obey the "searchmoves" option and skip moves not listed in Root
+        // Move List. In MultiPV mode we also skip PV moves that have been already
+        // searched.
         if (rootNode && !std::count(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size(), move))
             continue;
 
