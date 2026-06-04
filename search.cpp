@@ -103,6 +103,15 @@ void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
 void  update_quiet_histories(const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
 void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThread, Move bestMove, Square prevSq, SearchedList& quietsSearched, SearchedList& capturesSearched, Depth depth, Move ttMove);
 
+[[maybe_unused]] bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
+    if (pos.capture_stage(move) || pos.rule50_count() < 22)
+        return false;
+    if (pos.state()->pliesFromNull <= 6 || ss->ply < 32)
+        return false;
+    return move.from_sq() == (ss - 4)->currentMove.to_sq()
+        && (ss - 4)->currentMove.from_sq() == (ss - 8)->currentMove.to_sq();
+}
+
 } // namespace
 
 Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
@@ -114,6 +123,8 @@ Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager>
 void Search::Worker::clear() {
     mainHistory.fill(0);
     captureHistory.fill(-678);
+
+    ttMoveHistory = 0;
 
     if (is_mainthread()) {
         sharedHistory.correctionHistory.fill(0);
@@ -491,7 +502,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     StateInfo st;
 
     Key   posKey;
-    Move  move, bestMove;
+    Move  move, excludedMove, bestMove;
     Depth extension, newDepth;
     Value bestValue, value, eval;
     bool  givesCheck, capture, improving, ttCapture, opponentWorsening;
@@ -509,6 +520,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ss->statScore = 0;
     bestValue     = -VALUE_INFINITE;
     bestMove      = Move::none();
+    excludedMove  = ss->excludedMove;
 
     ss->followPV = rootNode 
                 || ((ss - 1)->followPV && static_cast<size_t>(ss->ply - 1) < lastIterationPV.size() 
@@ -551,7 +563,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ss->ttHit = ttHit;
     ttData.move = rootNode ? rootMoves[pvIdx].pv[0] : ttHit ? ttData.move : Move::none();
     ttData.value = ttHit ? value_from_tt(ttData.value, ss->ply, pos.rule50_count()) : VALUE_NONE;
-    ss->ttPv = PvNode || (ttHit && ttData.is_pv);
+    ss->ttPv = excludedMove ? ss->ttPv : PvNode || (ttHit && ttData.is_pv);
     ttCapture = ttData.move && pos.capture_stage(ttData.move);
 
     // Step 6. Static evaluation of the position
@@ -560,6 +572,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     if (ss->inCheck) {
         ss->staticEval = eval = (ss - 2)->staticEval;
+    } else if (excludedMove) {
+        unadjustedStaticEval = eval = ss->staticEval;
     } else if (ss->ttHit) {
         unadjustedStaticEval = ttData.eval;
         if (!is_valid(unadjustedStaticEval))
@@ -586,7 +600,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         depth--;
 
     // At non-PV nodes we check for an early TT cutoff
-    if (!PvNode && !ss->excludedMove && ttData.depth > depth - (ttData.value <= beta)
+    if (!PvNode && !excludedMove && ttData.depth > depth - (ttData.value <= beta)
         && is_valid(ttData.value)
         && (ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER))
         && (cutNode == (ttData.value >= beta) || depth > 5))
@@ -631,7 +645,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     if (!PvNode
         && !ss->inCheck
         && !ss->ttPv
-        && !ss->excludedMove
+        && !excludedMove
         && depth < 6
         && eval - Value(217 * (depth - improving)) >= beta
         && eval < VALUE_KNOWN_WIN)
@@ -646,7 +660,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     if (!PvNode 
         && !ss->inCheck 
         && ss->staticEval >= beta
-        && !ss->excludedMove
+        && !excludedMove
         && (ss - 1)->currentMove != Move::null()
         && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO
         && beta > -VALUE_KNOWN_WIN
@@ -694,6 +708,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
 
+        if (move == excludedMove)
+            continue;
+
         // Check for legality
         if (!pos.legal(move)) continue;
 
@@ -710,26 +727,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
 
+        extension = 0;
         capture    = pos.capture_stage(move);
         movedPiece = pos.moved_piece(move);
         givesCheck = pos.gives_check(move);
-
-        // Calculate statScore for history updates later
-        if (capture) {
-            PieceType capturedType = type_of(pos.piece_on(move.to_sq()));
-            if (move.type_of() == EN_PASSANT) capturedType = PAWN;
-            int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
-            
-            ss->statScore = 863 * capVal / 128
-                          + captureHistory[movedPiece][move.to_sq()][capturedType];
-        } else {
-            Color us = pos.side_to_move();
-            ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
-                          + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
-                          + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
-        }
-
-        extension = 0;
 
         // Calculate new depth for this move
         newDepth = depth - 1;
@@ -757,6 +758,53 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             }
         }
 
+        // Step 8.75. Singular extension search.
+        // (Commented out for now since it doesn't add elo)
+        /*
+        if (!rootNode && move == ttData.move && !excludedMove && depth >= 6 + ss->ttPv
+            && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
+            && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
+        {
+            Value singularBeta  = ttData.value - (60 + 66 * (ss->ttPv && !PvNode)) * depth / 55;
+            Depth singularDepth = newDepth / 2;
+
+            ss->excludedMove = move;
+            value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
+            ss->excludedMove = Move::none();
+
+            if (value < singularBeta)
+            {
+                int corrValAdj   = std::abs(correctionValue) / 210590;
+                int doubleMargin = -4 + 212 * PvNode - 182 * !ttCapture - corrValAdj
+                                 - 906 * ttMoveHistory / 116517 - (ss->ply > rootDepth) * 44;
+                int tripleMargin = 73 + 320 * PvNode - 218 * !ttCapture + 92 * ss->ttPv - corrValAdj
+                                 - (ss->ply > rootDepth) * 45;
+
+                extension =
+                  1 + (value < singularBeta - doubleMargin) + (value < singularBeta - tripleMargin);
+
+                depth++;
+            }
+            else if (value >= beta && !is_decisive(value))
+            {
+                ttMoveHistory << std::max(-424 - 107 * depth, -3375);
+                return value;
+            }
+            else if (ttData.value >= beta)
+                extension = -2;  // Tuned for HCE (was -3)
+            else if (cutNode)
+                extension = -1;  // Tuned for HCE (was -2)
+        } 
+        */
+
+        // Capture state variables before making the move so we can score properly afterwards
+        PieceType capturedType = PAWN;
+        if (capture) {
+            capturedType = type_of(pos.piece_on(move.to_sq()));
+            if (move.type_of() == EN_PASSANT) capturedType = PAWN;
+        }
+        Color us = pos.side_to_move();
+
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
 
@@ -783,6 +831,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (move == ttData.move)
             r -= 2239;
+
+        // Calculate statScore safely after the SE sub-search and reductions evaluation
+        if (capture) {
+            int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
+            
+            ss->statScore = 863 * capVal / 128
+                          + captureHistory[movedPiece][move.to_sq()][capturedType];
+        } else {
+            ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
+                          + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                          + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+        }
 
         r -= ss->statScore * 428 / 4096;
 
@@ -898,13 +958,21 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
+    // // Adjust best value for fail high cases 
+    // // (Commented out for now since strength tests indicate that it might be causing a slight regression)
+    // if (bestValue >= beta && !is_decisive(bestValue) && !is_decisive(alpha))
+    //     bestValue = (bestValue * depth + beta) / (depth + 1);
+
     // Step 14. Checkmate and stalemate resolution
     if (moveCount == 0) {
-        bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
+        bestValue = excludedMove ? alpha : ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
     } else if (bestMove) {
         // If there is a move that produces search value greater than alpha,
         // we update the stats of searched moves.
         update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched, depth, ttData.move);
+        
+        if (!PvNode)
+            ttMoveHistory << (bestMove == ttData.move ? 805 : -787);
     } else if (!priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior quiet countermove that caused the fail low
         int bonusScale = -232;
@@ -935,7 +1003,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         ss->ttPv = ss->ttPv || (ss - 1)->ttPv;
 
     // Step 15. Save gathered info in transposition table.
-    if (!(rootNode && pvIdx))
+    if (!excludedMove && !(rootNode && pvIdx))
         ttWriter.write(posKey, value_to_tt(bestValue, ss->ply), ss->ttPv,
                        bestValue >= beta    ? BOUND_LOWER
                        : PvNode && bestMove ? BOUND_EXACT
