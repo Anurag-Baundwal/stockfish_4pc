@@ -780,17 +780,17 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             if (value < singularBeta)
             {
                 extension = 1;
-                depth++;
+                // depth++;
             }
-            else if (value >= beta && !is_decisive(value))
-            {
-                ttMoveHistory << std::max(-424 - 107 * depth, -3375);
-                return value;
-            }
-            else if (ttData.value >= beta)
-                extension = -2;
-            else if (cutNode)
-                extension = -1;
+            // else if (value >= beta && !is_decisive(value))
+            // {
+            //     ttMoveHistory << std::max(-424 - 107 * depth, -3375);
+            //     return value;
+            // }
+            // else if (ttData.value >= beta)
+            //     extension = -2;
+            // else if (cutNode)
+            //     extension = -1;
         }
 
         // Step 9. Make the move
