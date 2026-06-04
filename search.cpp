@@ -115,7 +115,7 @@ Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager>
 void Search::Worker::clear() {
     mainHistory.fill(0);
     captureHistory.fill(-678);
-
+    
     ttMoveHistory = 0;
 
     if (is_mainthread()) {
@@ -554,7 +554,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ss->ttHit = ttHit;
     ttData.move = rootNode ? rootMoves[pvIdx].pv[0] : ttHit ? ttData.move : Move::none();
     ttData.value = ttHit ? value_from_tt(ttData.value, ss->ply, pos.rule50_count()) : VALUE_NONE;
-    ss->ttPv = PvNode || (ttHit && ttData.is_pv);
+    ss->ttPv = ss->excludedMove ? ss->ttPv : PvNode || (ttHit && ttData.is_pv);
     ttCapture = ttData.move && pos.capture_stage(ttData.move);
 
     // Step 6. Static evaluation of the position
@@ -770,7 +770,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
             && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
         {
-            Value singularBeta  = ttData.value - (60 + 66 * (ss->ttPv && !PvNode)) * depth / 55;
+            Value singularBeta  = ttData.value - 2 * depth;
             Depth singularDepth = newDepth / 2;
 
             ss->excludedMove = move;
@@ -779,15 +779,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
             if (value < singularBeta)
             {
-                int corrValAdj   = std::abs(correctionValue) / 210590;
-                int doubleMargin = -4 + 212 * PvNode - 182 * !ttCapture - corrValAdj
-                                 - 906 * ttMoveHistory / 116517 - (ss->ply > rootDepth) * 44;
-                int tripleMargin = 73 + 320 * PvNode - 218 * !ttCapture + 92 * ss->ttPv - corrValAdj
-                                 - (ss->ply > rootDepth) * 45;
-
-                extension =
-                  1 + (value < singularBeta - doubleMargin) + (value < singularBeta - tripleMargin);
-
+                extension = 1;
                 depth++;
             }
             else if (value >= beta && !is_decisive(value))
