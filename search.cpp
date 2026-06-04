@@ -404,8 +404,11 @@ bool Search::Worker::iterative_deepening() {
             double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
 
             double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+            bestMoveInstability = std::clamp(bestMoveInstability, 1.0, 8.5); // Bound instability explosion
 
-            double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+            // 4PC has wider branches, so the best move rarely commands 86% of the nodes.
+            // Lowering to 65% ensures dynamic time savings are actually activated.
+            double highBestMoveEffort = nodesEffort > 65000 ? 0.74 : 0.96;
 
             double totalTime = mainThread->tm.optimum() * fallingEval * reduction
                              * bestMoveInstability * highBestMoveEffort;
@@ -700,7 +703,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Check for legality
         if (!pos.legal(move)) continue;
 
-        // At root obey the "searchmoves" option and skip moves not listed in Root Root Move List.
+        // At root obey the "searchmoves" option and skip moves not listed in Root Move List.
         if (rootNode && !std::count(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size(), move))
             continue;
 
