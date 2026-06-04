@@ -57,8 +57,8 @@ void TimeManagement::init(Search::LimitsType& limits,
     const int64_t   scaleFactor = useNodesTime ? npmsec : 1;
     const TimePoint scaledTime  = limits.time[us] / scaleFactor;
 
-    // 4PC Games last longer. Default to 40 moves to go if unsupplied.
-    int centiMTG = limits.movestogo ? std::min(limits.movestogo * 100, 5000) : 4000;
+    // 4PC Games last longer. Default to 60 moves to go if unsupplied.
+    int centiMTG = limits.movestogo ? std::min(limits.movestogo * 100, 8000) : 6000;
 
     if (scaledTime < 1000)
         centiMTG = int(scaledTime * 5.051);
@@ -78,7 +78,8 @@ void TimeManagement::init(Search::LimitsType& limits,
         optScale = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * optConstant,
                             0.19404 * limits.time[us] / timeLeft) * originalTimeAdjust;
 
-        maxScale = std::min(6.873, maxConstant + ply / 12.352);
+        // Reduce maxScale for 4PC so short time controls aren't bound by extreme multipliers
+        maxScale = std::min(3.5, maxConstant + ply / 12.352);
     }
     else
     {
@@ -87,8 +88,10 @@ void TimeManagement::init(Search::LimitsType& limits,
     }
 
     optimumTime = TimePoint(std::max(1.0, optScale * timeLeft));
+    
+    // Cap maximumTime to 25% of remaining time to prevent 4PC clock burning
     maximumTime = TimePoint(std::max(double(optimumTime), 
-                            std::min(0.8097 * limits.time[us] - moveOverhead, maxScale * optimumTime)));
+                            std::min(0.25 * limits.time[us] - moveOverhead, maxScale * optimumTime)));
 
     if (options["Ponder"])
         optimumTime += optimumTime / 4;
