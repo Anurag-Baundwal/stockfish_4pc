@@ -230,8 +230,8 @@ class Worker {
     SharedHistories& sharedHistory;
     /*
     LowPlyHistory    lowPlyHistory;
-    TTMoveHistory    ttMoveHistory;
     */
+    TTMoveHistory    ttMoveHistory;
 
    private:
     bool iterative_deepening();

@@ -119,6 +119,8 @@ struct CorrectionBundle {
 
 using UnifiedCorrectionHistory = MultiArray<CorrectionBundle<std::int16_t, CORRECTION_HISTORY_LIMIT>, CORRHIST_BASE_SIZE, COLOR_NB>;
 
+using TTMoveHistory = StatsEntry<std::int16_t, 8192>;
+
 struct SharedHistories {
     auto& pawn_correction_entry(const Position& pos) {
         return correctionHistory[pos.pawn_key() & (CORRHIST_BASE_SIZE - 1)];
