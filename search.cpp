@@ -1420,8 +1420,8 @@ bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
         return false;
     if (pos.state()->pliesFromNull <= 6 || ss->ply < 18)
         return false;
-    return move.from_sq() == (ss - 2)->currentMove.to_sq()
-        && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
+    return move.from_sq() == (ss - 4)->currentMove.to_sq()
+        && (ss - 4)->currentMove.from_sq() == (ss - 8)->currentMove.to_sq();
 }
 
 } // namespace
