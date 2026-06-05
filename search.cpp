@@ -718,11 +718,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
 
+        extension = 0;
         capture    = pos.capture_stage(move);
         movedPiece = pos.moved_piece(move);
         givesCheck = pos.gives_check(move);
-
-        extension = 0;
 
         // Calculate new depth for this move
         newDepth = depth - 1;
@@ -731,6 +730,24 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         int r = reduction(improving, depth, moveCount, delta);
 
         if (ss->ttPv) r += 1013;
+
+        // Step 8.5. Late Move Pruning (LMP)
+        // If we have searched enough moves at a shallow depth, we can
+        // safely skip the remaining quiet moves.
+        if (!rootNode
+            && !capture
+            && !givesCheck
+            && !ss->inCheck
+            && !is_loss(bestValue))
+        {
+            int lmpThreshold = (3 + depth * depth) / (2 - improving);
+            
+            // Skip quiet moves if movecount exceeds our threshold
+            if (moveCount > lmpThreshold) {
+                mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
+                continue;              // Skip this current move as well
+            }
+        }
 
         // Step 8.75. Singular extension search.
         if (!rootNode && move == ttData.move && !ss->excludedMove && depth >= 6 + ss->ttPv
@@ -743,9 +760,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             ss->excludedMove = move;
             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
             ss->excludedMove = Move::none();
-
-            // Restore the move count since SE search loop corrupts it
-            ss->moveCount = moveCount;
 
             if (value < singularBeta)
             {
@@ -771,38 +785,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 extension = -1;  // Tuned for HCE (was -2)
         }
 
-        // Calculate statScore safely after the SE sub-search
+        // Capture state variables before making the move so we can score properly afterwards
+        PieceType capturedType = PAWN;
         if (capture) {
-            PieceType capturedType = type_of(pos.piece_on(move.to_sq()));
+            capturedType = type_of(pos.piece_on(move.to_sq()));
             if (move.type_of() == EN_PASSANT) capturedType = PAWN;
-            int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
-            
-            ss->statScore = 863 * capVal / 128
-                          + captureHistory[movedPiece][move.to_sq()][capturedType];
-        } else {
-            Color us = pos.side_to_move();
-            ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
-                          + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
-                          + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
         }
-
-        // Step 8.5. Late Move Pruning (LMP)
-        // If we have searched enough moves at a shallow depth, we can
-        // safely skip the remaining quiet moves.
-        if (!rootNode
-            && !capture
-            && !givesCheck
-            && !ss->inCheck
-            && !is_loss(bestValue))
-        {
-            int lmpThreshold = (3 + depth * depth) / (2 - improving);
-            
-            // Skip quiet moves if movecount exceeds our threshold
-            if (moveCount > lmpThreshold) {
-                mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
-                continue;              // Skip this current move as well
-            }
-        }
+        Color us = pos.side_to_move();
 
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
@@ -830,6 +819,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (move == ttData.move)
             r -= 2239;
+
+        // Calculate statScore safely after the SE sub-search and reductions evaluation
+        if (capture) {
+            int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
+            
+            ss->statScore = 863 * capVal / 128
+                          + captureHistory[movedPiece][move.to_sq()][capturedType];
+        } else {
+            ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
+                          + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                          + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+        }
 
         r -= ss->statScore * 428 / 4096;
 
