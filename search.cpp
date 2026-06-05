@@ -944,7 +944,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     // Step 14. Checkmate and stalemate resolution
     if (moveCount == 0) {
-        bestValue = ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
+        bestValue = ss->excludedMove ? alpha : ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
     } else if (bestMove) {
         // If there is a move that produces search value greater than alpha,
         // we update the stats of searched moves.
