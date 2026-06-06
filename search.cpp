@@ -92,7 +92,7 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     // This stops it from diluting the standard evaluation in quiet positions.
     const int chkcv = cci.check_mask ? shared.check_correction_entry(us, cci.check_mask, cci.us_queens, cci.them_queens) : 0;
 
-    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv + 10000 * chkcv;
+    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv + 40000 * chkcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
