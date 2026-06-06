@@ -41,6 +41,36 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+struct CheckCorrIndex {
+    int check_mask;
+    int us_queens;
+    int them_queens;
+};
+
+CheckCorrIndex get_check_corr_index(const Position& pos) {
+    int check_mask = 0;
+    
+    if (pos.checkers()) check_mask |= (1 << pos.side_to_move());
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (c == pos.side_to_move()) continue;
+        Color col = Color(c);
+        if (pos.count<KING>(col) == 1 && pos.attackers_to_exist(pos.square<KING>(col), pos.pieces(), ~team_of(col))) {
+            check_mask |= (1 << c);
+        }
+    }
+    
+    Color us = pos.side_to_move();
+    Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+    Team us_team = team_of(us);
+    Color e1 = (us_team == TEAM_RED_YELLOW) ? BLUE : RED;
+    Color e2 = (us_team == TEAM_RED_YELLOW) ? GREEN : YELLOW;
+
+    int uq = std::min(2, pos.count<QUEEN>(us) + pos.count<QUEEN>(partner));
+    int tq = std::min(2, pos.count<QUEEN>(e1) + pos.count<QUEEN>(e2));
+
+    return {check_mask, uq, tq};
+}
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const Color us     = pos.side_to_move();
     const auto  m      = (ss - 1)->currentMove;
@@ -57,7 +87,10 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
                     + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                   : 8;
 
-    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv;
+    CheckCorrIndex cci = get_check_corr_index(pos);
+    const int chkcv = shared.check_correction_entry(us, cci.check_mask, cci.us_queens, cci.them_queens);
+
+    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv + 10000 * chkcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -81,6 +114,9 @@ void update_correction_history(const Position& pos,
     for (int c = 0; c < COLOR_NB; ++c) {
         shared.nonpawn_correction_entry(Color(c), pos)[us].nonPawn[c] << bonus * nonPawnWeight / 128;
     }
+
+    CheckCorrIndex cci = get_check_corr_index(pos);
+    shared.check_correction_entry(us, cci.check_mask, cci.us_queens, cci.them_queens) << bonus;
 
     if (m.is_ok())
     {
@@ -128,6 +164,7 @@ void Search::Worker::clear() {
 
     if (is_mainthread()) {
         sharedHistory.correctionHistory.fill(0);
+        sharedHistory.checkCorrHistory.fill(0);
     }
 
     for (auto& to : continuationCorrectionHistory)

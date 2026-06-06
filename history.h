@@ -119,6 +119,8 @@ struct CorrectionBundle {
 
 using UnifiedCorrectionHistory = MultiArray<CorrectionBundle<std::int16_t, CORRECTION_HISTORY_LIMIT>, CORRHIST_BASE_SIZE, COLOR_NB>;
 
+using CheckCorrectionHistory = MultiArray<StatsEntry<std::int16_t, CORRECTION_HISTORY_LIMIT, true>, COLOR_NB, 16, 3, 3>;
+
 using TTMoveHistory = StatsEntry<std::int16_t, 8192>;
 
 struct SharedHistories {
@@ -143,7 +145,15 @@ struct SharedHistories {
         return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
     }
 
+    auto& check_correction_entry(Color us, int check_mask, int us_q, int them_q) {
+        return checkCorrHistory[us][check_mask][us_q][them_q];
+    }
+    const auto& check_correction_entry(Color us, int check_mask, int us_q, int them_q) const {
+        return checkCorrHistory[us][check_mask][us_q][them_q];
+    }
+
     UnifiedCorrectionHistory correctionHistory;
+    CheckCorrectionHistory checkCorrHistory;
 };
 
 namespace Detail {
