@@ -1016,10 +1016,25 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     if (!ss->inCheck && !(bestMove && pos.capture(bestMove))
         && (bestValue > ss->staticEval) == bool(bestMove))
     {
-        auto bonus =
-          std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 17) / 128,
-                     -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
-        update_correction_history(pos, ss, *this, 1069 * bonus / 1024);
+        // Lazily check if any other player is in check
+        bool anyOtherInCheck = false;
+        Color stm = pos.side_to_move();
+        for (int i = 1; i <= 3; ++i) {
+            Color c = Color((stm + i) % 4);
+            if (pos.count<KING>(c) == 1) {
+                if (pos.attackers_to_exist(pos.square<KING>(c), pos.pieces(), ~team_of(c))) {
+                    anyOtherInCheck = true;
+                    break;
+                }
+            }
+        }
+
+        if (!anyOtherInCheck) {
+            auto bonus =
+              std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 17) / 128,
+                         -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
+            update_correction_history(pos, ss, *this, 1069 * bonus / 1024);
+        }
     }
 
     return bestValue;
