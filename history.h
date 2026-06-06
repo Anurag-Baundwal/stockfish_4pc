@@ -145,11 +145,11 @@ struct SharedHistories {
         return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
     }
 
-    auto& check_correction_entry(const Position& pos, Color us, int check_mask) {
-        return checkCorrHistory[pos.material_key() & (CORRHIST_BASE_SIZE - 1)][us][check_mask];
+    auto& check_correction_entry(Color us, const Position& pos, int check_mask) {
+        return checkCorrHistory[pos.non_pawn_key(us) & (CORRHIST_BASE_SIZE - 1)][us][check_mask];
     }
-    const auto& check_correction_entry(const Position& pos, Color us, int check_mask) const {
-        return checkCorrHistory[pos.material_key() & (CORRHIST_BASE_SIZE - 1)][us][check_mask];
+    const auto& check_correction_entry(Color us, const Position& pos, int check_mask) const {
+        return checkCorrHistory[pos.non_pawn_key(us) & (CORRHIST_BASE_SIZE - 1)][us][check_mask];
     }
 
     UnifiedCorrectionHistory correctionHistory;

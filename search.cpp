@@ -73,7 +73,9 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
                   : 8;
 
     int chk_mask = get_check_mask(pos);
-    const int chkcv = shared.check_correction_entry(pos, us, chk_mask);
+    // Only fetch and apply check correction if a check actually exists.
+    // This stops it from diluting the standard evaluation in quiet positions.
+    const int chkcv = chk_mask ? shared.check_correction_entry(us, pos, chk_mask) : 0;
 
     return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv + 9500 * chkcv;
 }
@@ -101,7 +103,10 @@ void update_correction_history(const Position& pos,
     }
 
     int chk_mask = get_check_mask(pos);
-    shared.check_correction_entry(pos, us, chk_mask) << bonus;
+    // Only update if a check actually exists, ensuring it only learns the delta.
+    if (chk_mask) {
+        shared.check_correction_entry(us, pos, chk_mask) << bonus;
+    }
 
     if (m.is_ok())
     {
