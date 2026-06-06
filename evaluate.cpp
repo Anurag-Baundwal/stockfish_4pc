@@ -75,9 +75,6 @@ namespace {
   // King Protector penalty
   constexpr Score KingProtector = S(7, 8);
 
-  // Penalty for a King being in check
-  constexpr Score KingInCheckPenalty = S(250, 40);
-
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
   constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
@@ -517,7 +514,53 @@ namespace {
 
         // Apply a penalty if the king is currently in check
         if (pos.attackers_to_exist(ksq, occ, enemies)) {
-            kingSafety[us] -= KingInCheckPenalty;
+            int checkSeverity = 0;
+            int numCheckers = 0;
+
+            // 1. Isolate the enemy pieces
+            Bitboard enemyPieces = pos.pieces(e1) | pos.pieces(e2);
+            Bitboard enemyKnights = pos.pieces(KNIGHT) & enemyPieces;
+            Bitboard enemyBishops = pos.pieces(BISHOP) & enemyPieces;
+            Bitboard enemyRooks   = pos.pieces(ROOK) & enemyPieces;
+            Bitboard enemyQueens  = pos.pieces(QUEEN) & enemyPieces;
+
+            // 2. Project reverse attacks from the King's square to see exactly WHO is checking
+            int checkingKnights = popcount(attacks_bb<KNIGHT>(ksq, occ) & enemyKnights);
+            int checkingBishops = popcount(attacks_bb<BISHOP>(ksq, occ) & enemyBishops);
+            int checkingRooks   = popcount(attacks_bb<ROOK>(ksq, occ) & enemyRooks);
+            int checkingQueens  = popcount(attacks_bb<QUEEN>(ksq, occ) & enemyQueens);
+
+            Bitboard ksqBB = square_bb(ksq);
+            // Pawns don't X-ray, so we can just use the pawn attack maps we built earlier
+            int checkingPawns = ((pawnAttacks[e1] & ksqBB) ? 1 : 0) + 
+                                ((pawnAttacks[e2] & ksqBB) ? 1 : 0);
+
+            numCheckers = checkingPawns + checkingKnights + checkingBishops + checkingRooks + checkingQueens;
+
+            // 3. Assign severity weights based on the specific piece giving check
+            checkSeverity += 1 * checkingPawns;
+            checkSeverity += 2 * checkingKnights;
+            checkSeverity += 2 * checkingBishops;
+            checkSeverity += 3 * checkingRooks;
+            checkSeverity += 5 * checkingQueens;
+
+            // 4. Double/Triple checks in 4PC are incredibly lethal
+            if (numCheckers > 1) {
+                checkSeverity += 4 * (numCheckers - 1);
+            }
+
+            // 5. A supporting Queen adds immense pressure even if it isn't delivering the direct check
+            bool supportingQueen = (pos.count<QUEEN>(e1) > 0 && attackedByColor[us][e1]) ||
+                                   (pos.count<QUEEN>(e2) > 0 && attackedByColor[us][e2]);
+            if (supportingQueen) {
+                checkSeverity += 2;
+            }
+
+            // 6. Scale the Base Penalty by our calculated severity
+            // An average severity will be around 5 to 7. 
+            // e.g. Queen check (5) + supporting queen (2) = 7.  7 * S(35, 6) = S(245, 42).
+            constexpr Score BaseCheckPenalty = make_score(35, 6);
+            kingSafety[us] -= BaseCheckPenalty * checkSeverity;
         }
     }
 
