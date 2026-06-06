@@ -559,7 +559,7 @@ namespace {
             // 6. Scale the Base Penalty by our calculated severity
             // An average severity will be around 5 to 7. 
             // e.g. Queen check (5) + supporting queen (2) = 7.  7 * S(35, 6) = S(245, 42).
-            constexpr Score BaseCheckPenalty = make_score(35, 6);
+            constexpr Score BaseCheckPenalty = make_score(52, 9);
             kingSafety[us] -= BaseCheckPenalty * checkSeverity;
         }
     }
