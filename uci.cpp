@@ -94,8 +94,8 @@ std::string UCIEngine::format_score(Value v) {
     }
     else
     {
-        // Convert internal value to standard centipawns (1 Pawn = PawnValueMg)
-        ss << "cp " << (v * 100 / PawnValueMg);
+        // Convert internal value to standard centipawns (1 Pawn = PawnValueEg)
+        ss << "cp " << (v * 100 / PawnValueEg);
     }
     return ss.str();
 }
