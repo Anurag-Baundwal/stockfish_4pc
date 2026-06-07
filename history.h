@@ -119,7 +119,7 @@ struct CorrectionBundle {
 
 using UnifiedCorrectionHistory = MultiArray<CorrectionBundle<std::int16_t, CORRECTION_HISTORY_LIMIT>, CORRHIST_BASE_SIZE, COLOR_NB>;
 
-using CheckCorrectionHistory = MultiArray<StatsEntry<std::int16_t, CORRECTION_HISTORY_LIMIT, true>, COLOR_NB, 16, 3, 3>;
+using CheckCorrectionHistory = MultiArray<StatsEntry<std::int16_t, CORRECTION_HISTORY_LIMIT, true>, CORRHIST_BASE_SIZE, COLOR_NB, 16>;
 
 using TTMoveHistory = StatsEntry<std::int16_t, 8192>;
 
@@ -145,11 +145,11 @@ struct SharedHistories {
         return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
     }
 
-    auto& check_correction_entry(Color us, int check_mask, int us_q, int them_q) {
-        return checkCorrHistory[us][check_mask][us_q][them_q];
+    auto& check_correction_entry(Color us, const Position& pos, int check_mask) {
+        return checkCorrHistory[pos.material_key() & (CORRHIST_BASE_SIZE - 1)][us][check_mask];
     }
-    const auto& check_correction_entry(Color us, int check_mask, int us_q, int them_q) const {
-        return checkCorrHistory[us][check_mask][us_q][them_q];
+    const auto& check_correction_entry(Color us, const Position& pos, int check_mask) const {
+        return checkCorrHistory[pos.material_key() & (CORRHIST_BASE_SIZE - 1)][us][check_mask];
     }
 
     UnifiedCorrectionHistory correctionHistory;

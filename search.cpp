@@ -41,13 +41,7 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
-struct CheckCorrIndex {
-    int check_mask;
-    int us_queens;
-    int them_queens;
-};
-
-CheckCorrIndex get_check_corr_index(const Position& pos) {
+int get_check_mask(const Position& pos) {
     int check_mask = 0;
     
     if (pos.checkers()) check_mask |= (1 << pos.side_to_move());
@@ -59,16 +53,7 @@ CheckCorrIndex get_check_corr_index(const Position& pos) {
         }
     }
     
-    Color us = pos.side_to_move();
-    Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
-    Team us_team = team_of(us);
-    Color e1 = (us_team == TEAM_RED_YELLOW) ? BLUE : RED;
-    Color e2 = (us_team == TEAM_RED_YELLOW) ? GREEN : YELLOW;
-
-    int uq = std::min(2, pos.count<QUEEN>(us) + pos.count<QUEEN>(partner));
-    int tq = std::min(2, pos.count<QUEEN>(e1) + pos.count<QUEEN>(e2));
-
-    return {check_mask, uq, tq};
+    return check_mask;
 }
 
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
@@ -87,10 +72,12 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
                     + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                   : 8;
 
-    CheckCorrIndex cci = get_check_corr_index(pos);
-    const int chkcv = shared.check_correction_entry(us, cci.check_mask, cci.us_queens, cci.them_queens);
+    int chk_mask = get_check_mask(pos);
+    // Only fetch and apply check correction if a check actually exists.
+    // This stops it from diluting the standard evaluation in quiet positions.
+    const int chkcv = chk_mask ? shared.check_correction_entry(us, pos, chk_mask) : 0;
 
-    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv + 10000 * chkcv;
+    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv + 9500 * chkcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -115,8 +102,11 @@ void update_correction_history(const Position& pos,
         shared.nonpawn_correction_entry(Color(c), pos)[us].nonPawn[c] << bonus * nonPawnWeight / 128;
     }
 
-    CheckCorrIndex cci = get_check_corr_index(pos);
-    shared.check_correction_entry(us, cci.check_mask, cci.us_queens, cci.them_queens) << bonus;
+    int chk_mask = get_check_mask(pos);
+    // Only update if a check actually exists, ensuring it only learns the delta.
+    if (chk_mask) {
+        shared.check_correction_entry(us, pos, chk_mask) << bonus;
+    }
 
     if (m.is_ok())
     {
