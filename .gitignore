@@ -11,6 +11,7 @@ __pycache__/
 
 # Local assets
 assets/
+arena/
 
 # Ignore all text and markdown files by default (notes, logs, prompts, etc.)
 *.txt
