@@ -36,6 +36,8 @@ class UCIEngine {
     void position(std::istringstream& is);
     void go(std::istringstream& is);
     void setoption(std::istringstream& is);
+    void legalmoves();
+    void game_result();
 
     std::uint64_t perft(const Search::LimitsType& limits);
 };

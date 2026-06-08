@@ -228,6 +228,54 @@ void UCIEngine::setoption(std::istringstream& is) {
     engine.get_options().setoption(is);
 }
 
+void UCIEngine::legalmoves() {
+    engine.wait_for_search_finished();
+
+    sync_cout << "legalmoves";
+    for (const Move move : MoveList<LEGAL>(engine.position()))
+        std::cout << " " << UCIEngine::move(move);
+    std::cout << sync_endl;
+}
+
+void UCIEngine::game_result() {
+    engine.wait_for_search_finished();
+
+    const Position& pos = engine.position();
+    Value result = VALUE_NONE;
+
+    if (pos.is_immediate_game_end(result))
+    {
+        Team winner = result > VALUE_DRAW ? team_of(pos.side_to_move())
+                                          : ~team_of(pos.side_to_move());
+        sync_cout << "gameresult "
+                  << (winner == TEAM_RED_YELLOW ? "ry_win" : "bg_win")
+                  << sync_endl;
+        return;
+    }
+
+    if (pos.is_draw(0))
+    {
+        sync_cout << "gameresult draw" << sync_endl;
+        return;
+    }
+
+    if (MoveList<LEGAL>(pos).size() == 0)
+    {
+        if (pos.checkers())
+        {
+            Team winner = ~team_of(pos.side_to_move());
+            sync_cout << "gameresult "
+                      << (winner == TEAM_RED_YELLOW ? "ry_win" : "bg_win")
+                      << sync_endl;
+        }
+        else
+            sync_cout << "gameresult draw" << sync_endl;
+        return;
+    }
+
+    sync_cout << "gameresult ongoing" << sync_endl;
+}
+
 void UCIEngine::loop() {
     std::string cmd, token;
 
@@ -264,6 +312,10 @@ void UCIEngine::loop() {
             position(is);
         else if (token == "go")
             go(is);
+        else if (token == "legalmoves")
+            legalmoves();
+        else if (token == "gameresult")
+            game_result();
         else if (token == "d")
             sync_cout << engine.position() << sync_endl;
         else if (!token.empty() && token[0] != '#')
