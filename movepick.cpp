@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "position.h"
+#include "tune.h"
 #include "types.h"
 
 namespace Stockfish {
@@ -99,18 +100,21 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
         {
             // 4PC: Kings can actually be captured, but PieceValue[KING] == 0, so we must override it.
             // For En Passant, capturedPiece == NO_PIECE, which safely evaluates to 0.
-            Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+            Value capValue = (type_of(capturedPiece) == KING)
+                            ? Value(Tune.MoveOrderKingCaptureValue)
+                            : PieceValue[capturedPiece];
 
             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
-                    + 7 * int(capValue);
+                    + Tune.MoveOrderCaptureValue * int(capValue);
 
             if (m.is_promotion())
-                m.value += 7 * PieceValue[make_piece(us, m.promotion_type())];
+                m.value += Tune.MoveOrderCaptureValue
+                         * PieceValue[make_piece(us, m.promotion_type())];
         }
         else if constexpr (Type == QUIETS)
         {
             // histories
-            m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
+            m.value = Tune.MoveOrderQuietHistory * (*mainHistory)[us][m.raw() & 0xFFFF];
             m.value += (*continuationHistory[0])[dp][to];
             m.value += (*continuationHistory[1])[dp][to];
             m.value += (*continuationHistory[2])[dp][to];
@@ -122,14 +126,16 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
                 m.value += PieceValue[make_piece(us, m.promotion_type())];
 
             // Bonus for safe checks
-            if (pos.gives_check(m) && pos.see_ge(m, -75))
-                m.value += 16384;
+            if (pos.gives_check(m) && pos.see_ge(m, Tune.MoveOrderSafeCheckSee))
+                m.value += Tune.MoveOrderSafeCheckBonus;
         }
         else  // Type == EVASIONS
         {
             if (pos.capture_stage(m))
             {
-                Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
+                Value capValue = (type_of(capturedPiece) == KING)
+                               ? Value(Tune.MoveOrderKingCaptureValue)
+                               : PieceValue[capturedPiece];
                 
                 m.value = capValue + (1 << 28);
 

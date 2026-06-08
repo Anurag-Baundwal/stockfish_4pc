@@ -5,6 +5,7 @@
 
 #include "evaluate.h"
 #include "position.h"
+#include "tune.h"
 #include "types.h"
 
 #include <algorithm>
@@ -65,19 +66,6 @@ namespace {
       S(106,184), S(109,191), S(113,206), S(116,212) }
   };
 
-  // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file 
-  // (no pawn of our color) or an open file (no pawns at all).
-  constexpr Score RookOnFile[] = { S(32, 6), S(71, 38) };
-
-  // KingAttackWeights contains evaluation weights for attackers by piece type
-  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 81, 52, 44, 10 };
-
-  // King Protector penalty
-  constexpr Score KingProtector = S(7, 8);
-
-  // Penalty for a King being in check
-  constexpr Score KingInCheckPenalty = S(250, 40);
-
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
   constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
@@ -87,9 +75,6 @@ namespace {
   constexpr Score ThreatByRook[PIECE_TYPE_NB] = {
     S(0, 0), S(3, 44), S(38, 71), S(38, 61), S(0, 38), S(51, 38), S(0, 0), S(0, 0)
   };
-
-  // Hanging pieces bonus
-  constexpr Score Hanging = S(69, 36);
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
@@ -103,7 +88,28 @@ namespace {
   inline Score mobility_bonus(PieceType pt, int mob) {
       // Cap the mobility to the maximum limit of the bonus table
       const int max_idx[] = {8, 13, 14, 27};
-      return MobilityBonus[pt - KNIGHT][std::min(mob, max_idx[pt - KNIGHT])];
+      Score base = MobilityBonus[pt - KNIGHT][std::min(mob, max_idx[pt - KNIGHT])];
+      const int mgScale[] = {
+        Tune.EvalKnightMobilityMgScale, Tune.EvalBishopMobilityMgScale,
+        Tune.EvalRookMobilityMgScale, Tune.EvalQueenMobilityMgScale
+      };
+      const int egScale[] = {
+        Tune.EvalKnightMobilityEgScale, Tune.EvalBishopMobilityEgScale,
+        Tune.EvalRookMobilityEgScale, Tune.EvalQueenMobilityEgScale
+      };
+      int idx = pt - KNIGHT;
+      return make_score(mg_value(base) * mgScale[idx] / 100,
+                        eg_value(base) * egScale[idx] / 100);
+  }
+
+  inline int king_attack_weight(PieceType pt) {
+      switch (pt) {
+      case KNIGHT: return Tune.EvalKingAttackKnight;
+      case BISHOP: return Tune.EvalKingAttackBishop;
+      case ROOK:   return Tune.EvalKingAttackRook;
+      case QUEEN:  return Tune.EvalKingAttackQueen;
+      default:     return 0;
+      }
   }
 
   #undef S
@@ -215,7 +221,7 @@ namespace {
         Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
         Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
 
-        int weight = KingAttackWeights[pt];
+        int weight = king_attack_weight(pt);
 
         Bitboard att1 = b & kingRing[e1];
         if (att1) {
@@ -259,7 +265,8 @@ namespace {
             // King Protector penalty
             if (ksq != SQ_NONE) {
                 int dist = distance(s, ksq);
-                mobility[us] -= KingProtector * dist;
+                mobility[us] -= make_score(Tune.EvalKingProtectorMg,
+                                           Tune.EvalKingProtectorEg) * dist;
             }
         }
 
@@ -284,7 +291,8 @@ namespace {
             // King Protector penalty
             if (ksq != SQ_NONE) {
                 int dist = distance(s, ksq);
-                mobility[us] -= KingProtector * dist;
+                mobility[us] -= make_score(Tune.EvalKingProtectorMg,
+                                           Tune.EvalKingProtectorEg) * dist;
             }
         }
 
@@ -318,7 +326,9 @@ namespace {
                 // Open: No pawns of any color on this line, ignoring the partner's 
                 // home territory where their pawns are likely not blocking us.
                 bool open = (pos.pieces(PAWN) & fileBB & ~PartnerDeadZone[us]).is_zero();
-                mobility[us] += RookOnFile[open];
+                mobility[us] += open
+                  ? make_score(Tune.EvalRookOpenMg, Tune.EvalRookOpenEg)
+                  : make_score(Tune.EvalRookSemiOpenMg, Tune.EvalRookSemiOpenEg);
             }
         }
 
@@ -373,9 +383,18 @@ namespace {
             Square s = pop_lsb(threatenedByPawn);
             PieceType pt = type_of(pos.piece_on(s));
             bool isWeak = weak.test(s);
-            if (pt == KNIGHT || pt == BISHOP) threats[us] += isWeak ? make_score(64, 48) : make_score(48, 32);
-            else if (pt == ROOK)              threats[us] += isWeak ? make_score(96, 64) : make_score(72, 48);
-            else if (pt == QUEEN)             threats[us] += isWeak ? make_score(160, 110) : make_score(120, 80);
+            if (pt == KNIGHT || pt == BISHOP)
+                threats[us] += isWeak
+                  ? make_score(Tune.EvalPawnThreatMinorWeakMg, Tune.EvalPawnThreatMinorWeakEg)
+                  : make_score(Tune.EvalPawnThreatMinorDefendedMg, Tune.EvalPawnThreatMinorDefendedEg);
+            else if (pt == ROOK)
+                threats[us] += isWeak
+                  ? make_score(Tune.EvalPawnThreatRookWeakMg, Tune.EvalPawnThreatRookWeakEg)
+                  : make_score(Tune.EvalPawnThreatRookDefendedMg, Tune.EvalPawnThreatRookDefendedEg);
+            else if (pt == QUEEN)
+                threats[us] += isWeak
+                  ? make_score(Tune.EvalPawnThreatQueenWeakMg, Tune.EvalPawnThreatQueenWeakEg)
+                  : make_score(Tune.EvalPawnThreatQueenDefendedMg, Tune.EvalPawnThreatQueenDefendedEg);
         }
 
         // 2. Threats by our minor pieces (Knights/Bishops) on weak enemies and defended non-pawns
@@ -384,7 +403,10 @@ namespace {
         while (threatenedByMinor) {
             Square s = pop_lsb(threatenedByMinor);
             PieceType pt = type_of(pos.piece_on(s));
-            threats[us] += ThreatByMinor[pt];
+            Score base = ThreatByMinor[pt];
+            threats[us] += make_score(
+              mg_value(base) * Tune.EvalThreatMinorScaleMg / 100,
+              eg_value(base) * Tune.EvalThreatMinorScaleEg / 100);
         }
 
         // 3. Threats by our Rooks on weak enemy pieces and defended enemy Queens
@@ -392,12 +414,16 @@ namespace {
         while (threatenedByRook) {
             Square s = pop_lsb(threatenedByRook);
             PieceType pt = type_of(pos.piece_on(s));
-            threats[us] += ThreatByRook[pt];
+            Score base = ThreatByRook[pt];
+            threats[us] += make_score(
+              mg_value(base) * Tune.EvalThreatRookScaleMg / 100,
+              eg_value(base) * Tune.EvalThreatRookScaleEg / 100);
         }
 
         // 4. Hanging pieces (undefended or doubly attacked but only singly defended)
         Bitboard hangingEnemies = weak & (~defendedByEnemies | (~pos.pieces(PAWN) & attackedBy2[us]));
-        threats[us] += Hanging * popcount(hangingEnemies);
+        threats[us] += make_score(Tune.EvalHangingMg, Tune.EvalHangingEg)
+                     * popcount(hangingEnemies);
     }
 
     // Evaluate King Danger for each active player
@@ -413,11 +439,12 @@ namespace {
 
         bool opponent_has_queen = pos.count<QUEEN>(e1) > 0 || pos.count<QUEEN>(e2) > 0;
 
-        int danger = kingAttackersCount[us] * kingAttackWeight[us] + 69 * kingAttacksCount[us];
+        int danger = kingAttackersCount[us] * kingAttackWeight[us]
+                   + Tune.EvalKingAttackCount * kingAttacksCount[us];
 
         // 1. Multiple Attacking Colors Penalty
         if (attackedByColor[us][e1] && attackedByColor[us][e2]) {
-            danger += 150; // Extra flat penalty if coordinated by both enemies
+            danger += Tune.EvalKingMultiColorAttack;
         }
 
         // 2. Weak and Undefended Squares in King Ring
@@ -433,7 +460,8 @@ namespace {
         // Undefended: Attacked by enemies, but completely undefended by our team
         Bitboard undefended = kingRing[us] & attackedByEnemies & ~defendedByTeam;
 
-        danger += 80 * popcount(weak) + 100 * popcount(undefended);
+        danger += Tune.EvalKingWeakSquare * popcount(weak)
+                + Tune.EvalKingUndefendedSquare * popcount(undefended);
 
         // 3. Slider Ray Threats (Safe/Unsafe Checks Evaluation)
         Bitboard unsafeChecks = Bitboard::zero();
@@ -455,7 +483,7 @@ namespace {
         // Rook checks
         Bitboard rookChecks = b1 & safe & enemyRookAttacks;
         if (rookChecks) {
-            danger += 1080;
+            danger += Tune.EvalKingSafeRookCheck;
         } else {
             unsafeChecks |= b1 & enemyRookAttacks;
         }
@@ -465,13 +493,13 @@ namespace {
                              & ~attackedByQueens[us] & ~attackedByQueens[partner] 
                              & ~rookChecks;
         if (queenChecks) {
-            danger += 780;
+            danger += Tune.EvalKingSafeQueenCheck;
         }
 
         // Bishop checks
         Bitboard bishopChecks = b2 & safe & enemyBishopAttacks & ~queenChecks;
         if (bishopChecks) {
-            danger += 635;
+            danger += Tune.EvalKingSafeBishopCheck;
         } else {
             unsafeChecks |= b2 & enemyBishopAttacks;
         }
@@ -479,12 +507,12 @@ namespace {
         // Knight checks
         Bitboard knightChecks = PseudoAttacks[KNIGHT][ksq] & enemyKnightAttacks;
         if (knightChecks & safe) {
-            danger += 790;
+            danger += Tune.EvalKingSafeKnightCheck;
         } else {
             unsafeChecks |= knightChecks;
         }
 
-        danger += 148 * popcount(unsafeChecks);
+        danger += Tune.EvalKingUnsafeCheck * popcount(unsafeChecks);
 
         // 4. Lightweight Pawn Shield Evaluation
         Direction Up = pawn_push(us);
@@ -500,24 +528,26 @@ namespace {
                          + has_friendly_pawn(ksq + (Up + Right));
 
         if (opponent_has_queen) {
-            if (shield_count == 0)      danger += 120; // Complete lack of pawn shelter
-            else if (shield_count == 1) danger += 40;  // Weak pawn shelter
+            if (shield_count == 0)      danger += Tune.EvalKingNoPawnShield;
+            else if (shield_count == 1) danger += Tune.EvalKingOnePawnShield;
         }
 
         // Scale down danger dynamically if no enemy queen is present on the board
-        danger -= 873 * !opponent_has_queen;
+        danger -= Tune.EvalKingNoEnemyQueen * !opponent_has_queen;
 
-        if (danger > 100) {
-            int penalty = danger * danger / 4096;
-            penalty = std::min(penalty, 1000); // Cap extreme bounds
+        if (danger > Tune.EvalKingDangerThreshold) {
+            int penalty = danger * danger / Tune.EvalKingDangerDivisor;
+            penalty = std::min(penalty, Tune.EvalKingDangerMax);
 
             // Taper the safety penalty as the game state approaches an endgame
-            kingSafety[us] = make_score(-penalty, -penalty / 16);
+            kingSafety[us] =
+              make_score(-penalty, -penalty / Tune.EvalKingDangerEgDivisor);
         }
 
         // Apply a penalty if the king is currently in check
         if (pos.attackers_to_exist(ksq, occ, enemies)) {
-            kingSafety[us] -= KingInCheckPenalty;
+            kingSafety[us] -=
+              make_score(Tune.EvalKingInCheckMg, Tune.EvalKingInCheckEg);
         }
     }
 
@@ -534,12 +564,16 @@ namespace {
         Color col = Color(c);
         
         // Calculate MG/EG material explicitly to support tapered evaluation
-        Value matMg = pos.non_pawn_material(col) + pos.count<PAWN>(col) * PawnValueMg;
-        Value matEg = pos.count<KNIGHT>(col) * KnightValueEg
-                    + pos.count<BISHOP>(col) * BishopValueEg
-                    + pos.count<ROOK>(col)   * RookValueEg
-                    + pos.count<QUEEN>(col)  * QueenValueEg
-                    + pos.count<PAWN>(col)   * PawnValueEg;
+        Value matMg = pos.count<KNIGHT>(col) * Tune.EvalKnightValueMg
+                    + pos.count<BISHOP>(col) * Tune.EvalBishopValueMg
+                    + pos.count<ROOK>(col)   * Tune.EvalRookValueMg
+                    + pos.count<QUEEN>(col)  * Tune.EvalQueenValueMg
+                    + pos.count<PAWN>(col)   * Tune.EvalPawnValueMg;
+        Value matEg = pos.count<KNIGHT>(col) * Tune.EvalKnightValueEg
+                    + pos.count<BISHOP>(col) * Tune.EvalBishopValueEg
+                    + pos.count<ROOK>(col)   * Tune.EvalRookValueEg
+                    + pos.count<QUEEN>(col)  * Tune.EvalQueenValueEg
+                    + pos.count<PAWN>(col)   * Tune.EvalPawnValueEg;
 
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
@@ -576,8 +610,9 @@ namespace {
     // Map total non-pawn material into [0, 128] phase range.
     // 4PC: Limits are scaled by 2 to account for the additional players.
     const Value totalNonPawnMat = pos.non_pawn_material();
-    constexpr Value MidgameLimit = Value(30516); // 15258 * 2
-    constexpr Value EndgameLimit = Value(7830);  // 3915 * 2
+    const Value EndgameLimit = Tune.EvalPhaseEndgameLimit;
+    const Value MidgameLimit =
+      std::max(Tune.EvalPhaseMidgameLimit, Tune.EvalPhaseEndgameLimit + 1);
 
     int phase = totalNonPawnMat >= MidgameLimit ? 128
               : totalNonPawnMat <= EndgameLimit ? 0
@@ -588,7 +623,7 @@ namespace {
     Value v = (totalMg * phase + totalEg * (128 - phase)) / 128;
 
     // 3. Add tempo bonus for the side to move
-    v += Eval::Tempo;
+    v += Tune.EvalTempo;
 
     if constexpr (T) {
         Trace::add(TOTAL, stm, v);

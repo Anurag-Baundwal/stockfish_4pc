@@ -8,6 +8,7 @@
 #include <iostream>
 
 #include "perft.h"
+#include "tune.h"
 #include "uci.h"
 
 namespace Stockfish {
@@ -68,6 +69,8 @@ Engine::Engine() :
     options.add("Move Overhead", Option(10, 0, 5000));
 
     options.add("nodestime", Option(0, 0, 10000));
+
+    add_tune_options(options);
 
     // Initialize the ThreadPool with initial option values
     Search::SharedState sharedState(options, threads, tt, sharedHistory);

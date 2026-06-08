@@ -252,7 +252,7 @@ void UCIEngine::loop() {
         { 
             sync_cout << "id name Stockfish 4PC\n"
                       << engine.get_options()
-                      << "uciok" << sync_endl; 
+                      << "\nuciok" << sync_endl;
         }
         else if (token == "setoption")
             setoption(is);
