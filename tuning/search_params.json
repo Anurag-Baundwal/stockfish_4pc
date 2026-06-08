@@ -1,0 +1,812 @@
+[
+  {
+    "name": "SearchAspirationBase",
+    "default": 15,
+    "min": 1,
+    "max": 1000,
+    "step": 1,
+    "perturb": 4,
+    "train": true
+  },
+  {
+    "name": "SearchAspirationVarianceDivisor",
+    "default": 3000,
+    "min": 1,
+    "max": 100000,
+    "step": 25,
+    "perturb": 900,
+    "train": true
+  },
+  {
+    "name": "SearchAspirationGrowthDivisor",
+    "default": 3,
+    "min": 1,
+    "max": 32,
+    "step": 1,
+    "perturb": 5,
+    "train": true
+  },
+  {
+    "name": "SearchPriorReductionHigh",
+    "default": 3,
+    "min": 0,
+    "max": 16,
+    "step": 1,
+    "perturb": 4,
+    "train": true
+  },
+  {
+    "name": "SearchPriorReductionLow",
+    "default": 2,
+    "min": 0,
+    "max": 16,
+    "step": 1,
+    "perturb": 4,
+    "train": true
+  },
+  {
+    "name": "SearchPriorReductionEval",
+    "default": 195,
+    "min": -2000,
+    "max": 2000,
+    "step": 25,
+    "perturb": 58,
+    "train": true
+  },
+  {
+    "name": "SearchReverseFutilityMaxDepth",
+    "default": 6,
+    "min": 1,
+    "max": 32,
+    "step": 1,
+    "perturb": 5,
+    "train": true
+  },
+  {
+    "name": "SearchReverseFutilityMargin",
+    "default": 217,
+    "min": 0,
+    "max": 2000,
+    "step": 25,
+    "perturb": 65,
+    "train": true
+  },
+  {
+    "name": "SearchNullMoveMinDepth",
+    "default": 2,
+    "min": 1,
+    "max": 32,
+    "step": 1,
+    "perturb": 5,
+    "train": true
+  },
+  {
+    "name": "SearchNullMoveBaseReduction",
+    "default": 3,
+    "min": 1,
+    "max": 16,
+    "step": 1,
+    "perturb": 3,
+    "train": true
+  },
+  {
+    "name": "SearchNullMoveDepthDivisor",
+    "default": 4,
+    "min": 1,
+    "max": 32,
+    "step": 1,
+    "perturb": 5,
+    "train": true
+  },
+  {
+    "name": "SearchLmpBase",
+    "default": 3,
+    "min": 0,
+    "max": 64,
+    "step": 1,
+    "perturb": 5,
+    "train": true
+  },
+  {
+    "name": "SearchLmpDepthMultiplier",
+    "default": 1,
+    "min": 0,
+    "max": 16,
+    "step": 1,
+    "perturb": 4,
+    "train": true
+  },
+  {
+    "name": "SearchLmrLogScale",
+    "default": 2763,
+    "min": 0,
+    "max": 10000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "SearchLmrTtPv",
+    "default": 1013,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 304,
+    "train": true
+  },
+  {
+    "name": "SearchLmrTtPvBase",
+    "default": 2819,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 846,
+    "train": true
+  },
+  {
+    "name": "SearchLmrPvNode",
+    "default": 973,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 292,
+    "train": true
+  },
+  {
+    "name": "SearchLmrTtValue",
+    "default": 905,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 272,
+    "train": true
+  },
+  {
+    "name": "SearchLmrTtDepth",
+    "default": 935,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 280,
+    "train": true
+  },
+  {
+    "name": "SearchLmrTtDepthCutNode",
+    "default": 959,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 288,
+    "train": true
+  },
+  {
+    "name": "SearchLmrBase",
+    "default": 691,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 207,
+    "train": true
+  },
+  {
+    "name": "SearchLmrMoveCount",
+    "default": 40,
+    "min": -1000,
+    "max": 1000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "SearchLmrCutNode",
+    "default": 3611,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "SearchLmrCutNodeNoTtMove",
+    "default": 985,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 296,
+    "train": true
+  },
+  {
+    "name": "SearchLmrTtCapture",
+    "default": 1054,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 316,
+    "train": true
+  },
+  {
+    "name": "SearchLmrCutoffCount",
+    "default": 251,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 75,
+    "train": true
+  },
+  {
+    "name": "SearchLmrCutoffCountHigh",
+    "default": 1124,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 337,
+    "train": true
+  },
+  {
+    "name": "SearchLmrAllNode",
+    "default": 1042,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 313,
+    "train": true
+  },
+  {
+    "name": "SearchLmrTtMove",
+    "default": 2239,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 672,
+    "train": true
+  },
+  {
+    "name": "SearchLmrCaptureStat",
+    "default": 863,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 259,
+    "train": true
+  },
+  {
+    "name": "SearchLmrStatDivisor",
+    "default": 428,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 128,
+    "train": true
+  },
+  {
+    "name": "SearchLmrAllNodeScale",
+    "default": 273,
+    "min": -10000,
+    "max": 10000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "SearchLmrAllNodeDepthScale",
+    "default": 256,
+    "min": 1,
+    "max": 10000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "SearchLmrAllNodeOffset",
+    "default": 260,
+    "min": 1,
+    "max": 10000,
+    "step": 25,
+    "perturb": 78,
+    "train": true
+  },
+  {
+    "name": "SearchLmrDeeperMargin",
+    "default": 48,
+    "min": -2000,
+    "max": 2000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "SearchLmrShallowerMargin",
+    "default": 9,
+    "min": -2000,
+    "max": 2000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "SearchLmrFullDepthThreshold1",
+    "default": 4628,
+    "min": -20000,
+    "max": 20000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "SearchLmrFullDepthThreshold2",
+    "default": 5772,
+    "min": -20000,
+    "max": 20000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "SearchLmrNoTtMove",
+    "default": 1057,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 317,
+    "train": true
+  },
+  {
+    "name": "SearchLmrFailHighContinuation",
+    "default": 1426,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 428,
+    "train": true
+  },
+  {
+    "name": "SearchReductionDelta",
+    "default": 585,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 176,
+    "train": true
+  },
+  {
+    "name": "SearchReductionNonImproving",
+    "default": 206,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 62,
+    "train": true
+  },
+  {
+    "name": "SearchReductionOffset",
+    "default": 1133,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 340,
+    "train": true
+  },
+  {
+    "name": "SearchQsearchFutilityMargin",
+    "default": 328,
+    "min": -2000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 98,
+    "train": true
+  },
+  {
+    "name": "SearchQsearchMoveCount",
+    "default": 2,
+    "min": 0,
+    "max": 32,
+    "step": 1,
+    "perturb": 5,
+    "train": true
+  },
+  {
+    "name": "SearchQsearchSeeThreshold",
+    "default": -73,
+    "min": -2000,
+    "max": 2000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "HistoryMainAge",
+    "default": 820,
+    "min": 0,
+    "max": 1024,
+    "step": 1,
+    "perturb": 246,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietBonusDepth",
+    "default": 128,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 38,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietBonusOffset",
+    "default": 77,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietBonusMax",
+    "default": 1529,
+    "min": 0,
+    "max": 10000,
+    "step": 25,
+    "perturb": 459,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietMalusDepth",
+    "default": 882,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 265,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietMalusOffset",
+    "default": 204,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 61,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietMalusMax",
+    "default": 2122,
+    "min": 0,
+    "max": 10000,
+    "step": 25,
+    "perturb": 637,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietMalusScale",
+    "default": 1113,
+    "min": 0,
+    "max": 4096,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "HistoryQuietMalusDecay",
+    "default": 977,
+    "min": 0,
+    "max": 1024,
+    "step": 1,
+    "perturb": 256,
+    "train": true
+  },
+  {
+    "name": "HistoryCaptureBonusScale",
+    "default": 1286,
+    "min": 0,
+    "max": 4096,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "HistoryPriorQuietMalusScale",
+    "default": 616,
+    "min": 0,
+    "max": 4096,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "HistoryCaptureMalusScale",
+    "default": 1559,
+    "min": 0,
+    "max": 4096,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "HistoryContinuationScale",
+    "default": 894,
+    "min": 0,
+    "max": 4096,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "HistoryTtQuietBonusDepth",
+    "default": 119,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 36,
+    "train": true
+  },
+  {
+    "name": "HistoryTtQuietBonusOffset",
+    "default": 74,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "HistoryTtQuietBonusMax",
+    "default": 855,
+    "min": 0,
+    "max": 10000,
+    "step": 25,
+    "perturb": 256,
+    "train": true
+  },
+  {
+    "name": "HistoryEarlyQuietMalus",
+    "default": 2014,
+    "min": 0,
+    "max": 10000,
+    "step": 25,
+    "perturb": 604,
+    "train": true
+  },
+  {
+    "name": "HistoryTtMoveBonus",
+    "default": 805,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 242,
+    "train": true
+  },
+  {
+    "name": "HistoryTtMoveMalus",
+    "default": 787,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 236,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowBase",
+    "default": -232,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 70,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowStatDivisor",
+    "default": 108,
+    "min": 1,
+    "max": 10000,
+    "step": 25,
+    "perturb": 32,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowDepth",
+    "default": 59,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowDepthMax",
+    "default": 454,
+    "min": 0,
+    "max": 10000,
+    "step": 25,
+    "perturb": 136,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowMoveCount",
+    "default": 169,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 51,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowEval",
+    "default": 145,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 44,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowEvalMargin",
+    "default": 110,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 33,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowPriorEval",
+    "default": 154,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 46,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowPriorEvalMargin",
+    "default": 73,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowBonusDepth",
+    "default": 135,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 40,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowBonusOffset",
+    "default": 80,
+    "min": -4000,
+    "max": 4000,
+    "step": 25,
+    "perturb": 25,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowBonusMax",
+    "default": 1400,
+    "min": 0,
+    "max": 10000,
+    "step": 25,
+    "perturb": 420,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowContinuationScale",
+    "default": 221,
+    "min": 0,
+    "max": 32768,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "HistoryFailLowMainScale",
+    "default": 235,
+    "min": 0,
+    "max": 65536,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "HistoryPriorCaptureBonus",
+    "default": 1018,
+    "min": -10000,
+    "max": 10000,
+    "step": 25,
+    "perturb": 305,
+    "train": true
+  },
+  {
+    "name": "CorrectionPawnWeight",
+    "default": 12153,
+    "min": -50000,
+    "max": 50000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "CorrectionMinorWeight",
+    "default": 8620,
+    "min": -50000,
+    "max": 50000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "CorrectionNonPawnWeight",
+    "default": 12355,
+    "min": -50000,
+    "max": 50000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "CorrectionContinuationWeight",
+    "default": 7982,
+    "min": -50000,
+    "max": 50000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "CorrectionValueDivisor",
+    "default": 131072,
+    "min": 1,
+    "max": 1000000,
+    "step": 25,
+    "perturb": 1000,
+    "train": true
+  },
+  {
+    "name": "CorrectionUpdateScale",
+    "default": 1069,
+    "min": -10000,
+    "max": 10000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "CorrectionMinorUpdateScale",
+    "default": 153,
+    "min": -1000,
+    "max": 1000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "CorrectionNonPawnUpdateScale",
+    "default": 187,
+    "min": -1000,
+    "max": 1000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "CorrectionContinuation2UpdateScale",
+    "default": 126,
+    "min": -1000,
+    "max": 1000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "CorrectionContinuation4UpdateScale",
+    "default": 63,
+    "min": -1000,
+    "max": 1000,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  }
+]

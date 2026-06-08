@@ -1,0 +1,650 @@
+[
+  {
+    "name": "EvalPawnValueMg",
+    "default": 128,
+    "min": 1,
+    "max": 4000,
+    "step": 3,
+    "perturb": 19,
+    "train": true
+  },
+  {
+    "name": "EvalPawnValueEg",
+    "default": 213,
+    "min": 1,
+    "max": 4000,
+    "step": 4,
+    "perturb": 32,
+    "train": true
+  },
+  {
+    "name": "EvalKnightValueMg",
+    "default": 781,
+    "min": 1,
+    "max": 8000,
+    "step": 16,
+    "perturb": 117,
+    "train": true
+  },
+  {
+    "name": "EvalKnightValueEg",
+    "default": 854,
+    "min": 1,
+    "max": 8000,
+    "step": 17,
+    "perturb": 128,
+    "train": true
+  },
+  {
+    "name": "EvalBishopValueMg",
+    "default": 825,
+    "min": 1,
+    "max": 8000,
+    "step": 16,
+    "perturb": 124,
+    "train": true
+  },
+  {
+    "name": "EvalBishopValueEg",
+    "default": 915,
+    "min": 1,
+    "max": 8000,
+    "step": 18,
+    "perturb": 137,
+    "train": true
+  },
+  {
+    "name": "EvalRookValueMg",
+    "default": 1276,
+    "min": 1,
+    "max": 12000,
+    "step": 26,
+    "perturb": 191,
+    "train": true
+  },
+  {
+    "name": "EvalRookValueEg",
+    "default": 1380,
+    "min": 1,
+    "max": 12000,
+    "step": 28,
+    "perturb": 207,
+    "train": true
+  },
+  {
+    "name": "EvalQueenValueMg",
+    "default": 2538,
+    "min": 1,
+    "max": 24000,
+    "step": 51,
+    "perturb": 381,
+    "train": true
+  },
+  {
+    "name": "EvalQueenValueEg",
+    "default": 2682,
+    "min": 1,
+    "max": 24000,
+    "step": 54,
+    "perturb": 402,
+    "train": true
+  },
+  {
+    "name": "EvalTempo",
+    "default": 28,
+    "min": -500,
+    "max": 500,
+    "step": 5,
+    "perturb": 11,
+    "train": true
+  },
+  {
+    "name": "EvalKnightMobilityMgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalKnightMobilityEgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalBishopMobilityMgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalBishopMobilityEgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalRookMobilityMgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalRookMobilityEgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalQueenMobilityMgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalQueenMobilityEgScale",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalRookSemiOpenMg",
+    "default": 32,
+    "min": -500,
+    "max": 1000,
+    "step": 5,
+    "perturb": 13,
+    "train": true
+  },
+  {
+    "name": "EvalRookSemiOpenEg",
+    "default": 6,
+    "min": -500,
+    "max": 1000,
+    "step": 5,
+    "perturb": 10,
+    "train": true
+  },
+  {
+    "name": "EvalRookOpenMg",
+    "default": 71,
+    "min": -500,
+    "max": 1000,
+    "step": 5,
+    "perturb": 28,
+    "train": true
+  },
+  {
+    "name": "EvalRookOpenEg",
+    "default": 38,
+    "min": -500,
+    "max": 1000,
+    "step": 5,
+    "perturb": 15,
+    "train": true
+  },
+  {
+    "name": "EvalKingAttackKnight",
+    "default": 81,
+    "min": 0,
+    "max": 500,
+    "step": 5,
+    "perturb": 28,
+    "train": true
+  },
+  {
+    "name": "EvalKingAttackBishop",
+    "default": 52,
+    "min": 0,
+    "max": 500,
+    "step": 5,
+    "perturb": 18,
+    "train": true
+  },
+  {
+    "name": "EvalKingAttackRook",
+    "default": 44,
+    "min": 0,
+    "max": 500,
+    "step": 5,
+    "perturb": 15,
+    "train": true
+  },
+  {
+    "name": "EvalKingAttackQueen",
+    "default": 10,
+    "min": 0,
+    "max": 500,
+    "step": 5,
+    "perturb": 10,
+    "train": true
+  },
+  {
+    "name": "EvalKingProtectorMg",
+    "default": 7,
+    "min": -100,
+    "max": 200,
+    "step": 5,
+    "perturb": 10,
+    "train": true
+  },
+  {
+    "name": "EvalKingProtectorEg",
+    "default": 8,
+    "min": -100,
+    "max": 200,
+    "step": 5,
+    "perturb": 10,
+    "train": true
+  },
+  {
+    "name": "EvalKingInCheckMg",
+    "default": 250,
+    "min": 0,
+    "max": 2000,
+    "step": 25,
+    "perturb": 88,
+    "train": true
+  },
+  {
+    "name": "EvalKingInCheckEg",
+    "default": 40,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 14,
+    "train": true
+  },
+  {
+    "name": "EvalThreatMinorScaleMg",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalThreatMinorScaleEg",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalThreatRookScaleMg",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalThreatRookScaleEg",
+    "default": 100,
+    "min": 0,
+    "max": 400,
+    "step": 5,
+    "perturb": 20,
+    "train": true
+  },
+  {
+    "name": "EvalHangingMg",
+    "default": 69,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 28,
+    "train": true
+  },
+  {
+    "name": "EvalHangingEg",
+    "default": 36,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 14,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatMinorWeakMg",
+    "default": 64,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 26,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatMinorWeakEg",
+    "default": 48,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 19,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatMinorDefendedMg",
+    "default": 48,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 19,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatMinorDefendedEg",
+    "default": 32,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 13,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatRookWeakMg",
+    "default": 96,
+    "min": 0,
+    "max": 1500,
+    "step": 5,
+    "perturb": 38,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatRookWeakEg",
+    "default": 64,
+    "min": 0,
+    "max": 1500,
+    "step": 5,
+    "perturb": 26,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatRookDefendedMg",
+    "default": 72,
+    "min": 0,
+    "max": 1500,
+    "step": 5,
+    "perturb": 29,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatRookDefendedEg",
+    "default": 48,
+    "min": 0,
+    "max": 1500,
+    "step": 5,
+    "perturb": 19,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatQueenWeakMg",
+    "default": 160,
+    "min": 0,
+    "max": 2500,
+    "step": 5,
+    "perturb": 64,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatQueenWeakEg",
+    "default": 110,
+    "min": 0,
+    "max": 2500,
+    "step": 5,
+    "perturb": 44,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatQueenDefendedMg",
+    "default": 120,
+    "min": 0,
+    "max": 2500,
+    "step": 5,
+    "perturb": 48,
+    "train": true
+  },
+  {
+    "name": "EvalPawnThreatQueenDefendedEg",
+    "default": 80,
+    "min": 0,
+    "max": 2500,
+    "step": 5,
+    "perturb": 32,
+    "train": true
+  },
+  {
+    "name": "EvalKingAttackCount",
+    "default": 69,
+    "min": 0,
+    "max": 500,
+    "step": 5,
+    "perturb": 24,
+    "train": true
+  },
+  {
+    "name": "EvalKingMultiColorAttack",
+    "default": 150,
+    "min": 0,
+    "max": 1500,
+    "step": 25,
+    "perturb": 52,
+    "train": true
+  },
+  {
+    "name": "EvalKingWeakSquare",
+    "default": 80,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 28,
+    "train": true
+  },
+  {
+    "name": "EvalKingUndefendedSquare",
+    "default": 100,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 35,
+    "train": true
+  },
+  {
+    "name": "EvalKingSafeRookCheck",
+    "default": 1080,
+    "min": 0,
+    "max": 4000,
+    "step": 25,
+    "perturb": 200,
+    "train": true
+  },
+  {
+    "name": "EvalKingSafeQueenCheck",
+    "default": 780,
+    "min": 0,
+    "max": 4000,
+    "step": 25,
+    "perturb": 200,
+    "train": true
+  },
+  {
+    "name": "EvalKingSafeBishopCheck",
+    "default": 635,
+    "min": 0,
+    "max": 4000,
+    "step": 25,
+    "perturb": 200,
+    "train": true
+  },
+  {
+    "name": "EvalKingSafeKnightCheck",
+    "default": 790,
+    "min": 0,
+    "max": 4000,
+    "step": 25,
+    "perturb": 200,
+    "train": true
+  },
+  {
+    "name": "EvalKingUnsafeCheck",
+    "default": 148,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 52,
+    "train": true
+  },
+  {
+    "name": "EvalKingNoPawnShield",
+    "default": 120,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 42,
+    "train": true
+  },
+  {
+    "name": "EvalKingOnePawnShield",
+    "default": 40,
+    "min": 0,
+    "max": 1000,
+    "step": 5,
+    "perturb": 14,
+    "train": true
+  },
+  {
+    "name": "EvalKingNoEnemyQueen",
+    "default": 873,
+    "min": 0,
+    "max": 3000,
+    "step": 25,
+    "perturb": 200,
+    "train": true
+  },
+  {
+    "name": "EvalKingDangerThreshold",
+    "default": 100,
+    "min": 0,
+    "max": 2000,
+    "step": 25,
+    "perturb": 35,
+    "train": true
+  },
+  {
+    "name": "EvalKingDangerDivisor",
+    "default": 4096,
+    "min": 1,
+    "max": 32767,
+    "step": 25,
+    "perturb": 200,
+    "train": true
+  },
+  {
+    "name": "EvalKingDangerMax",
+    "default": 1000,
+    "min": 1,
+    "max": 4000,
+    "step": 25,
+    "perturb": 200,
+    "train": true
+  },
+  {
+    "name": "EvalKingDangerEgDivisor",
+    "default": 16,
+    "min": 1,
+    "max": 128,
+    "step": 5,
+    "perturb": 10,
+    "train": true
+  },
+  {
+    "name": "EvalPhaseMidgameLimit",
+    "default": 30516,
+    "min": 1,
+    "max": 60000,
+    "step": 128,
+    "perturb": 2048,
+    "train": true
+  },
+  {
+    "name": "EvalPhaseEndgameLimit",
+    "default": 7830,
+    "min": 0,
+    "max": 40000,
+    "step": 128,
+    "perturb": 2048,
+    "train": true
+  },
+  {
+    "name": "MoveOrderCaptureValue",
+    "default": 7,
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "perturb": 5,
+    "train": true
+  },
+  {
+    "name": "MoveOrderKingCaptureValue",
+    "default": 100000,
+    "min": 1000,
+    "max": 1000000,
+    "step": 25,
+    "perturb": 5000,
+    "train": true
+  },
+  {
+    "name": "MoveOrderQuietHistory",
+    "default": 2,
+    "min": 0,
+    "max": 16,
+    "step": 1,
+    "perturb": 4,
+    "train": true
+  },
+  {
+    "name": "MoveOrderSafeCheckSee",
+    "default": -75,
+    "min": -1000,
+    "max": 1000,
+    "step": 1,
+    "perturb": 30,
+    "train": true
+  },
+  {
+    "name": "MoveOrderSafeCheckBonus",
+    "default": 16384,
+    "min": 0,
+    "max": 1000000,
+    "step": 25,
+    "perturb": 5000,
+    "train": true
+  }
+]
