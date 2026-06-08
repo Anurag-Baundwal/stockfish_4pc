@@ -9,7 +9,10 @@ controls RY and in the paired game it controls BG.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import hashlib
 import json
+import math
 import os
 import queue
 import random
@@ -63,6 +66,18 @@ class ArenaConfig:
     fens: list[str]
     out: Path | None
     feedback: str
+    workers: int
+
+
+@dataclass(frozen=True)
+class GameTask:
+    pair_index: int
+    candidate_team: str
+    start: StartPosition
+
+    @property
+    def game_id(self) -> str:
+        return f"pair{self.pair_index:04d}-{self.candidate_team}"
 
 
 class UciEngine:
@@ -125,6 +140,11 @@ class UciEngine:
         try:
             return self._queue.get(timeout=timeout)
         except queue.Empty as exc:
+            return_code = self.proc.poll()
+            if return_code is not None:
+                raise EngineError(
+                    f"{self.label} exited unexpectedly with status {return_code}"
+                ) from exc
             raise TimeoutError(f"{self.label} timed out") from exc
 
     def wait_for(self, prefix: str, timeout: float) -> str:
@@ -185,7 +205,10 @@ class UciEngine:
                 except (BrokenPipeError, OSError):
                     pass
                 raise TimeoutError(f"{self.label} search timed out")
-            line = self.read_line(min(remaining, 1.0))
+            try:
+                line = self.read_line(min(remaining, 1.0))
+            except TimeoutError:
+                continue
             if line.startswith("info "):
                 last_info.update(parse_info(line))
             elif line.startswith("bestmove"):
@@ -207,6 +230,7 @@ class UciEngine:
             self.proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait()
 
     def send_raw(self, command: str) -> None:
         if self.proc.stdin is not None:
@@ -291,17 +315,25 @@ def fen_turn_index(fen: str | None) -> int:
     return {"r": 0, "b": 1, "y": 2, "g": 3}.get(token[:1], 0)
 
 
-def generate_start(config: ArenaConfig, rng: random.Random) -> StartPosition:
+def generate_start(
+    config: ArenaConfig,
+    rng: random.Random,
+    arbiter: UciEngine | None = None,
+) -> StartPosition:
     fen = rng.choice(config.fens) if config.fens else None
     moves: list[str] = []
     if config.opening_plies <= 0:
         return StartPosition(fen=fen, opening_moves=moves, source="fen" if fen else "startpos")
-    with UciEngine(config.engine, label="opening", options={}, hash_mb=config.hash_mb, threads=1) as arbiter:
-        for _ in range(config.opening_plies):
-            legal = arbiter.legal_moves(moves, fen)
-            if not legal:
-                break
-            moves.append(rng.choice(legal))
+    if arbiter is None:
+        with UciEngine(
+            config.engine, label="opening", options={}, hash_mb=config.hash_mb, threads=1
+        ) as owned_arbiter:
+            return generate_start(config, rng, owned_arbiter)
+    for _ in range(config.opening_plies):
+        legal = arbiter.legal_moves(moves, fen)
+        if not legal:
+            break
+        moves.append(rng.choice(legal))
     return StartPosition(fen=fen, opening_moves=moves, source="fen" if fen else "startpos")
 
 
@@ -433,9 +465,180 @@ def append_jsonl(path: Path | None, payload: dict[str, Any]) -> None:
         f.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
+def atomic_write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
+def load_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    records: list[dict[str, Any]] = []
+    for line_number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSONL in {path} at line {line_number}") from exc
+        if not isinstance(record, dict) or not isinstance(record.get("game_id"), str):
+            raise ValueError(f"Invalid game record in {path} at line {line_number}")
+        records.append(record)
+    return records
+
+
+def path_for(out: Path, suffix: str) -> Path:
+    return out.with_name(out.name + suffix)
+
+
+def config_payload(
+    args: argparse.Namespace,
+    config: ArenaConfig,
+    baseline_options: dict[str, int | bool],
+    candidate_options: dict[str, int | bool],
+) -> dict[str, Any]:
+    engine_stat = config.engine.stat()
+    return {
+        "format": 1,
+        "engine": str(config.engine),
+        "engine_size": engine_stat.st_size,
+        "engine_mtime_ns": engine_stat.st_mtime_ns,
+        "baseline_options": baseline_options,
+        "candidate_options": candidate_options,
+        "pairs": args.pairs,
+        "seed": args.seed,
+        "hash_mb": config.hash_mb,
+        "engine_threads": config.threads,
+        "limit_kind": config.limit_kind,
+        "limit_value": config.limit_value,
+        "search_timeout": config.search_timeout,
+        "max_plies": config.max_plies,
+        "opening_plies": config.opening_plies,
+        "fens": config.fens,
+    }
+
+
+def fingerprint(payload: dict[str, Any]) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def load_or_create_schedule(
+    config: ArenaConfig,
+    pairs: int,
+    seed: int,
+    schedule_path: Path | None,
+    resume: bool,
+) -> list[StartPosition]:
+    if resume and schedule_path is not None and schedule_path.is_file():
+        raw = json.loads(schedule_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or len(raw) != pairs:
+            raise ValueError(f"Schedule does not contain {pairs} pairs: {schedule_path}")
+        starts: list[StartPosition] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise ValueError(f"Invalid schedule entry in {schedule_path}")
+            starts.append(StartPosition(
+                fen=item.get("fen"),
+                opening_moves=list(item.get("opening_moves", [])),
+                source=str(item.get("source", "startpos")),
+            ))
+        return starts
+
+    rng = random.Random(seed)
+    if config.opening_plies > 0:
+        with UciEngine(
+            config.engine, label="opening", options={}, hash_mb=config.hash_mb, threads=1
+        ) as arbiter:
+            starts = [generate_start(config, rng, arbiter) for _ in range(pairs)]
+    else:
+        starts = [generate_start(config, rng) for _ in range(pairs)]
+    if schedule_path is not None:
+        atomic_write_json(schedule_path, [
+            {
+                "pair_index": index,
+                "fen": start.fen,
+                "opening_moves": start.opening_moves,
+                "source": start.source,
+            }
+            for index, start in enumerate(starts, 1)
+        ])
+    return starts
+
+
+def summarize(records: list[dict[str, Any]], total_pairs: int) -> dict[str, Any]:
+    by_game_id = {str(record["game_id"]): record for record in records}
+    candidate_wins = sum(float(record.get("candidate_score", 0.5)) == 1.0 for record in records)
+    baseline_wins = sum(float(record.get("candidate_score", 0.5)) == 0.0 for record in records)
+    draws = len(records) - candidate_wins - baseline_wins
+    score = (
+        sum(float(record.get("candidate_score", 0.5)) for record in records) / len(records)
+        if records else 0.5
+    )
+
+    pair_scores: list[float] = []
+    for pair_index in range(1, total_pairs + 1):
+        ry = by_game_id.get(f"pair{pair_index:04d}-ry")
+        bg = by_game_id.get(f"pair{pair_index:04d}-bg")
+        if ry is not None and bg is not None:
+            pair_scores.append(
+                (float(ry.get("candidate_score", 0.5))
+                 + float(bg.get("candidate_score", 0.5))) / 2.0
+            )
+
+    pair_mean = sum(pair_scores) / len(pair_scores) if pair_scores else 0.5
+    if len(pair_scores) > 1:
+        variance = sum((value - pair_mean) ** 2 for value in pair_scores) / (len(pair_scores) - 1)
+        standard_error = math.sqrt(variance / len(pair_scores))
+        ci_low = max(0.0, pair_mean - 1.96 * standard_error)
+        ci_high = min(1.0, pair_mean + 1.96 * standard_error)
+    else:
+        standard_error = None
+        ci_low = None
+        ci_high = None
+
+    clipped_score = min(max(score, 1e-6), 1.0 - 1e-6)
+    elo = 400.0 * math.log10(clipped_score / (1.0 - clipped_score))
+    return {
+        "games_completed": len(records),
+        "games_expected": total_pairs * 2,
+        "pairs_completed": len(pair_scores),
+        "pairs_expected": total_pairs,
+        "candidate_wins": candidate_wins,
+        "baseline_wins": baseline_wins,
+        "draws": draws,
+        "candidate_score": score,
+        "paired_score": pair_mean,
+        "paired_standard_error": standard_error,
+        "paired_95ci": [ci_low, ci_high] if ci_low is not None else None,
+        "elo": elo,
+        "terminations": {
+            termination: sum(record.get("termination") == termination for record in records)
+            for termination in sorted({str(record.get("termination")) for record in records})
+        },
+    }
+
+
+def print_summary(summary: dict[str, Any]) -> None:
+    ci = summary["paired_95ci"]
+    ci_text = f" 95%CI=[{ci[0]:.3f}, {ci[1]:.3f}]" if ci is not None else ""
+    print(
+        f"Candidate score: {summary['candidate_score']:.3f} "
+        f"({summary['candidate_wins']}W/{summary['draws']}D/{summary['baseline_wins']}L), "
+        f"paired={summary['paired_score']:.3f}{ci_text}, "
+        f"elo={summary['elo']:+.1f}, "
+        f"games={summary['games_completed']}/{summary['games_expected']}",
+        flush=True,
+    )
+
+
 def run_arena(args: argparse.Namespace) -> int:
     baseline_options = load_options(args.baseline, args.baseline_option)
     candidate_options = load_options(args.candidate, args.candidate_option)
+    out = Path(args.out).resolve() if args.out else None
     config = ArenaConfig(
         engine=Path(args.engine).resolve(),
         hash_mb=args.hash,
@@ -446,33 +649,110 @@ def run_arena(args: argparse.Namespace) -> int:
         max_plies=args.max_plies,
         opening_plies=args.opening_plies,
         fens=load_fens(args.fens),
-        out=Path(args.out) if args.out else None,
+        out=out,
         feedback=args.feedback,
+        workers=args.workers,
     )
-    rng = random.Random(args.seed)
-    records: list[dict[str, Any]] = []
-    for pair_idx in range(1, args.pairs + 1):
-        start = generate_start(config, rng)
-        for candidate_team in ("ry", "bg"):
-            game_id = f"pair{pair_idx:04d}-{candidate_team}"
-            record = play_game(
-                config,
-                baseline_options,
-                candidate_options,
-                candidate_team,
-                start,
-                game_id,
+    if not config.engine.is_file():
+        raise ValueError(f"Engine does not exist: {config.engine}")
+    if not os.access(config.engine, os.X_OK):
+        raise ValueError(f"Engine is not executable: {config.engine}")
+
+    metadata_path = path_for(out, ".meta.json") if out is not None else None
+    schedule_path = path_for(out, ".schedule.json") if out is not None else None
+    summary_path = path_for(out, ".summary.json") if out is not None else None
+    payload = config_payload(args, config, baseline_options, candidate_options)
+    run_fingerprint = fingerprint(payload)
+
+    if args.fresh and out is not None:
+        for path in (out, metadata_path, schedule_path, summary_path):
+            if path is not None:
+                path.unlink(missing_ok=True)
+
+    if out is not None and out.exists() and not args.resume:
+        raise ValueError(f"Output already exists; use --resume or --fresh: {out}")
+
+    if args.resume and metadata_path is not None and metadata_path.is_file():
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if metadata.get("fingerprint") != run_fingerprint:
+            raise ValueError(
+                f"Existing run configuration differs from this command: {metadata_path}. "
+                "Use --fresh or a different --out path."
             )
-            records.append(record)
-            append_jsonl(config.out, record)
-            print(
-                f"{game_id}: result={record['result']} "
-                f"candidate_score={record['candidate_score']:.1f} "
-                f"termination={record['termination']}",
-                flush=True,
-            )
-    score = sum(float(r["candidate_score"]) for r in records) / max(1, len(records))
-    print(f"Candidate score: {score:.3f} over {len(records)} games", flush=True)
+    elif metadata_path is not None:
+        atomic_write_json(metadata_path, {
+            "fingerprint": run_fingerprint,
+            "config": payload,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        })
+
+    starts = load_or_create_schedule(
+        config, args.pairs, args.seed, schedule_path, args.resume and not args.fresh
+    )
+    records = load_jsonl(out) if out is not None and args.resume and not args.fresh else []
+    records_by_id = {str(record["game_id"]): record for record in records}
+
+    tasks = [
+        GameTask(pair_index, candidate_team, starts[pair_index - 1])
+        for pair_index in range(1, args.pairs + 1)
+        for candidate_team in ("ry", "bg")
+        if f"pair{pair_index:04d}-{candidate_team}" not in records_by_id
+    ]
+    if records:
+        print(f"Resuming with {len(records)} completed games; {len(tasks)} remaining", flush=True)
+
+    def run_task(task: GameTask) -> dict[str, Any]:
+        return play_game(
+            config,
+            baseline_options,
+            candidate_options,
+            task.candidate_team,
+            task.start,
+            task.game_id,
+        )
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=config.workers) as executor:
+            futures = {executor.submit(run_task, task): task for task in tasks}
+            for future in concurrent.futures.as_completed(futures):
+                task = futures[future]
+                try:
+                    record = future.result()
+                except Exception as exc:
+                    record = {
+                        "game_id": task.game_id,
+                        "candidate_team": task.candidate_team,
+                        "fen": task.start.fen,
+                        "opening": task.start.opening_moves,
+                        "moves": task.start.opening_moves,
+                        "result": "draw",
+                        "candidate_score": 0.5,
+                        "termination": "runner_error",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                    if not args.continue_on_error:
+                        raise
+                records_by_id[task.game_id] = record
+                append_jsonl(config.out, record)
+                summary = summarize(list(records_by_id.values()), args.pairs)
+                if summary_path is not None:
+                    atomic_write_json(summary_path, summary)
+                print(
+                    f"{task.game_id}: result={record['result']} "
+                    f"candidate_score={record['candidate_score']:.1f} "
+                    f"termination={record['termination']}",
+                    flush=True,
+                )
+                if args.progress:
+                    print_summary(summary)
+    except KeyboardInterrupt:
+        print("Interrupted; completed games are saved and can be resumed.", file=sys.stderr)
+        return 130
+
+    summary = summarize(list(records_by_id.values()), args.pairs)
+    if summary_path is not None:
+        atomic_write_json(summary_path, summary)
+    print_summary(summary)
     return 0
 
 
@@ -491,10 +771,20 @@ def main() -> int:
     parser.add_argument("--fens", default="")
     parser.add_argument("--hash", type=int, default=16)
     parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--workers", type=int, default=max(1, min(4, os.cpu_count() or 1)),
+                        help="games to run concurrently; each game launches three engines")
     parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out", default="arena/games.jsonl")
     parser.add_argument("--feedback", choices=("summary", "moves"), default="summary")
+    parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True,
+                        help="resume matching games from an existing output file")
+    parser.add_argument("--fresh", action="store_true",
+                        help="delete existing files for this output path before starting")
+    parser.add_argument("--continue-on-error", action="store_true",
+                        help="record runner errors as draws and continue")
+    parser.add_argument("--progress", action=argparse.BooleanOptionalAction, default=True,
+                        help="print aggregate statistics after each completed game")
     args = parser.parse_args()
     if args.movetime is not None and args.limit_value is not None:
         parser.error("Use either --nodes or --movetime, not both")
@@ -504,7 +794,19 @@ def main() -> int:
     else:
         args.limit_kind = "nodes"
         args.limit_value = args.limit_value if args.limit_value is not None else 10000
-    return run_arena(args)
+    if args.pairs < 1:
+        parser.error("--pairs must be at least 1")
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+    if args.threads < 1:
+        parser.error("--threads must be at least 1")
+    if args.fresh and not args.out:
+        parser.error("--fresh requires an --out path")
+    try:
+        return run_arena(args)
+    except (EngineError, OSError, ValueError) as exc:
+        print(f"arena: error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
