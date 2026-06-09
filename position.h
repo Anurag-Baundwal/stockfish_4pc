@@ -46,6 +46,9 @@ struct StateInfo {
 
     int repetition;
     
+    bool blockersCalculated[COLOR_NB];
+    bool checkSquaresCalculated;
+
     // Pin info for the current side to move
     Bitboard blockersForKing[COLOR_NB];
     Bitboard pinners[COLOR_NB];
@@ -224,9 +227,30 @@ inline bool Position::castling_impeded(CastlingRights cr) const {
 inline Square Position::castling_rook_square(CastlingRights cr) const { return castlingRookSquare[cr]; }
 
 inline Bitboard Position::checkers() const { return st->checkersBB; }
-inline Bitboard Position::blockers_for_king(Color c) const { return st->blockersForKing[c]; }
-inline Bitboard Position::pinners(Color c) const { return st->pinners[c]; }
-inline Bitboard Position::check_squares(PieceType pt) const { return st->checkSquares[pt]; }
+
+inline Bitboard Position::blockers_for_king(Color c) const { 
+    if (!st->blockersCalculated[c]) {
+        update_slider_blockers(c);
+        st->blockersCalculated[c] = true;
+    }
+    return st->blockersForKing[c]; 
+}
+
+inline Bitboard Position::pinners(Color c) const { 
+    if (!st->blockersCalculated[c]) {
+        update_slider_blockers(c);
+        st->blockersCalculated[c] = true;
+    }
+    return st->pinners[c]; 
+}
+
+inline Bitboard Position::check_squares(PieceType pt) const { 
+    if (!st->checkSquaresCalculated) {
+        set_check_info();
+        st->checkSquaresCalculated = true;
+    }
+    return st->checkSquares[pt]; 
+}
 
 inline Key Position::key() const { return st->key; }
 inline Key Position::material_key() const { return st->materialKey; }

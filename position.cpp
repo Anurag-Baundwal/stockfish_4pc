@@ -471,10 +471,6 @@ void Position::set_castling_right(Color c, Square rfrom, bool is_kingside) {
 }
 
 void Position::set_check_info() const {
-    for (int c = 0; c < COLOR_NB; ++c) {
-        update_slider_blockers(Color(c));
-    }
-
     Color us = sideToMove;
     Team enemies = ~team_of(us);
     Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
@@ -601,7 +597,10 @@ void Position::set_state() const {
         st->checkersBB = Bitboard::zero();
     }
 
-    set_check_info();
+    // Initialize flags for lazy evaluation of pins and checks
+    st->checkSquaresCalculated = false;
+    for (int c = 0; c < COLOR_NB; ++c)
+        st->blockersCalculated[c] = false;
 
     // 2. Square-dependent Keys (Main, Pawn, Minor, and Non-Pawn keys)
     for (int s = 0; s < SQUARE_NB; ++s) {
@@ -683,6 +682,11 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
     std::memcpy(static_cast<void*>(&newSt), static_cast<const void*>(st), offsetof(StateInfo, previous));
     newSt.previous = st;
     st = &newSt;
+
+    // Reset lazy evaluation flags
+    st->checkSquaresCalculated = false;
+    for (int c = 0; c < COLOR_NB; ++c)
+        st->blockersCalculated[c] = false;
 
     gamePly++;
     st->rule50++;
@@ -877,8 +881,6 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
         st->checkersBB = Bitboard::zero();
     }
 
-    set_check_info();
-
     // Calculate the repetition info for 4-Player Chess
     st->repetition = 0;
     int end = std::min(st->rule50, st->pliesFromNull);
@@ -981,6 +983,9 @@ void Position::do_null_move(StateInfo& newSt) {
     newSt.previous = st;
     st = &newSt;
 
+    // Reset lazy evaluation flags (blockers remain valid across null moves)
+    st->checkSquaresCalculated = false;
+
     if (st->epSquares[sideToMove] != SQ_NONE) {
         st->key ^= Zobrist::enpassant[st->epSquares[sideToMove]];
         st->epSquares[sideToMove] = SQ_NONE;
@@ -999,8 +1004,6 @@ void Position::do_null_move(StateInfo& newSt) {
     } else {
         st->checkersBB = Bitboard::zero();
     }
-
-    set_check_info();
 
     st->repetition = 0;
 
@@ -1184,10 +1187,10 @@ bool Position::gives_check(Move m) const {
     }
 
     // 2. Discovered Check
-    if (st->blockersForKing[e1].test(from)) {
+    if (blockers_for_king(e1).test(from)) {
         if (!line_bb(k1, to).test(from) || m.type_of() == CASTLING) return true;
     }
-    if (st->blockersForKing[e2].test(from)) {
+    if (blockers_for_king(e2).test(from)) {
         if (!line_bb(k2, to).test(from) || m.type_of() == CASTLING) return true;
     }
 
@@ -1300,7 +1303,7 @@ bool Position::legal(Move m) const {
         return !attackers_to_exist(to, occ, ~team_of(us));
     }
 
-    if (st->blockersForKing[us].test(from)) {
+    if (blockers_for_king(us).test(from)) {
         return line_bb(ksq, to).test(from);
     }
     
