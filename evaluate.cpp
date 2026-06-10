@@ -78,6 +78,17 @@ namespace {
   // Long Diagonal Bishop bonus
   constexpr Score LongDiagonalBishop = S(45, 0);
 
+  // Central 16 squares of the 14x14 active board (Ranks 6-9, Files F-I)
+  const Bitboard CenterBB = []() {
+      Bitboard b = Bitboard::zero();
+      for (int r = RANK_6; r <= RANK_9; ++r) {
+          for (int f = FILE_F; f <= FILE_I; ++f) {
+              b.set_bit(make_square(File(f), Rank(r)));
+          }
+      }
+      return b;
+  }();
+
   // Penalty for a King being in check
   constexpr Score KingInCheckPenalty = S(250, 40);
 
@@ -284,17 +295,7 @@ namespace {
             attackedBy[us] |= b;
             attackedByBishops[us] |= b;
 
-            // Long Diagonal Bishop bonus: "see" at least two center squares of the active board (Ranks 6-9, Files F-I)
-            static const Bitboard CenterBB = []() {
-                Bitboard b = Bitboard::zero();
-                for (int r = RANK_6; r <= RANK_9; ++r) {
-                    for (int f = FILE_F; f <= FILE_I; ++f) {
-                        b.set_bit(make_square(File(f), Rank(r)));
-                    }
-                }
-                return b;
-            }();
-
+            // Long Diagonal Bishop bonus: "see" both center squares of the 14x14 active board
             if (more_than_one(attacks_bb<BISHOP>(s, pos.pieces(PAWN)) & CenterBB)) {
                 mobility[us] += LongDiagonalBishop;
             }
@@ -355,6 +356,11 @@ namespace {
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
             attackedByQueens[us] |= b;
+
+            // Queen central square occupancy bonus
+            if (CenterBB.test(s)) {
+                mobility[us] += LongDiagonalBishop;
+            }
         }
     }
 
