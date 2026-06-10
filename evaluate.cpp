@@ -184,10 +184,9 @@ namespace {
 
         Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
         
-        // Squares occupied by blocked pawns, our king or queen, our king's blockers,
+        // Squares occupied by blocked pawns, our king or queen, 
         // or controlled by enemy pawns are excluded from the mobility area.
-        mobilityArea[us] = ~(blocked | pos.pieces(us, KING) | pos.pieces(us, QUEEN) 
-                             | pos.blockers_for_king(us) | enemyPawnAttacks);
+        mobilityArea[us] = ~(blocked | pos.pieces(us, KING) | pos.pieces(us, QUEEN) | enemyPawnAttacks);
 
         // Define the virtual King Ring (the king square plus adjacent squares)
         if (pos.count<KING>(us) == 1) {
@@ -238,15 +237,12 @@ namespace {
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
-        Bitboard blockers = pos.blockers_for_king(us);
 
         // Knights
         Bitboard knights = pos.pieces(us, KNIGHT);
         while (knights) {
             Square s = pop_lsb(knights);
             Bitboard b = attacks_bb<KNIGHT>(s, occ);
-            
-            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(KNIGHT, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, KNIGHT);
@@ -271,8 +267,6 @@ namespace {
             Square s = pop_lsb(bishops);
             Bitboard b = attacks_bb<BISHOP>(s, occNoQueens);
             
-            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
-            
             mobility[us] += mobility_bonus(BISHOP, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, BISHOP);
 
@@ -295,8 +289,6 @@ namespace {
         while (rooks) {
             Square s = pop_lsb(rooks);
             Bitboard b = attacks_bb<ROOK>(s, occXray);
-            
-            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, ROOK);
@@ -327,8 +319,6 @@ namespace {
         while (queens) {
             Square s = pop_lsb(queens);
             Bitboard b = attacks_bb<QUEEN>(s, occ);
-            
-            if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(QUEEN, popcount(b & mobilityArea[us]));
             update_king_attacks(us, b, QUEEN);
