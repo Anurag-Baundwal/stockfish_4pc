@@ -75,6 +75,20 @@ namespace {
   // King Protector penalty
   constexpr Score KingProtector = S(7, 8);
 
+  // Central Queen bonus
+  constexpr Score CentralQueen = S(45, 0);
+
+  // Central 16 squares of the 14x14 active board (Ranks 6-9, Files F-I)
+  const Bitboard CenterBB = []() {
+      Bitboard b = Bitboard::zero();
+      for (int r = RANK_6; r <= RANK_9; ++r) {
+          for (int f = FILE_F; f <= FILE_I; ++f) {
+              b.set_bit(make_square(File(f), Rank(r)));
+          }
+      }
+      return b;
+  }();
+
   // Penalty for a King being in check
   constexpr Score KingInCheckPenalty = S(250, 40);
 
@@ -337,6 +351,11 @@ namespace {
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
             attackedByQueens[us] |= b;
+
+            // Queen central square occupancy bonus
+            if (CenterBB.test(s)) {
+                mobility[us] += CentralQueen;
+            }
         }
     }
 
