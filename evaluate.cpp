@@ -485,6 +485,7 @@ namespace {
         }
 
         danger += 148 * popcount(unsafeChecks);
+        danger += 98 * popcount(pos.blockers_for_king(us));
 
         // 4. Lightweight Pawn Shield Evaluation
         Direction Up = pawn_push(us);
