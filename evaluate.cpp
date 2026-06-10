@@ -75,6 +75,9 @@ namespace {
   // King Protector penalty
   constexpr Score KingProtector = S(7, 8);
 
+  // Long Diagonal Bishop bonus
+  constexpr Score LongDiagonalBishop = S(45, 0);
+
   // Penalty for a King being in check
   constexpr Score KingInCheckPenalty = S(250, 40);
 
@@ -280,6 +283,21 @@ namespace {
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
             attackedByBishops[us] |= b;
+
+            // Long Diagonal Bishop bonus: "see" at least two center squares of the active board (Ranks 6-9, Files F-I)
+            static const Bitboard CenterBB = []() {
+                Bitboard b = Bitboard::zero();
+                for (int r = RANK_6; r <= RANK_9; ++r) {
+                    for (int f = FILE_F; f <= FILE_I; ++f) {
+                        b.set_bit(make_square(File(f), Rank(r)));
+                    }
+                }
+                return b;
+            }();
+
+            if (more_than_one(attacks_bb<BISHOP>(s, pos.pieces(PAWN)) & CenterBB)) {
+                mobility[us] += LongDiagonalBishop;
+            }
 
             // King Protector penalty
             if (ksq != SQ_NONE) {
