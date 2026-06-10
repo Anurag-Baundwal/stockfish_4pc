@@ -486,6 +486,8 @@ namespace {
 
         danger += 148 * popcount(unsafeChecks);
 
+        danger += mg_value(mobility[e1] + mobility[e2] - mobility[us] - mobility[partner]);
+
         // 4. Lightweight Pawn Shield Evaluation
         Direction Up = pawn_push(us);
         Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
