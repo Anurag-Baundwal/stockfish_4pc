@@ -94,14 +94,14 @@ namespace {
 
   // Pawn Advancement array (Relative Rank 0 to 11)
   constexpr Score PawnAdvancement[12] = {
-      S(0, 0), S(0, 0), S(2, 5), S(4, 10), S(6, 15), 
-      S(10, 20), S(15, 25), S(20, 30), S(25, 35), S(30, 40), S(0, 0), S(0, 0)
+      S(0, 0), S(0, 0), S(0, 2), S(2, 4), S(4, 6), 
+      S(6, 8), S(8, 12), S(10, 16), S(15, 20), S(20, 25), S(0, 0), S(0, 0)
   };
 
   // Passed Rank Bonus array (Relative Rank 0 to 11)
   constexpr Score PassedRank[12] = {
-      S(0, 0), S(0, 0), S(5, 15), S(10, 25), S(20, 35), 
-      S(35, 55), S(60, 80), S(100, 120), S(160, 170), S(250, 260), S(0, 0), S(0, 0)
+      S(0, 0), S(0, 0), S(5, 10), S(10, 25), S(20, 40), 
+      S(35, 60), S(60, 85), S(100, 130), S(160, 190), S(240, 270), S(0, 0), S(0, 0)
   };
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
@@ -261,6 +261,11 @@ namespace {
         // We only care about the path up to the promotion rank (ignoring partner's far dead zone)
         Bitboard activePathMask = ~PartnerDeadZone[us];
 
+        Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+        Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+
         while (pawns) {
             Square s = pop_lsb(pawns);
             Rank r = relative_rank(us, s);
@@ -272,15 +277,16 @@ namespace {
             // 2. Passed pawn bonus
             // The ray stops at the promotion rank due to activePathMask.
             Bitboard forward_ray = RayAttacks[s][forward_dir] & activePathMask;
-            
-            // Blocked by our own piece on the way to promotion?
-            if (forward_ray & pos.pieces(us)) continue;
-            
-            // Blocked by a teammate pawn that has advanced into the active 8x8 area,
-            // or an enemy pawn in the same file blocking the path?
-            if (forward_ray & pos.pieces(PAWN)) continue;
 
-            // Passed / Advanced evaluation (no friendly or enemy pawns blocking ahead)
+            // Blocked by any friendly piece (our own pieces already cover via pos.pieces(us),
+            // partner's pawns approaching from the other direction also block)
+            if (forward_ray & (pos.pieces(us) | pos.pieces(partner))) continue;
+
+            // Blocked by any enemy pawn currently on the forward lane
+            // (they move perpendicular and will leave, but are here now)
+            if (forward_ray & (pos.pieces(e1, PAWN) | pos.pieces(e2, PAWN))) continue;
+
+            // Pawn is passed
             if (r >= 3) {
                 pawnScore[us] += PassedRank[r_idx];
             }
