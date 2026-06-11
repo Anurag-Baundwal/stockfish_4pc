@@ -75,6 +75,9 @@ namespace {
   // King Protector penalty
   constexpr Score KingProtector = S(7, 8);
 
+  // Penalty for pawns on the same color as the bishop
+  constexpr Score BishopPawns = S(3, 7);
+
   // Penalty for a King being in check
   constexpr Score KingInCheckPenalty = S(250, 40);
 
@@ -99,6 +102,11 @@ namespace {
   const Bitboard GreenZoneBB  = Bitboard(0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL);
 
   const Bitboard PartnerDeadZone[COLOR_NB] = { YellowZoneBB, GreenZoneBB, RedZoneBB, BlueZoneBB };
+
+  const Bitboard EvenSquaresBB = Bitboard(
+      0xAAAA5555AAAA5555ULL, 0xAAAA5555AAAA5555ULL,
+      0xAAAA5555AAAA5555ULL, 0xAAAA5555AAAA5555ULL
+  );
 
   inline Score mobility_bonus(PieceType pt, int mob) {
       // Cap the mobility to the maximum limit of the bonus table
@@ -150,6 +158,7 @@ namespace {
     Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Score threats[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
+    Bitboard blockedPawns[COLOR_NB];
 
     // King Safety and Attack Map variables
     Bitboard kingRing[COLOR_NB];
@@ -182,11 +191,11 @@ namespace {
         attackedByKnights[us] = Bitboard::zero();
         attackedByQueens[us] = Bitboard::zero();
 
-        Bitboard blocked = pos.pieces(us, PAWN) & shift_down(us, occ);
+        blockedPawns[us] = pos.pieces(us, PAWN) & shift_down(us, occ);
         
         // Squares occupied by blocked pawns, our king or queen, our king's blockers,
         // or controlled by enemy pawns are excluded from the mobility area.
-        mobilityArea[us] = ~(blocked | pos.pieces(us, KING) | pos.pieces(us, QUEEN) 
+        mobilityArea[us] = ~(blockedPawns[us] | pos.pieces(us, KING) | pos.pieces(us, QUEEN) 
                              | pos.blockers_for_king(us) | enemyPawnAttacks);
 
         // Define the virtual King Ring (the king square plus adjacent squares)
@@ -286,6 +295,12 @@ namespace {
                 int dist = distance(s, ksq);
                 mobility[us] -= KingProtector * dist;
             }
+
+            // Penalty for pawns on the same color square as the bishop
+            Bitboard sameColorBB = ((file_of(s) ^ rank_of(s)) & 1) ? ~EvenSquaresBB : EvenSquaresBB;
+            int sameColorPawns = popcount(pos.pieces(us, PAWN) & sameColorBB);
+            
+            mobility[us] -= BishopPawns * sameColorPawns * (1 + popcount(blockedPawns[us]) / 2);
         }
 
         // Rooks
