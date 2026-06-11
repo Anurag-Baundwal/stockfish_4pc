@@ -392,35 +392,44 @@ namespace {
             if (r >= 3) {
                 Score bonus = PassedRank[r_idx];
 
-                // Check if non-pawn pieces are physically blocking the path
-                if (forward_ray & occ) {
-                    if (forward_ray & (pos.pieces(e1) | pos.pieces(e2))) {
-                        // Blocked by an enemy piece: halve the threat
-                        bonus = make_score(mg_value(bonus) / 2, eg_value(bonus) / 2);
-                    } else if (forward_ray & pos.pieces(partner)) {
-                        // Blocked by partner's piece: slightly annoying
-                        bonus -= make_score(5, 10);
-                    } else {
-                        // Blocked by our own non-pawn piece
-                        bonus -= make_score(2, 5);
-                    }
-                } else {
-                    // The path is completely empty of pieces
-                    // Check dynamic safety using our populated attack bitboards.
-                    Square blockSq = Square(s + forward_dir);
+                Square blockSq = Square(s + forward_dir);
+                Bitboard squaresToQueen = forward_ray; 
+
+                // Only apply massive dynamic bonuses if the pawn is FREE TO ADVANCE (next square is empty)
+                if (!occ.test(blockSq)) {
                     
                     bool blockSqSafe = !enemyAttacks.test(blockSq);
-                    bool pathSafe = (forward_ray & enemyAttacks).is_zero();
+                    bool pathSafe = (squaresToQueen & enemyAttacks).is_zero();
 
+                    // 1. Calculate safety multiplier (similar to SF's 'k')
+                    int k = 0;
                     if (pathSafe) {
-                        bonus += make_score(30, 45); // Unobstructed and completely unattacked
+                        k = 35; // Completely unattacked path
                     } else if (blockSqSafe) {
-                        bonus += make_score(15, 20); // Safe to push 1 square, but danger later
+                        // Path is attacked somewhere, but the immediate push square is safe
+                        k = 15; 
                     }
 
-                    // Teammate or us defending the immediate push square?
+                    // Bonus if our team defends the push square
                     if (teamDefenses.test(blockSq)) {
-                        bonus += make_score(10, 10); // Supporting our own push
+                        k += 5;
+                    }
+
+                    // 2. Weight multiplier based on rank (similar to SF's 'w')
+                    // In 4PC (ranks 0-11), a rank 8 pawn has a much higher weight than rank 3
+                    int w = 3 * r - 5; 
+
+                    if (k > 0 && w > 0) {
+                        // Apply the scaled bonus based on path safety
+                        bonus += make_score(k * w, k * w);
+                    }
+                } else {
+                    // The immediate square is physically blocked by a piece.
+                    // We still get the base PassedRank bonus, but no dynamic "free to push" bonus.
+                    
+                    // Small flat penalty if blocked by own non-pawn piece
+                    if (pos.pieces(us).test(blockSq)) {
+                        bonus -= make_score(5, 5); 
                     }
                 }
 
