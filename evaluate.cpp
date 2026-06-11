@@ -248,43 +248,11 @@ namespace {
         }
     };
 
-    // Compute mobility and king danger for all pieces
+    // Compute mobility and king danger for all non-pawn pieces
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
         Bitboard blockers = pos.blockers_for_king(us);
-
-        // Pawns
-        Bitboard pawns = pos.pieces(us, PAWN);
-        int forward_dir = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
-        
-        // We only care about the path up to the promotion rank (ignoring partner's far dead zone)
-        Bitboard activePathMask = ~PartnerDeadZone[us];
-
-        while (pawns) {
-            Square s = pop_lsb(pawns);
-            Rank r = relative_rank(us, s);
-            int r_idx = std::clamp((int)r, 0, 11);
-            
-            // 1. Basic advancement bonus
-            pawnScore[us] += PawnAdvancement[r_idx];
-
-            // 2. Passed pawn bonus
-            // The ray stops at the promotion rank due to activePathMask.
-            Bitboard forward_ray = RayAttacks[s][forward_dir] & activePathMask;
-            
-            // // Blocked by our own piece on the way to promotion?
-            // if (forward_ray & pos.pieces(us)) continue;
-            
-            // Blocked by a teammate pawn that has advanced into the active 8x8 area,
-            // or an enemy pawn in the same file blocking the path?
-            if (forward_ray & pos.pieces(PAWN)) continue;
-
-            // Passed / Advanced evaluation (no friendly or enemy pawns blocking ahead)
-            if (r >= 3) {
-                pawnScore[us] += PassedRank[r_idx];
-            }
-        }
 
         // Knights
         Bitboard knights = pos.pieces(us, KNIGHT);
@@ -383,6 +351,81 @@ namespace {
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
             attackedByQueens[us] |= b;
+        }
+    }
+
+    // Evaluate Pawns and Passed Pawns
+    // Placed after the main piece loop so we can utilize the fully populated attack maps
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        Team enemies = ~team_of(us);
+        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+        Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+        
+        Bitboard enemyAttacks = attackedBy[e1] | attackedBy[e2];
+        Bitboard teamDefenses = attackedBy[us] | attackedBy[partner];
+
+        Bitboard pawns = pos.pieces(us, PAWN);
+        int forward_dir = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
+        
+        // We only care about the path up to the promotion rank (ignoring partner's far dead zone)
+        Bitboard activePathMask = ~PartnerDeadZone[us];
+
+        while (pawns) {
+            Square s = pop_lsb(pawns);
+            Rank r = relative_rank(us, s);
+            int r_idx = std::clamp((int)r, 0, 11);
+            
+            // 1. Basic advancement bonus
+            pawnScore[us] += PawnAdvancement[r_idx];
+
+            // 2. Passed pawn bonus
+            // The ray stops at the promotion rank due to activePathMask.
+            Bitboard forward_ray = RayAttacks[s][forward_dir] & activePathMask;
+            
+            // Blocked by a teammate pawn that has advanced into the active 8x8 area,
+            // or an enemy pawn in the same file blocking the path?
+            if (forward_ray & pos.pieces(PAWN)) continue;
+
+            // Passed / Advanced evaluation (no friendly or enemy pawns blocking ahead)
+            if (r >= 3) {
+                Score bonus = PassedRank[r_idx];
+
+                // Check if non-pawn pieces are physically blocking the path
+                if (forward_ray & occ) {
+                    if (forward_ray & (pos.pieces(e1) | pos.pieces(e2))) {
+                        // Blocked by an enemy piece: halve the threat
+                        bonus = make_score(mg_value(bonus) / 2, eg_value(bonus) / 2);
+                    } else if (forward_ray & pos.pieces(partner)) {
+                        // Blocked by partner's piece: slightly annoying
+                        bonus -= make_score(5, 10);
+                    } else {
+                        // Blocked by our own non-pawn piece
+                        bonus -= make_score(2, 5);
+                    }
+                } else {
+                    // The path is completely empty of pieces
+                    // Check dynamic safety using our populated attack bitboards.
+                    Square blockSq = Square(s + forward_dir);
+                    
+                    bool blockSqSafe = !enemyAttacks.test(blockSq);
+                    bool pathSafe = (forward_ray & enemyAttacks).is_zero();
+
+                    if (pathSafe) {
+                        bonus += make_score(30, 45); // Unobstructed and completely unattacked
+                    } else if (blockSqSafe) {
+                        bonus += make_score(15, 20); // Safe to push 1 square, but danger later
+                    }
+
+                    // Teammate or us defending the immediate push square?
+                    if (teamDefenses.test(blockSq)) {
+                        bonus += make_score(10, 10); // Supporting our own push
+                    }
+                }
+
+                pawnScore[us] += bonus;
+            }
         }
     }
 
