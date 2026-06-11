@@ -756,6 +756,16 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
                 continue;              // Skip this current move as well
             }
+
+            // Step 8.6. Futility Pruning: parent node (BASELINE)
+            if (!ss->followPV || !PvNode) {
+                int lmrDepth = newDepth - r / 1024;
+                Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
+
+                if (lmrDepth < 13 && futilityValue <= alpha) {
+                    continue;
+                }
+            }
         }
 
         // Step 8.75. Singular extension search.
