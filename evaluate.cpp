@@ -23,6 +23,7 @@ namespace Trace {
       MATERIAL = 8,
       MOBILITY,
       THREAT,
+      PASSED,
       TOTAL,
       TERM_NB
   };
@@ -91,6 +92,18 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
+  // Pawn Advancement array (Relative Rank 0 to 11)
+  constexpr Score PawnAdvancement[12] = {
+      S(0, 0), S(0, 0), S(2, 5), S(4, 10), S(6, 15), 
+      S(10, 20), S(15, 25), S(20, 30), S(25, 35), S(30, 40), S(0, 0), S(0, 0)
+  };
+
+  // Passed Rank Bonus array (Relative Rank 0 to 11)
+  constexpr Score PassedRank[12] = {
+      S(0, 0), S(0, 0), S(5, 15), S(10, 25), S(20, 35), 
+      S(35, 55), S(60, 80), S(100, 120), S(160, 170), S(250, 260), S(0, 0), S(0, 0)
+  };
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -149,6 +162,7 @@ namespace {
     Score mobility[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Score threats[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
+    Score pawnScore[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
 
     // King Safety and Attack Map variables
@@ -239,6 +253,38 @@ namespace {
         Color us = Color(c);
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
         Bitboard blockers = pos.blockers_for_king(us);
+
+        // Pawns
+        Bitboard pawns = pos.pieces(us, PAWN);
+        int forward_dir = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
+        
+        // We only care about the path up to the promotion rank (ignoring partner's far dead zone)
+        Bitboard activePathMask = ~PartnerDeadZone[us];
+
+        while (pawns) {
+            Square s = pop_lsb(pawns);
+            Rank r = relative_rank(us, s);
+            int r_idx = std::clamp((int)r, 0, 11);
+            
+            // 1. Basic advancement bonus
+            pawnScore[us] += PawnAdvancement[r_idx];
+
+            // 2. Passed pawn bonus
+            // The ray stops at the promotion rank due to activePathMask.
+            Bitboard forward_ray = RayAttacks[s][forward_dir] & activePathMask;
+            
+            // Blocked by our own piece on the way to promotion?
+            if (forward_ray & pos.pieces(us)) continue;
+            
+            // Blocked by a teammate pawn that has advanced into the active 8x8 area,
+            // or an enemy pawn in the same file blocking the path?
+            if (forward_ray & pos.pieces(PAWN)) continue;
+
+            // Passed / Advanced evaluation (no friendly or enemy pawns blocking ahead)
+            if (r >= 3) {
+                pawnScore[us] += PassedRank[r_idx];
+            }
+        }
 
         // Knights
         Bitboard knights = pos.pieces(us, KNIGHT);
@@ -552,14 +598,18 @@ namespace {
         Value thrMg = mg_value(threats[col]);
         Value thrEg = eg_value(threats[col]);
 
-        Value colMg = matMg + mobMg + safeMg + thrMg;
-        Value colEg = matEg + mobEg + safeEg + thrEg;
+        Value pwnMg = mg_value(pawnScore[col]);
+        Value pwnEg = eg_value(pawnScore[col]);
+
+        Value colMg = matMg + mobMg + safeMg + thrMg + pwnMg;
+        Value colEg = matEg + mobEg + safeEg + thrEg + pwnEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
             Trace::add(MOBILITY, col, mobMg);
             Trace::add(KING, col, safeMg);
             Trace::add(THREAT, col, thrMg);
+            Trace::add(PASSED, col, pwnMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -659,6 +709,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[THREAT][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][GREEN]) << " |\n"
+       << "|     Passed | " 
+       << std::setw(6) << to_cp(scores[PASSED][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PASSED][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PASSED][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PASSED][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
