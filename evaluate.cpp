@@ -273,8 +273,8 @@ namespace {
             // The ray stops at the promotion rank due to activePathMask.
             Bitboard forward_ray = RayAttacks[s][forward_dir] & activePathMask;
             
-            // Blocked by our own piece on the way to promotion?
-            if (forward_ray & pos.pieces(us)) continue;
+            // // Blocked by our own piece on the way to promotion?
+            // if (forward_ray & pos.pieces(us)) continue;
             
             // Blocked by a teammate pawn that has advanced into the active 8x8 area,
             // or an enemy pawn in the same file blocking the path?
