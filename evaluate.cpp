@@ -91,7 +91,7 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
-  // Threat by safe pawn push bonus
+  // Threat by pawn push bonus
   constexpr Score ThreatByPawnPush = S(48, 39);
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
@@ -414,23 +414,15 @@ namespace {
         threats[us] += Hanging * popcount(hangingEnemies);
 
         // 5. Threat by pawn push
-        Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
-        Bitboard defendedByTeam = attackedBy[us] | attackedBy[partner];
-        Bitboard safe = ~defendedByEnemies | defendedByTeam;
-
-        // Target squares we can push our pawns into
         Bitboard pushes = shift_up(us, pos.pieces(us, PAWN)) & ~occ;
-        // The destination squares must not be attacked by enemy pawns, and must be relatively safe
-        Bitboard safePush = pushes & ~pawnAttacks[e1] & ~pawnAttacks[e2] & safe;
 
         Bitboard pushAttacks = Bitboard::zero();
-        Bitboard temp = safePush;
+        Bitboard temp = pushes;
         while (temp) {
             Square s = pop_lsb(temp);
             pushAttacks |= PawnAttacks[us][s];
         }
 
-        // Evaluate if the hypothetical pushed pawns threaten enemy non-pawn pieces
         Bitboard pushThreats = pushAttacks & enemyPieces & ~pos.pieces(PAWN);
         threats[us] += ThreatByPawnPush * popcount(pushThreats);
     }
