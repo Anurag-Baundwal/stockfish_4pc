@@ -365,6 +365,7 @@ namespace {
         
         Bitboard enemyAttacks = attackedBy[e1] | attackedBy[e2];
         Bitboard teamDefenses = attackedBy[us] | attackedBy[partner];
+        Bitboard enemyPawns = pos.pieces(e1, PAWN) | pos.pieces(e2, PAWN);
 
         Bitboard pawns = pos.pieces(us, PAWN);
         int forward_dir = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
@@ -388,9 +389,22 @@ namespace {
             // or an enemy pawn in the same file blocking the path?
             if (forward_ray & pos.pieces(PAWN)) continue;
 
-            // Passed / Advanced evaluation (no friendly or enemy pawns blocking ahead)
+            // Passed / Advanced evaluation
             if (r >= 3) {
+                // Determine if it's a true passed pawn by checking adjacent files ahead
+                Bitboard adjacent_rays = (us == RED || us == YELLOW) 
+                                       ? (shift<WEST>(forward_ray) | shift<EAST>(forward_ray))
+                                       : (shift<NORTH>(forward_ray) | shift<SOUTH>(forward_ray));
+                
+                bool is_passed = ((forward_ray | adjacent_rays) & enemyPawns).is_zero();
+
                 Score bonus = PassedRank[r_idx];
+
+                // If an enemy pawn is adjacent, it is a Candidate Passer, not fully passed.
+                // Scale down the base bonus.
+                if (!is_passed) {
+                    bonus = make_score(mg_value(bonus) / 2, eg_value(bonus) / 2);
+                }
 
                 Square blockSq = Square(s + forward_dir);
                 Bitboard squaresToQueen = forward_ray; 
@@ -421,10 +435,31 @@ namespace {
                         int weight = static_cast<int>(r); 
 
                         if (safety > 0) {
-                            bonus += make_score(safety * weight, safety * weight);
+                            if (is_passed) {
+                                bonus += make_score(safety * weight, safety * weight);
+                            } else {
+                                // Halve the dynamic safety bonus for candidate passers
+                                bonus += make_score((safety * weight) / 2, (safety * weight) / 2);
+                            }
                         }
+
+                        // King Proximity Dampening for Endgame
+                        // A passed pawn is less valuable if an enemy king is standing nearby
+                        Square ksq_e1 = pos.count<KING>(e1) == 1 ? pos.square<KING>(e1) : SQ_NONE;
+                        Square ksq_e2 = pos.count<KING>(e2) == 1 ? pos.square<KING>(e2) : SQ_NONE;
+                        
+                        int dist_e1 = (ksq_e1 != SQ_NONE) ? distance(ksq_e1, blockSq) : 99;
+                        int dist_e2 = (ksq_e2 != SQ_NONE) ? distance(ksq_e2, blockSq) : 99;
+                        int min_enemy_dist = std::min(dist_e1, dist_e2);
+
+                        if (min_enemy_dist <= 3) {
+                            // Deduct EG value scaling with how close the enemy king is
+                            int penalty = (4 - min_enemy_dist) * weight * 3;
+                            bonus -= make_score(0, penalty);
+                        }
+
                     } else {
-                        // Penalize passed pawns that are physically blocked by friendly pieces
+                        // Penalize pawns that are physically blocked by friendly pieces
                         if (pos.pieces(us).test(blockSq)) {
                             bonus -= make_score(15, 20); 
                         } else if (pos.pieces(partner).test(blockSq)) {
