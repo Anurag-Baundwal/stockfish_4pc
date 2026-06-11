@@ -756,6 +756,30 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
                 continue;              // Skip this current move as well
             }
+
+            // Step 8.6. Futility Pruning: parent node
+            if (!ss->followPV || !PvNode) {
+                Color us = pos.side_to_move();
+
+                int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                            + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+
+                history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
+
+                int lmrDepth = newDepth - r / 1024;
+                lmrDepth += history / 2995;
+
+                Value futilityValue = ss->staticEval + 42 + 151 * (bestMove == Move::none()) + 120 * lmrDepth
+                                    + 86 * (ss->staticEval > alpha);
+
+                if (lmrDepth < 13 && futilityValue <= alpha) {
+                    if (bestValue <= futilityValue && !is_decisive(bestValue)
+                        && !is_win(futilityValue)) {
+                        bestValue = futilityValue;
+                    }
+                    continue;
+                }
+            }
         }
 
         // Step 8.75. Singular extension search.
