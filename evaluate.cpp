@@ -354,8 +354,8 @@ namespace {
         }
     }
 
-    // Evaluate Pawns and Passed Pawns
-    // Placed after the main piece loop so we can utilize the fully populated attack maps
+    // Evaluate pawns and passed pawns
+    // Processed after the piece loop to utilize fully populated attack bitboards
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         Team enemies = ~team_of(us);
@@ -369,7 +369,7 @@ namespace {
         Bitboard pawns = pos.pieces(us, PAWN);
         int forward_dir = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
         
-        // We only care about the path up to the promotion rank (ignoring partner's far dead zone)
+        // Exclude the partner's far dead zone from promotion path evaluations
         Bitboard activePathMask = ~PartnerDeadZone[us];
 
         while (pawns) {
@@ -395,41 +395,41 @@ namespace {
                 Square blockSq = Square(s + forward_dir);
                 Bitboard squaresToQueen = forward_ray; 
 
-                // Only apply massive dynamic bonuses if the pawn is FREE TO ADVANCE (next square is empty)
-                if (!occ.test(blockSq)) {
+                // Safety bounds check
+                if (is_ok(blockSq)) {
                     
-                    bool blockSqSafe = !enemyAttacks.test(blockSq);
-                    bool pathSafe = (squaresToQueen & enemyAttacks).is_zero();
+                    // Apply dynamic bonuses if the pawn is free to advance
+                    if (!occ.test(blockSq)) {
+                        
+                        bool blockSqSafe = !enemyAttacks.test(blockSq);
+                        bool pathSafe = (squaresToQueen & enemyAttacks).is_zero();
 
-                    // 1. Calculate safety multiplier (similar to SF's 'k')
-                    int k = 0;
-                    if (pathSafe) {
-                        k = 35; // Completely unattacked path
-                    } else if (blockSqSafe) {
-                        // Path is attacked somewhere, but the immediate push square is safe
-                        k = 15; 
-                    }
+                        // Calculate safety multiplier
+                        int safety = 0;
+                        if (pathSafe) {
+                            safety = 15;
+                        } else if (blockSqSafe) {
+                            safety = 5;
+                        }
 
-                    // Bonus if our team defends the push square
-                    if (teamDefenses.test(blockSq)) {
-                        k += 5;
-                    }
+                        // Bonus if the team defends the immediate advance square
+                        if (teamDefenses.test(blockSq)) {
+                            safety += 3;
+                        }
 
-                    // 2. Weight multiplier based on rank (similar to SF's 'w')
-                    // In 4PC (ranks 0-11), a rank 8 pawn has a much higher weight than rank 3
-                    int w = 3 * r - 5; 
+                        // Linear weight multiplier based on relative rank
+                        int weight = static_cast<int>(r); 
 
-                    if (k > 0 && w > 0) {
-                        // Apply the scaled bonus based on path safety
-                        bonus += make_score(k * w, k * w);
-                    }
-                } else {
-                    // The immediate square is physically blocked by a piece.
-                    // We still get the base PassedRank bonus, but no dynamic "free to push" bonus.
-                    
-                    // Small flat penalty if blocked by own non-pawn piece
-                    if (pos.pieces(us).test(blockSq)) {
-                        bonus -= make_score(5, 5); 
+                        if (safety > 0) {
+                            bonus += make_score(safety * weight, safety * weight);
+                        }
+                    } else {
+                        // Penalize passed pawns that are physically blocked by friendly pieces
+                        if (pos.pieces(us).test(blockSq)) {
+                            bonus -= make_score(15, 20); 
+                        } else if (pos.pieces(partner).test(blockSq)) {
+                            bonus -= make_score(5, 10);
+                        }
                     }
                 }
 
