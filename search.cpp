@@ -766,6 +766,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                             + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
 
+                // Continuation history based pruning
+                if (history < -4097 * depth)
+                    continue;
+
                 history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
 
                 lmrDepth += history / 2995;
