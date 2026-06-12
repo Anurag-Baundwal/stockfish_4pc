@@ -744,53 +744,73 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If we have searched enough moves at a shallow depth, or if the move
         // lacks the historical success and evaluation to improve alpha, we skip it.
         if (!rootNode
-            && !capture
-            && !givesCheck
             && !ss->inCheck
             && !is_loss(bestValue))
         {
-            int lmpThreshold = (3 + depth * depth) / (2 - improving);
-            
-            // Skip quiet moves if movecount exceeds our threshold
-            if (moveCount > lmpThreshold) {
-                mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
-                continue;              // Skip this current move as well
-            }
-
             // Reduced depth of the next LMR search
             int lmrDepth = newDepth - r / 1024;
 
-            if (!ss->followPV || !PvNode) {
-                Color us = pos.side_to_move();
+            if (capture || givesCheck)
+            {
+                // Futility pruning for captures
+                if (!givesCheck && lmrDepth < 7)
+                {
+                    PieceType capturedType = type_of(pos.piece_on(move.to_sq()));
+                    if (move.type_of() == EN_PASSANT) capturedType = PAWN;
 
-                int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
-                            + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
-
-                history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
-
-                lmrDepth += history / 2995;
-
-                Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
-                
-                // Extra safety margins based on bestMove absence and failing high eval
-                // (Commented out for now since it's unclear whether this adds elo)
-                /*
-                futilityValue += 151 * (bestMove == Move::none())
-                               + 86 * (ss->staticEval > alpha);
-                */
-
-                // Futility pruning: parent node
-                if (lmrDepth < 13 && futilityValue <= alpha) {
+                    int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
                     
-                    // Artificially raise the node's bestValue to the futilityValue
+                    int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
+
+                    Value futilityValue = ss->staticEval + 218 + 223 * lmrDepth
+                                        + capVal + 131 * captHist / 1024;
+
+                    if (futilityValue <= alpha)
+                        continue;
+                }
+            }
+            else
+            {
+                int lmpThreshold = (3 + depth * depth) / (2 - improving);
+                
+                // Skip quiet moves if movecount exceeds our threshold
+                if (moveCount > lmpThreshold) {
+                    mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
+                    continue;              // Skip this current move as well
+                }
+
+                if (!ss->followPV || !PvNode) {
+                    Color us = pos.side_to_move();
+
+                    int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                                + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+
+                    history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
+
+                    lmrDepth += history / 2995;
+
+                    Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
+                    
+                    // Extra safety margins based on bestMove absence and failing high eval
                     // (Commented out for now since it's unclear whether this adds elo)
                     /*
-                    if (bestValue <= futilityValue && !is_decisive(bestValue)
-                        && !is_win(futilityValue))
-                        bestValue = futilityValue;
+                    futilityValue += 151 * (bestMove == Move::none())
+                                   + 86 * (ss->staticEval > alpha);
                     */
-                    
-                    continue;
+
+                    // Futility pruning: parent node
+                    if (lmrDepth < 13 && futilityValue <= alpha) {
+                        
+                        // Artificially raise the node's bestValue to the futilityValue
+                        // (Commented out for now since it's unclear whether this adds elo)
+                        /*
+                        if (bestValue <= futilityValue && !is_decisive(bestValue)
+                            && !is_win(futilityValue))
+                            bestValue = futilityValue;
+                        */
+                        
+                        continue;
+                    }
                 }
             }
         }
