@@ -757,9 +757,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 continue;              // Skip this current move as well
             }
 
-            // Step 8.6. Futility Pruning: parent node (BASELINE)
+            // Step 8.6. Futility Pruning: parent node (TEST 1: History ONLY)
             if (!ss->followPV || !PvNode) {
+                Color us = pos.side_to_move();
+
+                // ACTIVE: Modify lmrDepth using history
+                int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                            + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+                history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
+
                 int lmrDepth = newDepth - r / 1024;
+                lmrDepth += history / 2995; 
+
                 Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
 
                 if (lmrDepth < 13 && futilityValue <= alpha) {
