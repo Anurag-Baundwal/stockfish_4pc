@@ -740,9 +740,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (ss->ttPv) r += 1013;
 
-        // Step 8.5. Late Move Pruning (LMP)
-        // If we have searched enough moves at a shallow depth, we can
-        // safely skip the remaining quiet moves.
+        // Step 8.5. Pruning at shallow depths
+        // If we have searched enough moves at a shallow depth, or if the move
+        // lacks the historical success and evaluation to improve alpha, we skip it.
         if (!rootNode
             && !capture
             && !givesCheck
@@ -755,6 +755,43 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             if (moveCount > lmpThreshold) {
                 mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
                 continue;              // Skip this current move as well
+            }
+
+            // Reduced depth of the next LMR search
+            int lmrDepth = newDepth - r / 1024;
+
+            if (!ss->followPV || !PvNode) {
+                Color us = pos.side_to_move();
+
+                int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                            + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+
+                history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
+
+                lmrDepth += history / 2995;
+
+                Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
+                
+                // Extra safety margins based on bestMove absence and failing high eval
+                // (Commented out for now since it's unclear whether this adds elo)
+                /*
+                futilityValue += 151 * (bestMove == Move::none())
+                               + 86 * (ss->staticEval > alpha);
+                */
+
+                // Futility pruning: parent node
+                if (lmrDepth < 13 && futilityValue <= alpha) {
+                    
+                    // Artificially raise the node's bestValue to the futilityValue
+                    // (Commented out for now since it's unclear whether this adds elo)
+                    /*
+                    if (bestValue <= futilityValue && !is_decisive(bestValue)
+                        && !is_win(futilityValue))
+                        bestValue = futilityValue;
+                    */
+                    
+                    continue;
+                }
             }
         }
 
