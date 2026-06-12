@@ -757,10 +757,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 continue;              // Skip this current move as well
             }
 
-            // Step 8.6. Futility Pruning: parent node (BASELINE)
+            // Step 8.6. Futility Pruning: parent node (TEST 2: Margins ONLY)
             if (!ss->followPV || !PvNode) {
                 int lmrDepth = newDepth - r / 1024;
-                Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
+
+                // ACTIVE: Extended safety margins
+                Value futilityValue = ss->staticEval + 42 + 151 * (bestMove == Move::none()) + 120 * lmrDepth
+                                    + 86 * (ss->staticEval > alpha);
 
                 if (lmrDepth < 13 && futilityValue <= alpha) {
                     continue;
