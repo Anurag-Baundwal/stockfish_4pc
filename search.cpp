@@ -1123,6 +1123,11 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     bestMove    = Move::none();
     ss->inCheck = pos.checkers().operator bool();
+
+    Color us = pos.side_to_move();
+    Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+    bool partnerInCheck = pos.count<KING>(partner) == 1 && pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(us));
+
     moveCount   = 0;
 
     // Used to send selDepth info to GUI
@@ -1219,6 +1224,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         if (!is_loss(bestValue)) {
             // Futility pruning and moveCount pruning
             if (!givesCheck 
+                && !partnerInCheck
                 && move.to_sq() != prevSq 
                 && !is_loss(futilityBase)
                 && !move.is_promotion()
