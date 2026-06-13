@@ -514,6 +514,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers().operator bool();
+
+    Color us = pos.side_to_move();
+    Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+    bool partnerInCheck = pos.count<KING>(partner) == 1 && pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(us));
+
     bool priorCapture = ((ss - 1)->currentMove).is_ok() && (((ss - 1)->currentMove).type_of() == EN_PASSANT || pos.captured_piece() != NO_PIECE);
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
     ss->moveCount = 0;
@@ -659,10 +664,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     // If they cannot (the null move search still fails high), we can safely prune.
     if (!PvNode 
         && !ss->inCheck 
+        && !partnerInCheck
         && ss->staticEval >= beta
         && !excludedMove
         && (ss - 1)->currentMove != Move::null()
-        && pos.non_pawn_material(pos.side_to_move()) > VALUE_ZERO
+        && pos.non_pawn_material(us) > VALUE_ZERO
         && beta > -VALUE_KNOWN_WIN
         && beta < VALUE_KNOWN_WIN
         && depth >= 2)
@@ -780,7 +786,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 }
 
                 if (!ss->followPV || !PvNode) {
-                    Color us = pos.side_to_move();
 
                     int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                                 + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
@@ -860,7 +865,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             capturedType = type_of(pos.piece_on(move.to_sq()));
             if (move.type_of() == EN_PASSANT) capturedType = PAWN;
         }
-        Color us = pos.side_to_move();
 
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
