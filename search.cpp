@@ -769,10 +769,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                         continue;
                 }
 
-                // SEE based pruning for captures and checks
+                // SEE based pruning for captures that don't give check
                 // Avoid pruning sacrifices of our last piece for stalemate
                 int margin = std::max(167 * depth + captHist * 34 / 1024, 0);
-                if ((alpha >= VALUE_DRAW || pos.non_pawn_material(pos.side_to_move()) != PieceValue[movedPiece])
+                if (!givesCheck 
+                    && (alpha >= VALUE_DRAW || pos.non_pawn_material(pos.side_to_move()) != PieceValue[movedPiece])
                     && !pos.see_ge(move, -margin))
                     continue;
             }
