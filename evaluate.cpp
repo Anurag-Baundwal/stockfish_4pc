@@ -91,6 +91,10 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
+  // Bishop pair bonuses (Team bonus is 80% of individual pair, split across the 2 players)
+  constexpr Score BishopPair             = S(60, 67);
+  constexpr Score TeammateBishopPairHalf = S(24, 27); 
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -531,6 +535,24 @@ namespace {
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
+    // Pre-calculate which colors have light-squared and dark-squared bishops 
+    // to evaluate both individual and teammate pairs
+    bool has_lsb[COLOR_NB] = {false, false, false, false};
+    bool has_dsb[COLOR_NB] = {false, false, false, false};
+
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Bitboard b = pos.pieces(Color(c), BISHOP);
+        while (b) {
+            Square sq = pop_lsb(b);
+            // In standard chess logic, toggling bit 0 of File XOR Rank gives the square parity
+            if ((file_of(sq) ^ rank_of(sq)) & 1) {
+                has_lsb[c] = true;
+            } else {
+                has_dsb[c] = true;
+            }
+        }
+    }
+
     // 1. Calculate material, mobility, and safety for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
@@ -542,6 +564,25 @@ namespace {
                     + pos.count<ROOK>(col)   * RookValueEg
                     + pos.count<QUEEN>(col)  * QueenValueEg
                     + pos.count<PAWN>(col)   * PawnValueEg;
+
+        // Individual Bishop Pair
+        if (has_lsb[col] && has_dsb[col]) {
+            matMg += mg_value(BishopPair);
+            matEg += eg_value(BishopPair);
+        } else {
+            // Teammate Bishop Pair (80% of individual pair, split across both partners to avoid double-counting)
+            Color partner = (col == RED) ? YELLOW : (col == YELLOW) ? RED : (col == BLUE) ? GREEN : BLUE;
+            bool partner_has_pair = has_lsb[partner] && has_dsb[partner];
+            
+            // Only award teammate bonus if neither player has their own pair individually
+            if (!partner_has_pair) {
+                bool teammate_pair = (has_lsb[col] && has_dsb[partner]) || (has_dsb[col] && has_lsb[partner]);
+                if (teammate_pair) {
+                    matMg += mg_value(TeammateBishopPairHalf);
+                    matEg += eg_value(TeammateBishopPairHalf);
+                }
+            }
+        }
 
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
