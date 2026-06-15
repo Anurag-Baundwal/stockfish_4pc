@@ -92,8 +92,8 @@ namespace {
   constexpr Score Hanging = S(69, 36);
 
   // Bishop pair bonuses (Team bonus is 80% of individual pair, split across the 2 players)
-  constexpr Score BishopPair             = S(60, 67);
-  constexpr Score TeammateBishopPairHalf = S(24, 27); 
+  constexpr Score BishopPair             = S(40, 67);
+  constexpr Score TeammateBishopPairHalf = S(16, 27); 
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
