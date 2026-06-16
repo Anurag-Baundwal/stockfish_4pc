@@ -488,23 +488,65 @@ namespace {
 
         danger += mg_value(mobility[e1] + mobility[e2] - mobility[us] - mobility[partner]);
 
-        // 4. Lightweight Pawn Shield Evaluation
-        Direction Up = pawn_push(us);
-        Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
-        Direction Right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
-
-        auto has_friendly_pawn = [&](Square sq) {
-            return is_ok(sq) && pos.pieces(us, PAWN).test(sq);
+        // 4. Pawn Shelter Evaluation (adapted from Stockfish 11)
+        constexpr int ShelterStrength[4][7] = {
+            {  -6,  81,  93,  58,  39,  18,   25 },
+            { -43,  61,  35, -49, -29, -11,  -63 },
+            { -10,  75,  23,  -2,  32,   3,  -45 },
+            { -39, -13, -29, -52, -48, -67, -166 }
         };
 
-        int shield_count = has_friendly_pawn(ksq + Up) 
-                         + has_friendly_pawn(ksq + (Up + Left)) 
-                         + has_friendly_pawn(ksq + (Up + Right));
+        Direction OrthLeft = (us == RED) ? WEST : (us == BLUE) ? NORTH : (us == YELLOW) ? EAST : SOUTH;
+        Direction OrthRight = (us == RED) ? EAST : (us == BLUE) ? SOUTH : (us == YELLOW) ? WEST : NORTH;
+        RayDirection UpRay = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
 
-        if (opponent_has_queen) {
-            if (shield_count == 0)      danger += 120; // Complete lack of pawn shelter
-            else if (shield_count == 1) danger += 40;  // Weak pawn shelter
+        Square s1 = ksq + OrthLeft;
+        Square s2 = ksq;
+        Square s3 = ksq + OrthRight;
+
+        Square base_sqs[3] = { s1, s2, s3 };
+
+        int shelter_score = 5; // Base bonus
+
+        for (Square base : base_sqs) {
+            if (!is_ok(base)) continue;
+
+            Bitboard b = pos.pieces(us, PAWN) & (square_bb(base) | RayAttacks[base][UpRay]);
+            int ourRank = 0;
+            if (b) {
+                Square pawn_sq = (UpRay == D_N || UpRay == D_E) ? lsb(b) : msb(b);
+                ourRank = relative_rank(us, pawn_sq);
+                // In 4PC, pawns can be on ranks 1-13. Clamp to 1-6 for the table.
+                ourRank = std::clamp(ourRank, 1, 6);
+            }
+
+            int dist = 0;
+            if (us == RED || us == YELLOW) {
+                int f = file_of(base) - 1; 
+                dist = std::min(f, 13 - f);
+            } else {
+                int r = rank_of(base) - 1;
+                dist = std::min(r, 13 - r);
+            }
+            int d = std::clamp(dist, 0, 3);
+
+            shelter_score += ShelterStrength[d][ourRank];
         }
+
+        Bitboard pawns = pos.pieces(us, PAWN);
+        int minPawnDist = pawns ? 8 : 0;
+
+        if (pawns & PseudoAttacks[KING][ksq]) {
+            minPawnDist = 1;
+        } else {
+            while (pawns) {
+                minPawnDist = std::min(minPawnDist, distance(ksq, pop_lsb(pawns)));
+            }
+        }
+
+        // Initialize king safety with the shelter score (primarily a middlegame concept)
+        // and endgame penalty for king being far from pawns
+        kingSafety[us] = make_score(shelter_score, -16 * minPawnDist);
 
         // Scale down danger dynamically if no enemy queen is present on the board
         danger -= 873 * !opponent_has_queen;
@@ -514,7 +556,7 @@ namespace {
             penalty = std::min(penalty, 1000); // Cap extreme bounds
 
             // Taper the safety penalty as the game state approaches an endgame
-            kingSafety[us] = make_score(-penalty, -penalty / 16);
+            kingSafety[us] -= make_score(penalty, penalty / 16);
         }
 
         // Apply a penalty if the king is currently in check
