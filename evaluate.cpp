@@ -509,6 +509,8 @@ namespace {
         int shelter_score = 5; // Base bonus
 
         for (Square base : base_sqs) {
+            // By skipping invalid squares, we elegantly avoid penalizing the king 
+            // for the missing dead corners of the 4PC board!
             if (!is_ok(base)) continue;
 
             Bitboard b = pos.pieces(us, PAWN) & (square_bb(base) | RayAttacks[base][UpRay]);
@@ -544,9 +546,9 @@ namespace {
             }
         }
 
-        // Initialize king safety with the shelter score (primarily a middlegame concept)
-        // and endgame penalty for king being far from pawns
-        kingSafety[us] = make_score(shelter_score, -16 * minPawnDist);
+        // Fix 1: Initialize king safety with the shelter score.
+        // Stockfish uses a base score of 5 for BOTH the middlegame and the endgame.
+        kingSafety[us] = make_score(shelter_score, 5 - 16 * minPawnDist);
 
         // Scale down danger dynamically if no enemy queen is present on the board
         danger -= 873 * !opponent_has_queen;
@@ -556,7 +558,8 @@ namespace {
             penalty = std::min(penalty, 1000); // Cap extreme bounds
 
             // Taper the safety penalty as the game state approaches an endgame
-            kingSafety[us] -= make_score(penalty, penalty / 16);
+            // Fix 2: Stockfish divides 'danger' by 16 in the EG, not the squared 'penalty'.
+            kingSafety[us] -= make_score(penalty, danger / 16);
         }
 
         // Apply a penalty if the king is currently in check
