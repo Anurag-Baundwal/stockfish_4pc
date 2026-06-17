@@ -1,3 +1,9 @@
+# Files from build
+*.o
+.depend
+.build_sha.txt
+.build_date.txt
+
 # Compiled binaries
 stockfish_4pc*
 

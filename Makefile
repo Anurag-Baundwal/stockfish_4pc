@@ -7,6 +7,14 @@ CXX      = g++
 CXXFLAGS = -std=c++17 -O3 -march=native -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra
 LDFLAGS  = -O3 -march=native -flto=auto
 
+# Git/build info for versioning
+GIT_SHA       := $(shell git rev-parse HEAD 2>/dev/null | cut -c 1-8 || true)
+GIT_DATE      := $(shell git show -s --date=format:%Y%m%d --format=%cd HEAD 2>/dev/null || true)
+COMPILER_DATE := $(shell date +%Y%m%d 2>/dev/null || echo "unknown")
+BUILD_DATE    := $(if $(GIT_DATE),$(GIT_DATE),$(COMPILER_DATE))
+
+CXXFLAGS += $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) -DBUILD_DATE=$(BUILD_DATE)
+
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     # macOS
@@ -23,7 +31,7 @@ else
     EXE ?= stockfish_4pc.exe
 endif
 
-SRCS = bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp
+SRCS = benchmark.cpp bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp
 
 all:
 	$(CXX) $(CXXFLAGS) $(SRCS) $(LDFLAGS) -o $(EXE)

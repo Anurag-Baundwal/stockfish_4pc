@@ -32,7 +32,7 @@ class Engine {
     Engine& operator=(const Engine&) = delete;
     Engine& operator=(Engine&&)      = delete;
 
-    ~Engine();
+    ~Engine() { wait_for_search_finished(); }
 
     std::uint64_t perft(int depth);
 
@@ -55,15 +55,20 @@ class Engine {
     void set_tt_size(size_t mb);
     void search_clear();
 
-    const OptionsMap& get_options() const { return options; }
-    OptionsMap&       get_options()       { return options; }
-
     // utility functions
     const Position& position() const { return pos; }
     Position&       position()       { return pos; }
 
     std::string fen() const { return pos.fen(); }
-    int         get_hashfull() const { return tt.hashfull(); }
+    int         get_hashfull(int maxAge = 0) const { return tt.hashfull(maxAge); }
+    
+    void        trace_eval() const;
+
+    const OptionsMap& get_options() const;
+    OptionsMap&       get_options();
+
+    std::string available_processors_information_as_string() const;
+    std::string thread_allocation_information_as_string() const;
     
     // Provide TT access for the Search implementation
     TranspositionTable& get_tt() { return tt; }

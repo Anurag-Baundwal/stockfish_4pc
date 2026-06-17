@@ -7,13 +7,14 @@
 #include <memory>
 
 #include "bitboard.h"
+#include "misc.h"
 #include "position.h"
 #include "uci.h"
 
 using namespace Stockfish;
 
 int main(int argc, char* argv[]) {
-    std::cout << "Stockfish 4PC" << std::endl;
+    std::cout << engine_info() << std::endl;
 
     Bitboards::init();
     Position::init();

@@ -17,6 +17,18 @@
 
 namespace Stockfish {
 
+std::string engine_version_info();
+std::string engine_info(bool to_uci = false);
+std::string compiler_info();
+
+void dbg_hit_on(bool cond, int slot = 0);
+void dbg_mean_of(int64_t value, int slot = 0);
+void dbg_stdev_of(int64_t value, int slot = 0);
+void dbg_extremes_of(int64_t value, int slot = 0);
+void dbg_correl_of(int64_t value1, int64_t value2, int slot = 0);
+void dbg_print();
+void dbg_clear();
+
 // Time points
 using TimePoint = std::chrono::milliseconds::rep;
 inline TimePoint now() {
@@ -32,6 +44,8 @@ enum SyncCout { IO_LOCK, IO_UNLOCK };
 std::ostream& operator<<(std::ostream&, SyncCout);
 #define sync_cout std::cout << IO_LOCK
 #define sync_endl std::endl << IO_UNLOCK
+#define sync_cout_start() std::cout << IO_LOCK
+#define sync_cout_end()   std::cout << IO_UNLOCK
 
 // PRNG (Xorshift64)
 class PRNG {
