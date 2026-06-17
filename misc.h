@@ -17,6 +17,18 @@
 
 namespace Stockfish {
 
+const std::string engine_version_info();
+const std::string engine_info(bool to_uci = false);
+const std::string compiler_info();
+
+void dbg_hit_on(bool cond, int slot = 0);
+void dbg_mean_of(int64_t value, int slot = 0);
+void dbg_stdev_of(int64_t value, int slot = 0);
+void dbg_extremes_of(int64_t value, int slot = 0);
+void dbg_correl_of(int64_t value1, int64_t value2, int slot = 0);
+void dbg_print();
+void dbg_clear();
+
 // Time points
 using TimePoint = std::chrono::milliseconds::rep;
 inline TimePoint now() {

@@ -6,7 +6,9 @@
 #include "engine.h"
 
 #include <iostream>
+#include <thread>
 
+#include "evaluate.h"
 #include "perft.h"
 #include "uci.h"
 
@@ -46,19 +48,18 @@ Engine::Engine() :
     // Register Options & Callbacks
     options.add("Threads", Option(1, 1, MaxThreads, [this](const Option&) {
         resize_threads();
-        size_t n = threads.num_threads();
-        return std::make_optional<std::string>("Using " + std::to_string(n) + (n == 1 ? " thread" : " threads"));
+        return thread_allocation_information_as_string();
     }));
 
     options.add("Hash", Option(16, 1, MaxHashMB, [this](const Option& o) {
         set_tt_size(o);
         int mb = o; // Triggers the implicit cast to int
-        return std::make_optional<std::string>("Using " + std::to_string(mb) + " MB for hash table");
+        return "Using " + std::to_string(mb) + " MB for hash table";
     }));
 
     options.add("Clear Hash", Option([this](const Option&) {
         search_clear();
-        return std::make_optional<std::string>("Transposition table cleared");
+        return std::string("Transposition table cleared");
     }));
 
     options.add("Ponder", Option(false));
@@ -76,17 +77,11 @@ Engine::Engine() :
     set_tt_size(options["Hash"]);
 }
 
-Engine::~Engine() {
-    wait_for_search_finished();
-}
-
 std::uint64_t Engine::perft(int depth) {
     return Benchmark::perft<true>(pos, depth);
 }
 
 void Engine::go(Search::LimitsType& limits) {
-    threads.stop = true;
-    wait_for_search_finished();
     threads.start_thinking(options, pos, states, limits);
 }
 
@@ -94,14 +89,11 @@ void Engine::stop() {
     threads.stop = true;
 }
 
-void Engine::wait_for_search_finished() {
-    if (threads.num_threads() > 0)
-        threads.main_thread()->wait_for_search_finished();
+void Engine::wait_for_search_finished() { 
+    threads.main_thread()->wait_for_search_finished(); 
 }
 
 void Engine::set_position(const std::string& fen, const std::vector<std::string>& moves) {
-    wait_for_search_finished(); // Must not modify state while searching
-    
     // Drop the old state and create a new one
     states = StateListPtr(new std::deque<StateInfo>(1));
 
@@ -124,7 +116,7 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
 // modifiers
 
 void Engine::resize_threads() {
-    wait_for_search_finished();
+    threads.wait_for_search_finished();
     Search::SharedState sharedState(options, threads, tt, sharedHistory);
     threads.set(sharedState, updateContext);
     
@@ -156,6 +148,30 @@ void Engine::set_on_iter(std::function<void(const Search::InfoIteration&)>&& f) 
 }
 void Engine::set_on_bestmove(std::function<void(std::string_view, std::string_view)>&& f) { 
     updateContext.onBestmove = std::move(f); 
+}
+
+// utility functions
+
+void Engine::trace_eval() const {
+    StateListPtr trace_states(new std::deque<StateInfo>(1));
+    Position     p;
+    p.set(pos.fen(), &trace_states->back());
+    
+    sync_cout << "\n" << Eval::trace(p) << sync_endl;
+}
+
+const OptionsMap& Engine::get_options() const { return options; }
+OptionsMap&       Engine::get_options()       { return options; }
+
+std::string Engine::available_processors_information_as_string() const {
+    unsigned int hw = std::thread::hardware_concurrency();
+    std::string availProcs = (hw == 0) ? "unknown" : (hw == 1 ? "0" : "0-" + std::to_string(hw - 1));
+    return "Available processors: " + availProcs;
+}
+
+std::string Engine::thread_allocation_information_as_string() const {
+    size_t threadsSize = threads.num_threads();
+    return "Using " + std::to_string(threadsSize) + (threadsSize == 1 ? " thread" : " threads");
 }
 
 } // namespace Stockfish

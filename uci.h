@@ -8,6 +8,7 @@
 
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include "engine.h"
 #include "types.h"
@@ -36,8 +37,17 @@ class UCIEngine {
     void position(std::istringstream& is);
     void go(std::istringstream& is);
     void setoption(std::istringstream& is);
+    void bench(std::istream& args);
+    void benchmark(std::istream& args);
 
     std::uint64_t perft(const Search::LimitsType& limits);
+
+    static void on_update_no_moves(const Search::InfoShort& info);
+    static void on_update_full(const Search::InfoFull& info);
+    static void on_iter(const Search::InfoIteration& info);
+    static void on_bestmove(std::string_view bestmove, std::string_view ponder);
+
+    void init_search_update_listeners();
 };
 
 } // namespace Stockfish

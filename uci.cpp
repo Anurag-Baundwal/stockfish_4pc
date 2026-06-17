@@ -10,8 +10,10 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "benchmark.h"
 #include "misc.h"
 #include "movegen.h"
 #include "position.h"
@@ -19,6 +21,8 @@
 #include "ucioption.h"
 
 namespace Stockfish {
+
+constexpr auto BenchmarkCommand = "speedtest";
 
 constexpr auto StartFEN =
     "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-"
@@ -52,36 +56,50 @@ UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {
         }
     });
 
-    // Bind UCI Output Callbacks
-    engine.set_on_update_no_moves([](const Search::InfoShort& info) {
-        sync_cout << "info depth " << info.depth 
-                  << " score " << format_score(mg_value(info.score)) << sync_endl;
-    });
+    init_search_update_listeners();
+}
 
-    engine.set_on_update_full([](const Search::InfoFull& info) {
-        sync_cout << "info depth " << info.depth
-                  << " seldepth " << info.selDepth
-                  << " multipv " << info.multiPV
-                  << " score " << format_score(mg_value(info.score))
-                  << " nodes " << info.nodes
-                  << " nps " << info.nps
-                  << " hashfull " << info.hashfull
-                  << " time " << info.timeMs
-                  << " pv " << info.pv << sync_endl;
-    });
+void UCIEngine::init_search_update_listeners() {
+    engine.set_on_update_no_moves([](const auto& info) { on_update_no_moves(info); });
+    engine.set_on_update_full([this](const auto& info) { on_update_full(info); });
+    engine.set_on_iter([](const auto& info) { on_iter(info); });
+    engine.set_on_bestmove([](const auto& bestmove, const auto& ponder) { on_bestmove(bestmove, ponder); });
+}
 
-    engine.set_on_iter([](const Search::InfoIteration& info) {
-        sync_cout << "info depth " << info.depth 
-                  << " currmove " << info.currmove 
-                  << " currmovenumber " << info.currmovenumber << sync_endl;
-    });
+void UCIEngine::on_update_no_moves(const Search::InfoShort& info) {
+    sync_cout << "info depth " << info.depth 
+              << " score " << format_score(mg_value(info.score)) << sync_endl;
+}
 
-    engine.set_on_bestmove([](std::string_view bestmove, std::string_view ponder) {
-        sync_cout << "bestmove " << bestmove;
-        if (!ponder.empty())
-            std::cout << " ponder " << ponder;
-        std::cout << sync_endl;
-    });
+void UCIEngine::on_update_full(const Search::InfoFull& info) {
+    std::stringstream ss;
+    ss << "info depth " << info.depth
+       << " seldepth " << info.selDepth
+       << " multipv " << info.multiPV
+       << " score " << format_score(mg_value(info.score))
+       << " nodes " << info.nodes
+       << " nps " << info.nps
+       << " hashfull " << info.hashfull
+       << " time " << info.timeMs
+       << " pv " << info.pv;
+    
+    sync_cout << ss.str() << sync_endl;
+}
+
+void UCIEngine::on_iter(const Search::InfoIteration& info) {
+    std::stringstream ss;
+    ss << "info depth " << info.depth 
+       << " currmove " << info.currmove 
+       << " currmovenumber " << info.currmovenumber;
+    
+    sync_cout << ss.str() << sync_endl;
+}
+
+void UCIEngine::on_bestmove(std::string_view bestmove, std::string_view ponder) {
+    sync_cout << "bestmove " << bestmove;
+    if (!ponder.empty())
+        std::cout << " ponder " << ponder;
+    std::cout << sync_endl;
 }
 
 std::string UCIEngine::format_score(Value v) {
@@ -228,6 +246,197 @@ void UCIEngine::setoption(std::istringstream& is) {
     engine.get_options().setoption(is);
 }
 
+void UCIEngine::bench(std::istream& args) {
+    std::string token;
+    uint64_t    num, nodes = 0, cnt = 1;
+    uint64_t    nodesSearched = 0;
+
+    engine.set_on_update_full([&](const auto& i) {
+        nodesSearched = i.nodes;
+        on_update_full(i);
+    });
+
+    std::vector<std::string> list = Benchmark::setup_bench(engine.fen(), args);
+
+    num = std::count_if(list.begin(), list.end(),
+                   [](const std::string& s) { return s.find("go ") == 0 || s.find("eval") == 0; });
+
+    TimePoint elapsed = now();
+
+    for (const auto& cmd : list)
+    {
+        std::istringstream is(cmd);
+        is >> std::skipws >> token;
+
+        if (token == "go" || token == "eval")
+        {
+            std::cerr << "\nPosition: " << cnt++ << '/' << num << " (" << engine.fen() << ")" << std::endl;
+            if (token == "go")
+            {
+                Search::LimitsType limits = parse_limits(is);
+
+                if (limits.perft)
+                    nodesSearched = perft(limits);
+                else
+                {
+                    engine.go(limits);
+                    engine.wait_for_search_finished();
+                }
+
+                nodes += nodesSearched;
+                nodesSearched = 0;
+            }
+            else
+                engine.trace_eval();
+        }
+        else if (token == "setoption")
+            setoption(is);
+        else if (token == "position")
+            position(is);
+        else if (token == "ucinewgame")
+        {
+            engine.search_clear();
+            elapsed = now();
+        }
+    }
+
+    elapsed = now() - elapsed + 1; // Ensure positivity to avoid a 'divide by zero'
+
+    dbg_print();
+
+    std::cerr << "\n==========================="
+              << "\nTotal time (ms) : " << elapsed
+              << "\nNodes searched  : " << nodes
+              << "\nNodes/second    : " << 1000 * nodes / elapsed << std::endl;
+
+    // Reset listener
+    init_search_update_listeners();
+}
+
+void UCIEngine::benchmark(std::istream& args) {
+    std::string token;
+    uint64_t    nodes = 0, cnt = 1;
+    uint64_t    nodesSearched = 0;
+
+    engine.set_on_update_full([&](const Search::InfoFull& i) { nodesSearched = i.nodes; });
+    engine.set_on_iter([](const auto&) {});
+    engine.set_on_update_no_moves([](const auto&) {});
+    engine.set_on_bestmove([](std::string_view, std::string_view) {});
+
+    Benchmark::BenchmarkSetup setup = Benchmark::setup_benchmark(args);
+
+    const auto numGoCommands = std::count_if(setup.commands.begin(), setup.commands.end(),
+                                        [](const std::string& s) { return s.find("go ") == 0; });
+
+    TimePoint totalTime = 0;
+
+    auto ss = std::istringstream("name Threads value " + std::to_string(setup.threads));
+    setoption(ss);
+    ss = std::istringstream("name Hash value " + std::to_string(setup.ttSize));
+    setoption(ss);
+
+    // Warmup
+    static constexpr int NUM_WARMUP_POSITIONS = 3;
+    for (const auto& cmd : setup.commands)
+    {
+        std::istringstream is(cmd);
+        is >> std::skipws >> token;
+
+        if (token == "go")
+        {
+            std::cerr << "\rWarmup position " << cnt++ << '/' << NUM_WARMUP_POSITIONS;
+            Search::LimitsType limits = parse_limits(is);
+
+            engine.go(limits);
+            engine.wait_for_search_finished();
+        }
+        else if (token == "position")
+            position(is);
+        else if (token == "ucinewgame")
+            engine.search_clear();
+
+        if (cnt > NUM_WARMUP_POSITIONS)
+            break;
+    }
+
+    std::cerr << "\n";
+
+    cnt   = 1;
+    nodes = 0;
+
+    int           numHashfullReadings = 0;
+    constexpr int hashfullAges[]      = {0, 999};
+    constexpr int hashfullAgeCount    = 2;
+    int           totalHashfull[hashfullAgeCount] = {0};
+    int           maxHashfull[hashfullAgeCount]   = {0};
+
+    auto updateHashfullReadings = [&]() {
+        numHashfullReadings += 1;
+        for (int i = 0; i < hashfullAgeCount; ++i)
+        {
+            const int hashfull = engine.get_hashfull(hashfullAges[i]);
+            maxHashfull[i]     = std::max(maxHashfull[i], hashfull);
+            totalHashfull[i]  += hashfull;
+        }
+    };
+
+    engine.search_clear();
+
+    for (const auto& cmd : setup.commands)
+    {
+        std::istringstream is(cmd);
+        is >> std::skipws >> token;
+
+        if (token == "go")
+        {
+            std::cerr << "\rPosition " << cnt++ << '/' << numGoCommands;
+
+            Search::LimitsType limits = parse_limits(is);
+
+            nodesSearched     = 0;
+            TimePoint elapsed = now();
+
+            engine.go(limits);
+            engine.wait_for_search_finished();
+
+            totalTime += now() - elapsed;
+            updateHashfullReadings();
+            nodes += nodesSearched;
+        }
+        else if (token == "position")
+            position(is);
+        else if (token == "ucinewgame")
+            engine.search_clear();
+    }
+
+    totalTime = std::max<TimePoint>(totalTime, 1);
+
+    dbg_print();
+    
+    // Generate the available processor hardware concurrency string
+    unsigned int hw = std::thread::hardware_concurrency();
+    std::string availableProcessors = (hw == 0) ? "unknown" : (hw == 1 ? "0" : "0-" + std::to_string(hw - 1));
+
+    std::cerr << "\n==========================="
+              << "\nVersion                    : Stockfish 4PC " << engine_version_info()
+              << compiler_info()
+              << "User invocation            : " << BenchmarkCommand << " " << setup.originalInvocation
+              << "\nFilled invocation          : " << BenchmarkCommand << " " << setup.filledInvocation
+              << "\nAvailable processors       : " << availableProcessors
+              << "\nThread count               : " << setup.threads
+              << "\nTT size [MiB]              : " << setup.ttSize
+              << "\nHash max, avg [per mille]  : "
+              << "\n    single search          : " << maxHashfull[0] << ", "
+              << (numHashfullReadings ? totalHashfull[0] / numHashfullReadings : 0)
+              << "\n    single game            : " << maxHashfull[1] << ", "
+              << (numHashfullReadings ? totalHashfull[1] / numHashfullReadings : 0)
+              << "\nTotal nodes searched       : " << nodes
+              << "\nTotal search time [s]      : " << totalTime / 1000.0
+              << "\nNodes/second               : " << 1000 * nodes / totalTime << std::endl;
+
+    init_search_update_listeners();
+}
+
 void UCIEngine::loop() {
     std::string cmd, token;
 
@@ -250,7 +459,7 @@ void UCIEngine::loop() {
         }
         else if (token == "uci")
         { 
-            sync_cout << "id name Stockfish 4PC\n"
+            sync_cout << "id name " << engine_info(true) << "\n"
                       << engine.get_options()
                       << "uciok" << sync_endl; 
         }
@@ -263,7 +472,20 @@ void UCIEngine::loop() {
         else if (token == "position")
             position(is);
         else if (token == "go")
+        {
+            // send info strings after the go command is sent for old GUIs and python-chess
+            sync_cout << "info string " << engine.available_processors_information_as_string() << sync_endl;
+            sync_cout << "info string " << engine.thread_allocation_information_as_string() << sync_endl;
             go(is);
+        }
+        else if (token == "bench")
+            bench(is);
+        else if (token == BenchmarkCommand)
+            benchmark(is);
+        else if (token == "compiler")
+            sync_cout << compiler_info() << sync_endl;
+        else if (token == "eval")
+            engine.trace_eval();
         else if (token == "d")
             sync_cout << engine.position() << sync_endl;
         else if (!token.empty() && token[0] != '#')
