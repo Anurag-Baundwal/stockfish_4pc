@@ -469,6 +469,8 @@ inline std::ostream& operator<<(std::ostream& os, Move m) {
     return os;
 }
 
-} // namespace Stockfish
+}  // namespace Stockfish
 
-#endif // TYPES_H_INCLUDED
+#endif  // TYPES_H_INCLUDED
+
+#include "tune.h"  // Global visibility to tuning setup

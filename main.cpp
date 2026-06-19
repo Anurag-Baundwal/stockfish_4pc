@@ -9,6 +9,7 @@
 #include "bitboard.h"
 #include "misc.h"
 #include "position.h"
+#include "tune.h"
 #include "uci.h"
 
 using namespace Stockfish;
@@ -20,6 +21,9 @@ int main(int argc, char* argv[]) {
     Position::init();
 
     auto uci = std::make_unique<UCIEngine>(argc, argv);
+
+    Tune::init(uci->engine_options());
+
     uci->loop();
 
     return 0;
