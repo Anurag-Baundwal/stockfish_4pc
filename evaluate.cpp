@@ -78,6 +78,9 @@ namespace {
   // Penalty for a King being in check
   constexpr Score KingInCheckPenalty = S(250, 40);
 
+  // Penalty for having 8 pawns (lack of open files)
+  constexpr Score EightPawnsPenalty = S(70, 120);
+
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
   constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
@@ -239,6 +242,11 @@ namespace {
         Color us = Color(c);
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
         Bitboard blockers = pos.blockers_for_king(us);
+
+        // Apply a penalty if the color still has all 8 pawns (blocking files)
+        if (pos.count<PAWN>(us) == 8) {
+            mobility[us] -= EightPawnsPenalty;
+        }
 
         // Knights
         Bitboard knights = pos.pieces(us, KNIGHT);
