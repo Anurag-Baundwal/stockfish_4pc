@@ -97,7 +97,6 @@ namespace {
   constexpr Score Backward      = S( 9, 24);
   constexpr Score Doubled       = S(11, 56);
   constexpr Score Isolated      = S( 5, 15);
-  constexpr Score WeakLever     = S( 0, 56);
   constexpr Score WeakUnopposed = S(13, 27);
   constexpr int   ConnectedBase = 12;
 
@@ -156,12 +155,9 @@ namespace {
           while (pawnsBB) {
               Square s = pop_lsb(pawnsBB);
               
-              Bitboard opposed = enemyPawns & ForwardFileBB[us][s];
-              
               Square sUp = Square(s + Up);
               Bitboard blocked = is_ok(sUp) ? (enemyPawns & square_bb(sUp)) : Bitboard::zero();
               
-              Bitboard lever = enemyPawns & PawnAttacks[us][s];
               Bitboard leverPush = is_ok(sUp) ? (enemyPawns & PawnAttacks[us][sUp]) : Bitboard::zero();
               
               Square sDown = Square(s - Up);
@@ -178,24 +174,22 @@ namespace {
               bool backward = (neighbours & backward_ranks).is_zero() 
                               && !(leverPush | blocked).is_zero();
               
+              int r = relative_rank(us, s);
+              
               // Structural Bonuses and Penalties
               if (!support.is_zero() || !phalanx.is_zero()) {
-                  int v = ConnectedBase * (2 + (!phalanx.is_zero() ? 1 : 0) - (!opposed.is_zero() ? 1 : 0))
-                        + 21 * popcount(support);
-                  
-                  // Flat MG/EG application (No advancement rank multiplication)
+                  int v = ConnectedBase * 2 + 21 * popcount(support);
                   score += make_score(v, v);
               }
               else if (neighbours.is_zero()) {
-                  score -= Isolated + WeakUnopposed * (!opposed.is_zero() ? 0 : 1);
+                  score -= Isolated + WeakUnopposed;
               }
-              else if (backward) {
-                  score -= Backward + WeakUnopposed * (!opposed.is_zero() ? 0 : 1);
+              else if (backward && r > 1) { // Only penalize backward pawns if they advanced at least 1 rank
+                  score -= Backward + WeakUnopposed;
               }
               
               if (support.is_zero()) {
-                  score -= Doubled * (!doubled_bb.is_zero() ? 1 : 0)
-                         + WeakLever * (more_than_one(lever) ? 1 : 0);
+                  score -= Doubled * (!doubled_bb.is_zero() ? 1 : 0);
               }
           }
           return score;
