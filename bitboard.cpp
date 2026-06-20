@@ -324,43 +324,48 @@ void Bitboards::init() {
     // 7. Init Pawn Structure Masks
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
-        RayDirection up = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
-        RayDirection down = (us == RED) ? D_S : (us == BLUE) ? D_W : (us == YELLOW) ? D_N : D_E;
-        RayDirection right = (us == RED) ? D_E : (us == BLUE) ? D_S : (us == YELLOW) ? D_W : D_N;
-        RayDirection left = (us == RED) ? D_W : (us == BLUE) ? D_N : (us == YELLOW) ? D_E : D_S;
-
-        auto get_immediate_neighbor = [&](Square sq, RayDirection dir) {
-            Bitboard ray = RayAttacks[sq][dir];
-            if (ray.is_zero()) return SQ_NONE;
-            if (dir == D_N || dir == D_E || dir == D_NE || dir == D_NW) return lsb(ray);
-            return msb(ray);
-        };
 
         for (int s = 0; s < SQUARE_NB; ++s) {
             if (!LegalSquaresBB.test(s)) continue;
 
-            ForwardFileBB[us][s] = RayAttacks[s][up];
-            
-            Bitboard adj = Bitboard::zero();
-            Square r_sq = get_immediate_neighbor(Square(s), right);
-            if (r_sq != SQ_NONE) {
-                adj |= RayAttacks[r_sq][up] | RayAttacks[r_sq][down] | square_bb(r_sq);
-            }
-            Square l_sq = get_immediate_neighbor(Square(s), left);
-            if (l_sq != SQ_NONE) {
-                adj |= RayAttacks[l_sq][up] | RayAttacks[l_sq][down] | square_bb(l_sq);
-            }
-            AdjacentFilesBB[us][s] = adj;
-
-            RankBB[us][s] = RayAttacks[s][right] | RayAttacks[s][left] | square_bb(Square(s));
-
+            Bitboard fwdFile = Bitboard::zero();
+            Bitboard adjFiles = Bitboard::zero();
             Bitboard bwdRanks = Bitboard::zero();
-            Bitboard bwd_ray = RayAttacks[s][down];
-            while (!bwd_ray.is_zero()) {
-                Square sq = pop_lsb(bwd_ray);
-                bwdRanks |= RayAttacks[sq][right] | RayAttacks[sq][left] | square_bb(sq);
+            Bitboard rankBB = Bitboard::zero();
+
+            int s_rr = relative_rank(us, Square(s));
+            
+            // "File" index for the player.
+            // For Red/Yellow, it's the actual file. For Blue/Green, it's the actual rank.
+            int s_file = (us == RED || us == YELLOW) ? int(file_of(Square(s))) : int(rank_of(Square(s)));
+
+            for (int t = 0; t < SQUARE_NB; ++t) {
+                if (!LegalSquaresBB.test(t)) continue;
+
+                int t_rr = relative_rank(us, Square(t));
+                int t_file = (us == RED || us == YELLOW) ? int(file_of(Square(t))) : int(rank_of(Square(t)));
+
+                if (t_file == s_file) {
+                    if (t_rr > s_rr) fwdFile |= square_bb(Square(t));
+                }
+
+                if (std::abs(t_file - s_file) == 1) {
+                    adjFiles |= square_bb(Square(t));
+                }
+
+                if (t_rr < s_rr) {
+                    bwdRanks |= square_bb(Square(t));
+                }
+
+                if (t_rr == s_rr) {
+                    rankBB |= square_bb(Square(t));
+                }
             }
+
+            ForwardFileBB[us][s] = fwdFile;
+            AdjacentFilesBB[us][s] = adjFiles;
             BackwardRanksBB[us][s] = bwdRanks;
+            RankBB[us][s] = rankBB;
         }
     }
 }
