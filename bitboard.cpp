@@ -43,6 +43,11 @@ const Bitboard* g_BishopDiagAttacksRaw = nullptr;
 const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
 
 Bitboard RayAttacks[SQUARE_NB][8];
+
+Bitboard ForwardFileBB[COLOR_NB][SQUARE_NB];
+Bitboard AdjacentFilesBB[COLOR_NB][SQUARE_NB];
+Bitboard BackwardRanksBB[COLOR_NB][SQUARE_NB];
+Bitboard RankBB[COLOR_NB][SQUARE_NB];
 // --------------------------------------------
 
 namespace {
@@ -313,6 +318,54 @@ void Bitboards::init() {
                     break;
                 }
             }
+        }
+    }
+
+    // 7. Init Pawn Structure Masks
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+
+        for (int s = 0; s < SQUARE_NB; ++s) {
+            if (!LegalSquaresBB.test(s)) continue;
+
+            Bitboard fwdFile = Bitboard::zero();
+            Bitboard adjFiles = Bitboard::zero();
+            Bitboard bwdRanks = Bitboard::zero();
+            Bitboard rankBB = Bitboard::zero();
+
+            int s_rr = relative_rank(us, Square(s));
+            
+            // "File" index for the player.
+            // For Red/Yellow, it's the actual file. For Blue/Green, it's the actual rank.
+            int s_file = (us == RED || us == YELLOW) ? int(file_of(Square(s))) : int(rank_of(Square(s)));
+
+            for (int t = 0; t < SQUARE_NB; ++t) {
+                if (!LegalSquaresBB.test(t)) continue;
+
+                int t_rr = relative_rank(us, Square(t));
+                int t_file = (us == RED || us == YELLOW) ? int(file_of(Square(t))) : int(rank_of(Square(t)));
+
+                if (t_file == s_file) {
+                    if (t_rr > s_rr) fwdFile |= square_bb(Square(t));
+                }
+
+                if (std::abs(t_file - s_file) == 1) {
+                    adjFiles |= square_bb(Square(t));
+                }
+
+                if (t_rr < s_rr) {
+                    bwdRanks |= square_bb(Square(t));
+                }
+
+                if (t_rr == s_rr) {
+                    rankBB |= square_bb(Square(t));
+                }
+            }
+
+            ForwardFileBB[us][s] = fwdFile;
+            AdjacentFilesBB[us][s] = adjFiles;
+            BackwardRanksBB[us][s] = bwdRanks;
+            RankBB[us][s] = rankBB;
         }
     }
 }

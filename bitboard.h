@@ -238,6 +238,11 @@ extern const Bitboard* g_BishopAntiDiagAttacksRaw;
 enum RayDirection { D_NE, D_NW, D_SE, D_SW, D_N, D_E, D_S, D_W };
 extern Bitboard RayAttacks[SQUARE_NB][8];
 
+extern Bitboard ForwardFileBB[COLOR_NB][SQUARE_NB];
+extern Bitboard AdjacentFilesBB[COLOR_NB][SQUARE_NB];
+extern Bitboard BackwardRanksBB[COLOR_NB][SQUARE_NB];
+extern Bitboard RankBB[COLOR_NB][SQUARE_NB];
+
 // ------------------------------
 //  Raycasting & PEXT Helpers
 // ------------------------------

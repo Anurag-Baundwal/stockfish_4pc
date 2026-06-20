@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iomanip>
 #include <sstream>
+#include <vector>
 
 namespace Stockfish {
 
@@ -23,6 +24,7 @@ namespace Trace {
       MATERIAL = 8,
       MOBILITY,
       THREAT,
+      PAWN_STRUCTURE,
       TOTAL,
       TERM_NB
   };
@@ -91,6 +93,18 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
+  // Pawn penalties
+  constexpr Score Backward      = S( 9, 24);
+  constexpr Score Doubled       = S(11, 56);
+  constexpr Score Isolated      = S( 5, 15);
+  constexpr Score WeakLever     = S( 0, 56);
+  constexpr Score WeakUnopposed = S(13, 27);
+
+  // Connected pawn bonus. Mapped from SF11's 0-7 array, scaled for 4PC relative ranks up to 13.
+  constexpr int Connected[16] = {
+      0, 7, 7, 8, 8, 12, 12, 20, 29, 38, 48, 67, 86, 86, 86, 86
+  };
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -118,6 +132,92 @@ namespace {
           default:     return Bitboard::zero();
       }
   }
+
+  // Pawns namespace contains the pawn hash table and pawn structure evaluation
+  namespace Pawns {
+      struct Entry {
+          Key key;
+          Score scores[COLOR_NB];
+      };
+
+      constexpr int TableSize = 16384;
+      thread_local std::vector<Entry> pawnTable(TableSize);
+
+      Score evaluate(Color us, const Position& pos, Entry* e) {
+          (void)e;
+
+          Bitboard ourPawns = pos.pieces(us, PAWN);
+          Team enemies = ~team_of(us);
+          Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
+          Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+          Bitboard enemyPawns = pos.pieces(e1, PAWN) | pos.pieces(e2, PAWN);
+          Bitboard allOtherPawns = pos.pieces(PAWN) ^ ourPawns;
+          
+          Direction Up = pawn_push(us);
+          Score score = SCORE_ZERO;
+          Bitboard pawnsBB = ourPawns;
+
+          while (pawnsBB) {
+              Square s = pop_lsb(pawnsBB);
+              int r = relative_rank(us, s);
+              
+              Bitboard opposed = allOtherPawns & ForwardFileBB[us][s];
+              
+              Square sUp = Square(s + Up);
+              Bitboard blocked = is_ok(sUp) ? (allOtherPawns & square_bb(sUp)) : Bitboard::zero();
+              
+              Bitboard lever = enemyPawns & PawnAttacks[us][s];
+              Bitboard leverPush = is_ok(sUp) ? (enemyPawns & PawnAttacks[us][sUp]) : Bitboard::zero();
+              
+              Square sDown = Square(s - Up);
+              Bitboard doubled_bb = is_ok(sDown) ? (ourPawns & square_bb(sDown)) : Bitboard::zero();
+              
+              Bitboard neighbours = ourPawns & AdjacentFilesBB[us][s];
+              Bitboard phalanx = neighbours & RankBB[us][s];
+              Bitboard support = is_ok(sDown) ? (neighbours & RankBB[us][sDown]) : Bitboard::zero();
+              
+              bool backward = false;
+              if (is_ok(sUp)) {
+                  backward = (neighbours & BackwardRanksBB[us][sUp]).is_zero() 
+                             && !(leverPush | blocked).is_zero();
+              }
+              
+              if (!support.is_zero() || !phalanx.is_zero()) {
+                  int r_idx = std::clamp(r, 0, 15);
+                  int v = Connected[r_idx] * (2 + (!phalanx.is_zero() ? 1 : 0) - (!opposed.is_zero() ? 1 : 0))
+                        + 21 * popcount(support);
+                  score += make_score(v, v * (r - 2) / 4);
+              }
+              else if (neighbours.is_zero()) {
+                  score -= Isolated + WeakUnopposed * (!opposed.is_zero() ? 0 : 1);
+              }
+              else if (backward) {
+                  score -= Backward + WeakUnopposed * (!opposed.is_zero() ? 0 : 1);
+              }
+              
+              if (support.is_zero()) {
+                  score -= Doubled * (!doubled_bb.is_zero() ? 1 : 0)
+                         + WeakLever * (more_than_one(lever) ? 1 : 0);
+              }
+          }
+          return score;
+      }
+
+      Entry* probe(const Position& pos) {
+          Key key = pos.pawn_key();
+          Entry* e = &pawnTable[key & (TableSize - 1)];
+
+          if (e->key == key)
+              return e;
+
+          e->key = key;
+          for (int c = 0; c < COLOR_NB; ++c) {
+              e->scores[c] = evaluate(Color(c), pos, e);
+          }
+
+          return e;
+      }
+  } // namespace Pawns
 
   // Evaluation class computes and stores attacks tables and other working data
   template<Tracing T>
@@ -150,6 +250,9 @@ namespace {
     Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Score threats[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
+
+    // Probe the pawn hash table
+    Pawns::Entry* pe = Pawns::probe(pos);
 
     // King Safety and Attack Map variables
     Bitboard kingRing[COLOR_NB];
@@ -531,7 +634,7 @@ namespace {
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
-    // 1. Calculate material, mobility, and safety for all colors
+    // 1. Calculate material, mobility, structure, and safety for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
         
@@ -552,14 +655,18 @@ namespace {
         Value thrMg = mg_value(threats[col]);
         Value thrEg = eg_value(threats[col]);
 
-        Value colMg = matMg + mobMg + safeMg + thrMg;
-        Value colEg = matEg + mobEg + safeEg + thrEg;
+        Value pawnMg = mg_value(pe->scores[col]);
+        Value pawnEg = eg_value(pe->scores[col]);
+
+        Value colMg = matMg + mobMg + safeMg + thrMg + pawnMg;
+        Value colEg = matEg + mobEg + safeEg + thrEg + pawnEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
             Trace::add(MOBILITY, col, mobMg);
             Trace::add(KING, col, safeMg);
             Trace::add(THREAT, col, thrMg);
+            Trace::add(PAWN_STRUCTURE, col, pawnMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -659,6 +766,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[THREAT][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][GREEN]) << " |\n"
+       << "| Pawn Struct| " 
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
