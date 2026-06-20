@@ -43,6 +43,11 @@ const Bitboard* g_BishopDiagAttacksRaw = nullptr;
 const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
 
 Bitboard RayAttacks[SQUARE_NB][8];
+
+Bitboard ForwardFileBB[COLOR_NB][SQUARE_NB];
+Bitboard AdjacentFilesBB[COLOR_NB][SQUARE_NB];
+Bitboard BackwardRanksBB[COLOR_NB][SQUARE_NB];
+Bitboard RankBB[COLOR_NB][SQUARE_NB];
 // --------------------------------------------
 
 namespace {
@@ -313,6 +318,49 @@ void Bitboards::init() {
                     break;
                 }
             }
+        }
+    }
+
+    // 7. Init Pawn Structure Masks
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color us = Color(c);
+        RayDirection up = (us == RED) ? D_N : (us == BLUE) ? D_E : (us == YELLOW) ? D_S : D_W;
+        RayDirection down = (us == RED) ? D_S : (us == BLUE) ? D_W : (us == YELLOW) ? D_N : D_E;
+        RayDirection right = (us == RED) ? D_E : (us == BLUE) ? D_S : (us == YELLOW) ? D_W : D_N;
+        RayDirection left = (us == RED) ? D_W : (us == BLUE) ? D_N : (us == YELLOW) ? D_E : D_S;
+
+        auto get_immediate_neighbor = [&](Square sq, RayDirection dir) {
+            Bitboard ray = RayAttacks[sq][dir];
+            if (ray.is_zero()) return SQ_NONE;
+            if (dir == D_N || dir == D_E || dir == D_NE || dir == D_NW) return lsb(ray);
+            return msb(ray);
+        };
+
+        for (int s = 0; s < SQUARE_NB; ++s) {
+            if (!LegalSquaresBB.test(s)) continue;
+
+            ForwardFileBB[us][s] = RayAttacks[s][up];
+            
+            Bitboard adj = Bitboard::zero();
+            Square r_sq = get_immediate_neighbor(Square(s), right);
+            if (r_sq != SQ_NONE) {
+                adj |= RayAttacks[r_sq][up] | RayAttacks[r_sq][down] | square_bb(r_sq);
+            }
+            Square l_sq = get_immediate_neighbor(Square(s), left);
+            if (l_sq != SQ_NONE) {
+                adj |= RayAttacks[l_sq][up] | RayAttacks[l_sq][down] | square_bb(l_sq);
+            }
+            AdjacentFilesBB[us][s] = adj;
+
+            RankBB[us][s] = RayAttacks[s][right] | RayAttacks[s][left] | square_bb(Square(s));
+
+            Bitboard bwdRanks = Bitboard::zero();
+            Bitboard bwd_ray = RayAttacks[s][down];
+            while (!bwd_ray.is_zero()) {
+                Square sq = pop_lsb(bwd_ray);
+                bwdRanks |= RayAttacks[sq][right] | RayAttacks[sq][left] | square_bb(sq);
+            }
+            BackwardRanksBB[us][s] = bwdRanks;
         }
     }
 }
