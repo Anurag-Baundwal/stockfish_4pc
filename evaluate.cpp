@@ -169,13 +169,14 @@ namespace {
               
               Bitboard neighbours = ourPawns & AdjacentFilesBB[us][s];
               Bitboard phalanx = neighbours & RankBB[us][s];
-              Bitboard support = is_ok(sDown) ? (neighbours & RankBB[us][sDown]) : Bitboard::zero();
               
-              bool backward = false;
-              if (is_ok(sUp)) {
-                  backward = (neighbours & BackwardRanksBB[us][sUp]).is_zero() 
-                             && !(leverPush | blocked).is_zero();
-              }
+              // Use PreviousRankBB to accurately find supports even if sDown is a dead square!
+              Bitboard support = neighbours & PreviousRankBB[us][s];
+              
+              // Ranks behind or equal to s
+              Bitboard backward_ranks = BackwardRanksBB[us][s] | RankBB[us][s];
+              bool backward = (neighbours & backward_ranks).is_zero() 
+                              && !(leverPush | blocked).is_zero();
               
               // Structural Bonuses and Penalties
               if (!support.is_zero() || !phalanx.is_zero()) {

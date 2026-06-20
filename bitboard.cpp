@@ -48,6 +48,8 @@ Bitboard ForwardFileBB[COLOR_NB][SQUARE_NB];
 Bitboard AdjacentFilesBB[COLOR_NB][SQUARE_NB];
 Bitboard BackwardRanksBB[COLOR_NB][SQUARE_NB];
 Bitboard RankBB[COLOR_NB][SQUARE_NB];
+Bitboard PreviousRankBB[COLOR_NB][SQUARE_NB];
+Bitboard NextRankBB[COLOR_NB][SQUARE_NB];
 // --------------------------------------------
 
 namespace {
@@ -332,6 +334,8 @@ void Bitboards::init() {
             Bitboard adjFiles = Bitboard::zero();
             Bitboard bwdRanks = Bitboard::zero();
             Bitboard rankBB = Bitboard::zero();
+            Bitboard prevRank = Bitboard::zero();
+            Bitboard nextRank = Bitboard::zero();
 
             int s_rr = relative_rank(us, Square(s));
             
@@ -360,12 +364,22 @@ void Bitboards::init() {
                 if (t_rr == s_rr) {
                     rankBB |= square_bb(Square(t));
                 }
+                
+                if (t_rr == s_rr - 1) {
+                    prevRank |= square_bb(Square(t));
+                }
+                
+                if (t_rr == s_rr + 1) {
+                    nextRank |= square_bb(Square(t));
+                }
             }
 
             ForwardFileBB[us][s] = fwdFile;
             AdjacentFilesBB[us][s] = adjFiles;
             BackwardRanksBB[us][s] = bwdRanks;
             RankBB[us][s] = rankBB;
+            PreviousRankBB[us][s] = prevRank;
+            NextRankBB[us][s] = nextRank;
         }
     }
 }

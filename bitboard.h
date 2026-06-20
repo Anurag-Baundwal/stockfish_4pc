@@ -242,6 +242,8 @@ extern Bitboard ForwardFileBB[COLOR_NB][SQUARE_NB];
 extern Bitboard AdjacentFilesBB[COLOR_NB][SQUARE_NB];
 extern Bitboard BackwardRanksBB[COLOR_NB][SQUARE_NB];
 extern Bitboard RankBB[COLOR_NB][SQUARE_NB];
+extern Bitboard PreviousRankBB[COLOR_NB][SQUARE_NB];
+extern Bitboard NextRankBB[COLOR_NB][SQUARE_NB];
 
 // ------------------------------
 //  Raycasting & PEXT Helpers
