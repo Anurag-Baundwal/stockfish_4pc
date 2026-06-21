@@ -218,9 +218,27 @@ struct FastUint256 {
     return FastUint256(~limbs[0], ~limbs[1], ~limbs[2], ~limbs[3]);
   }
 
-  constexpr FastUint256 &operator&=(const FastUint256 &other) { *this = *this & other; return *this; }
-  constexpr FastUint256 &operator|=(const FastUint256 &other) { *this = *this | other; return *this; }
-  constexpr FastUint256 &operator^=(const FastUint256 &other) { *this = *this ^ other; return *this; }
+  constexpr FastUint256 &operator&=(const FastUint256 &other) {
+    limbs[0] &= other.limbs[0];
+    limbs[1] &= other.limbs[1];
+    limbs[2] &= other.limbs[2];
+    limbs[3] &= other.limbs[3];
+    return *this;
+  }
+  constexpr FastUint256 &operator|=(const FastUint256 &other) {
+    limbs[0] |= other.limbs[0];
+    limbs[1] |= other.limbs[1];
+    limbs[2] |= other.limbs[2];
+    limbs[3] |= other.limbs[3];
+    return *this;
+  }
+  constexpr FastUint256 &operator^=(const FastUint256 &other) {
+    limbs[0] ^= other.limbs[0];
+    limbs[1] ^= other.limbs[1];
+    limbs[2] ^= other.limbs[2];
+    limbs[3] ^= other.limbs[3];
+    return *this;
+  }
 
   constexpr bool operator==(const FastUint256 &other) const {
     return limbs[3] == other.limbs[3] && limbs[2] == other.limbs[2] &&
@@ -374,7 +392,11 @@ struct FastUint256 {
 
   // Explicit bool conversion checks if non-zero
   constexpr explicit operator bool() const {
+#if defined(__AVX2__)
     return limbs[0] != 0 || limbs[1] != 0 || limbs[2] != 0 || limbs[3] != 0;
+#else
+    return (limbs[0] | limbs[1] | limbs[2] | limbs[3]) != 0;
+#endif
   }
 
   // --- Arithmetic Operators ---
@@ -730,7 +752,11 @@ struct FastUint256 {
 
   // --- Utility Functions ---
   constexpr bool is_zero() const {
+#if defined(__AVX2__)
     return limbs[0] == 0 && limbs[1] == 0 && limbs[2] == 0 && limbs[3] == 0;
+#else
+    return (limbs[0] | limbs[1] | limbs[2] | limbs[3]) == 0;
+#endif
   }
 
   // Popcount (number of set bits)
