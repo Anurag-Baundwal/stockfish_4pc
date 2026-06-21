@@ -274,7 +274,7 @@ inline Bitboard get_ray_attack(int sq, RayDirection dir, const Bitboard& blocker
         // Masking out the part of the ray starting from the blocker.
         // Stockfish standard: RayAttacks[sq] excludes sq.
         // So RayAttacks[blocker_idx] is the "tail" and excludes blocker_idx.
-        // 'ray' (from sq) includes blocker_idx. 
+        // 'ray' (from sq) includes blocker_idx.
         // ray & ~tail removes the tail, keeping the segment from sq to blocker_idx (inclusive).
         return ray & ~RayAttacks[blocker_idx][dir];
     }
