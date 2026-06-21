@@ -736,8 +736,7 @@ struct FastUint256 {
   // Popcount (number of set bits)
   int popcount() const {
     int count = 0;
-#if FASTUINT_HAS_GCC_CLANG_INTRINSICS &&                                                \
-    defined(__POPCNT__) // Check for POPCNT specifically
+#if FASTUINT_HAS_GCC_CLANG_INTRINSICS
     count += __builtin_popcountll(limbs[0]);
     count += __builtin_popcountll(limbs[1]);
     count += __builtin_popcountll(limbs[2]);
@@ -766,7 +765,7 @@ struct FastUint256 {
 
   // Count leading zeros (from MSB)
   int clz() const {
-#if FASTUINT_HAS_GCC_CLANG_INTRINSICS && defined(__LZCNT__) // Use lzcnt if available
+#if FASTUINT_HAS_GCC_CLANG_INTRINSICS
     if (limbs[3]) return __builtin_clzll(limbs[3]);
     if (limbs[2]) return 64 + __builtin_clzll(limbs[2]);
     if (limbs[1]) return 128 + __builtin_clzll(limbs[1]);
@@ -821,8 +820,7 @@ struct FastUint256 {
 
   // Count trailing zeros (from LSB)
   int ctz() const {
-#if FASTUINT_HAS_GCC_CLANG_INTRINSICS &&                                                \
-    defined(__BMI__) // Use tzcnt if available (part of BMI1)
+#if FASTUINT_HAS_GCC_CLANG_INTRINSICS
     if (limbs[0]) return __builtin_ctzll(limbs[0]);
     if (limbs[1]) return 64 + __builtin_ctzll(limbs[1]);
     if (limbs[2]) return 128 + __builtin_ctzll(limbs[2]);

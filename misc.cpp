@@ -118,7 +118,7 @@ std::string compiler_info() {
 #if defined(__POPCNT__)
     ss << " POPCNT";
 #endif
-#if defined(USE_PEXT)
+#if defined(USE_PEXT) && defined(__BMI2__) && (defined(__i386__) || defined(__x86_64__))
     ss << " PEXT";
 #endif
 
