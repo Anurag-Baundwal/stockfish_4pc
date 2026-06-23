@@ -733,14 +733,45 @@ struct FastUint256 {
     return result;
   }
 
+  // Change 3
   FastUint256 &operator+=(const FastUint256 &other) {
+#if FASTUINT_HAS_MSVC_INTRINSICS && defined(_M_X64)
+    unsigned char carry = 0;
+    carry = _addcarry_u64(carry, limbs[0], other.limbs[0], &limbs[0]);
+    carry = _addcarry_u64(carry, limbs[1], other.limbs[1], &limbs[1]);
+    carry = _addcarry_u64(carry, limbs[2], other.limbs[2], &limbs[2]);
+    _addcarry_u64(carry, limbs[3], other.limbs[3], &limbs[3]);
+#elif FASTUINT_HAS_GCC_CLANG_INTRINSICS && defined(__x86_64__) && defined(__ADX__)
+    unsigned char c = 0;
+    c = _addcarry_u64(c, limbs[0], other.limbs[0], (unsigned long long*)&limbs[0]);
+    c = _addcarry_u64(c, limbs[1], other.limbs[1], (unsigned long long*)&limbs[1]);
+    c = _addcarry_u64(c, limbs[2], other.limbs[2], (unsigned long long*)&limbs[2]);
+    _addcarry_u64(c, limbs[3], other.limbs[3], (unsigned long long*)&limbs[3]);
+#else
     *this = *this + other;
+#endif
     return *this;
   }
+
   FastUint256 &operator-=(const FastUint256 &other) {
+#if FASTUINT_HAS_MSVC_INTRINSICS && defined(_M_X64)
+    unsigned char borrow = 0;
+    borrow = _subborrow_u64(borrow, limbs[0], other.limbs[0], &limbs[0]);
+    borrow = _subborrow_u64(borrow, limbs[1], other.limbs[1], &limbs[1]);
+    borrow = _subborrow_u64(borrow, limbs[2], other.limbs[2], &limbs[2]);
+    _subborrow_u64(borrow, limbs[3], other.limbs[3], &limbs[3]);
+#elif FASTUINT_HAS_GCC_CLANG_INTRINSICS && defined(__x86_64__) && defined(__ADX__)
+    unsigned char b = 0;
+    b = _subborrow_u64(b, limbs[0], other.limbs[0], (unsigned long long*)&limbs[0]);
+    b = _subborrow_u64(b, limbs[1], other.limbs[1], (unsigned long long*)&limbs[1]);
+    b = _subborrow_u64(b, limbs[2], other.limbs[2], (unsigned long long*)&limbs[2]);
+    _subborrow_u64(b, limbs[3], other.limbs[3], (unsigned long long*)&limbs[3]);
+#else
     *this = *this - other;
+#endif
     return *this;
   }
+
   FastUint256 &operator*=(uint64_t scalar) {
     *this = *this * scalar;
     return *this;
