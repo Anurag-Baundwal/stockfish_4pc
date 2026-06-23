@@ -192,11 +192,12 @@ struct FastUint256 {
   FastUint256 &operator|=(const FastUint256 &other) { *this = *this | other; return *this; }
   FastUint256 &operator^=(const FastUint256 &other) { *this = *this ^ other; return *this; }
 
+  // Change 2
   bool operator==(const FastUint256 &other) const {
     __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
     __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
-    __m256i cmp = _mm256_cmpeq_epi64(a, b);
-    return _mm256_movemask_epi8(cmp) == -1; // All 32 bytes match
+    __m256i diff = _mm256_xor_si256(a, b);
+    return _mm256_testz_si256(diff, diff) != 0; 
   }
   bool operator!=(const FastUint256 &other) const { return !(*this == other); }
 
