@@ -188,9 +188,24 @@ struct FastUint256 {
     return result;
   }
 
-  FastUint256 &operator&=(const FastUint256 &other) { *this = *this & other; return *this; }
-  FastUint256 &operator|=(const FastUint256 &other) { *this = *this | other; return *this; }
-  FastUint256 &operator^=(const FastUint256 &other) { *this = *this ^ other; return *this; }
+  FastUint256 &operator&=(const FastUint256 &other) {
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(limbs.data()), _mm256_and_si256(a, b));
+    return *this;
+  }
+  FastUint256 &operator|=(const FastUint256 &other) {
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(limbs.data()), _mm256_or_si256(a, b));
+    return *this;
+  }
+  FastUint256 &operator^=(const FastUint256 &other) {
+    __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
+    __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(other.limbs.data()));
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(limbs.data()), _mm256_xor_si256(a, b));
+    return *this;
+  }
 
   bool operator==(const FastUint256 &other) const {
     __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(limbs.data()));
