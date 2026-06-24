@@ -488,6 +488,30 @@ void UCIEngine::loop() {
             engine.search_clear();
         else if (token == "position")
             position(is);
+        else if (token == "seelist")
+        {
+            // Custom command to evaluate SEE for multiple moves sequentially.
+            // Helps the Python wrapper identify piece sacrifices for Odds Mode.
+            std::string move_str;
+            while (is >> move_str) {
+                Move m = to_move(engine.position(), move_str);
+                int see_val = 0;
+                if (m != Move::none()) {
+                    // Binary search to find the exact SEE value
+                    int low = -10000, high = 10000;
+                    while (low < high) {
+                        int mid = low + (high - low) / 2 + 1;
+                        if (engine.position().see_ge(m, mid))
+                            low = mid;
+                        else
+                            high = mid - 1;
+                    }
+                    see_val = low;
+                }
+                sync_cout << move_str << " see " << see_val << sync_endl;
+            }
+            sync_cout << "seelistok" << sync_endl;
+        }
         else if (token == "go")
         {
             // send info strings after the go command is sent for old GUIs and python-chess
