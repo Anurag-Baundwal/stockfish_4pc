@@ -546,6 +546,30 @@ namespace {
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
+        // Mobility scaling parameters. 
+        // This structure allows us to independently tune the value of mobility for 
+        // teammates based on who currently has greater board presence.
+        // Values are represented as integer percentages (100 = 1.0x, 125 = 1.25x).
+        constexpr int StrongerTeammateWeight = 125;
+        constexpr int WeakerTeammateWeight   = 125;
+
+        Color partner = (col == RED) ? YELLOW : (col == YELLOW) ? RED : (col == BLUE) ? GREEN : BLUE;
+        Value p_mobMg = mg_value(mobility[partner]);
+        Value p_mobEg = eg_value(mobility[partner]);
+
+        // Apply scaling to middle game and end game mobility scores.
+        // The comparison separates the teammates by relative strength, serving as a 
+        // framework for future asymmetric tuning.
+        if (mobMg >= p_mobMg)
+            mobMg = (mobMg * StrongerTeammateWeight) / 100;
+        else
+            mobMg = (mobMg * WeakerTeammateWeight) / 100;
+
+        if (mobEg >= p_mobEg)
+            mobEg = (mobEg * StrongerTeammateWeight) / 100;
+        else
+            mobEg = (mobEg * WeakerTeammateWeight) / 100;
+
         Value safeMg = mg_value(kingSafety[col]);
         Value safeEg = eg_value(kingSafety[col]);
 
