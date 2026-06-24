@@ -48,8 +48,7 @@ namespace {
 
   // MobilityBonus[PieceType-2][attacked] contains bonuses for middle and end game,
   // indexed by piece type and number of attacked squares in the mobility area.
-  // Padded up to the limits of 8x8 chess. We safely cap the max limit for the 16x16 board.
-  constexpr Score MobilityBonus[4][32] = {
+  constexpr Score MobilityBonus[4][46] = {
     { S(-62,-81), S(-53,-56), S(-12,-30), S( -4,-14), S(  3,  8), S( 13, 15), // Knights
       S( 22, 23), S( 28, 27), S( 33, 33) },
     { S(-48,-59), S(-20,-23), S( 16, -3), S( 26, 13), S( 38, 24), S( 51, 42), // Bishops
@@ -62,7 +61,10 @@ namespace {
       S( 28, 61), S( 41, 73), S( 43, 79), S( 48, 92), S( 56, 94), S( 60,104),
       S( 60,113), S( 66,120), S( 67,123), S( 70,126), S( 71,133), S( 73,136),
       S( 79,140), S( 88,143), S( 88,148), S( 99,166), S(102,170), S(102,175),
-      S(106,184), S(109,191), S(113,206), S(116,212) }
+      S(106,184), S(109,191), S(113,206), S(116,212), S(119,218), S(122,224),
+      S(125,229), S(128,234), S(131,239), S(133,244), S(135,248), S(137,252),
+      S(139,256), S(141,260), S(143,263), S(145,266), S(146,269), S(147,272),
+      S(148,275), S(149,278), S(150,280), S(151,282) }
   };
 
   // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file 
@@ -102,7 +104,7 @@ namespace {
 
   inline Score mobility_bonus(PieceType pt, int mob) {
       // Cap the mobility to the maximum limit of the bonus table
-      const int max_idx[] = {8, 13, 14, 27};
+      const int max_idx[] = {8, 13, 14, 45};
       return MobilityBonus[pt - KNIGHT][std::min(mob, max_idx[pt - KNIGHT])];
   }
 
