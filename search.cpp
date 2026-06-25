@@ -820,7 +820,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     lmrDepth = std::max(lmrDepth, 0);
 
                     // Prune moves with negative SEE
-                    if (!pos.see_ge(move, -25 * lmrDepth * lmrDepth))
+                    if (!pos.see_ge(move, -50 * lmrDepth * lmrDepth))
                         continue;
                 }
             }
