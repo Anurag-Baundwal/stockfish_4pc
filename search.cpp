@@ -774,6 +774,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     if (futilityValue <= alpha)
                         continue;
                 }
+                // Prune captures and checks with badly negative SEE
+                if (!pos.see_ge(move, Value(-194 * depth)))
+                    continue;
             }
             else
             {
