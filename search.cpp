@@ -911,7 +911,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             r += r * 273 / (256 * depth + 260);
 
         // Step 10. Late moves reduction / extension (LMR)
-        if (depth >= 2 && moveCount > 1) {
+        if (depth >= 2 && moveCount > 3 + rootNode) {
             Depth d = std::max(1, std::min(newDepth - r / 1024, newDepth + 2)) + PvNode;
 
             ss->reduction = newDepth - d;
