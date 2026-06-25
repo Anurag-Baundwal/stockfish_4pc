@@ -816,6 +816,12 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                         
                         continue;
                     }
+                    
+                    lmrDepth = std::max(lmrDepth, 0);
+
+                    // Prune moves with negative SEE
+                    if (!pos.see_ge(move, -25 * lmrDepth * lmrDepth))
+                        continue;
                 }
             }
         }
