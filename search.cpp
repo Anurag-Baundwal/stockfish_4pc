@@ -767,7 +767,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
 
                 // Futility pruning for captures
-                if (!givesCheck && lmrDepth < 7 && !partnerInCheck)
+                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck)
                 {
                     int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
 
