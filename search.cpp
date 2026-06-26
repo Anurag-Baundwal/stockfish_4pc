@@ -896,6 +896,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         if (move == ttData.move)
             r -= 2239;
 
+        if (capture) {
+            r -= 1024; // Test 1024 (1 ply), or try 512 (0.5 ply)
+        }
+
         // Calculate statScore safely after the SE sub-search and reductions evaluation
         if (capture) {
             int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
