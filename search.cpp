@@ -766,8 +766,20 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                 int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
 
+                // Determine if the captured piece belongs to enemy1.
+                bool targetsEnemy1 = false;
+                if (move.type_of() == EN_PASSANT) {
+                    // En passant is extremely rare. Rather than calculating the captured 
+                    // pawn's square using 4PC direction offsets, we safely assume true 
+                    // to ensure we never prune a valid attacking en passant.
+                    targetsEnemy1 = true;
+                } else {
+                    targetsEnemy1 = (color_of(pos.piece_on(move.to_sq())) == enemy1);
+                }
+
                 // Futility pruning for captures
-                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck)
+                // Bypass pruning only if enemy1 is in check AND the captured piece belongs to enemy1.
+                if (!givesCheck && lmrDepth < 7 && !(enemy1InCheck && targetsEnemy1))
                 {
                     int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
 
