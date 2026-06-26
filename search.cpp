@@ -766,8 +766,22 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                 int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
 
+                // Determine if the captured piece belongs to enemy1.
+                bool targetsEnemy1 = false;
+                if (move.type_of() == EN_PASSANT) {
+                    // Safe fallback for en passant
+                    targetsEnemy1 = true;
+                } else {
+                    targetsEnemy1 = (color_of(pos.piece_on(move.to_sq())) == enemy1);
+                }
+
+                // Bypass futility pruning if:
+                // 1. enemy1 is in check (capture anyone)
+                // 2. teammate is in check AND we are capturing enemy1's piece
+                bool bypassPruning = enemy1InCheck || (partnerInCheck && targetsEnemy1);
+
                 // Futility pruning for captures
-                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck)
+                if (!givesCheck && lmrDepth < 7 && !bypassPruning)
                 {
                     int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
 
