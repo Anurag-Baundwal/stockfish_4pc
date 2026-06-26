@@ -896,6 +896,21 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         if (move == ttData.move)
             r -= 2239;
 
+        // Reduce reduction for captures when a specific player is in check.
+        if (capture) {
+            // Test 1: Teammate is in check (Defensive idea)
+            if (partnerInCheck) {
+                r -= 1024; // Reduces LMR by ~1 ply
+            }
+            
+            /*
+            // Test 2: Enemy 1 is in check (Attacking idea)
+            if (enemy1InCheck) {
+                r -= 1024; // Reduces LMR by ~1 ply
+            }
+            */
+        }
+
         // Calculate statScore safely after the SE sub-search and reductions evaluation
         if (capture) {
             int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
