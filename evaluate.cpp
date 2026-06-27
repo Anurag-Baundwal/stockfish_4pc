@@ -91,6 +91,11 @@ namespace {
   // Hanging pieces bonus
   constexpr Score Hanging = S(69, 36);
 
+  // Bad Mobility penalties (per exposed square)
+  // Endgame values are kept at 0 to prevent pieces from hiding in corners on empty boards.
+  constexpr Score BishopOrthogonalPenalty = S(2, 0);
+  constexpr Score RookDiagonalPenalty     = S(4, 0);
+
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
   const Bitboard RedZoneBB    = Bitboard(0xFFFFFFFFFFFF0000ULL, 0, 0, 0); // Ranks 1-3
@@ -274,6 +279,12 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(BISHOP, popcount(b & mobilityArea[us]));
+
+            // Bad mobility (Orthogonal exposure)
+            Bitboard bad_b = attacks_bb<ROOK>(s, occ);
+            int bad_mob = popcount(bad_b & mobilityArea[us]);
+            mobility[us] -= BishopOrthogonalPenalty * bad_mob;
+
             update_king_attacks(us, b, BISHOP);
 
             // Accumulate attack maps
@@ -298,7 +309,16 @@ namespace {
             
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
-            mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
+            int good_mob = popcount(b & mobilityArea[us]);
+            mobility[us] += mobility_bonus(ROOK, good_mob);
+
+            // Bad mobility (Diagonal exposure)
+            Bitboard bad_b = attacks_bb<BISHOP>(s, occ);
+            int bad_mob = popcount(bad_b & mobilityArea[us]);
+            // Reduce penalty if the rook has good orthogonal mobility
+            int net_bad_mob = std::max(0, bad_mob - good_mob / 2);
+            mobility[us] -= RookDiagonalPenalty * net_bad_mob;
+
             update_king_attacks(us, b, ROOK);
 
             // Accumulate attack maps
