@@ -506,6 +506,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     Depth extension, newDepth;
     Value bestValue, value, eval;
     bool  givesCheck, capture, improving, ttCapture, opponentWorsening;
+    bool  mateThreat = false;
     int   priorReduction;
     Piece movedPiece;
 
@@ -692,6 +693,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             // Do not return unproven mate scores; clamp to beta
             return nullValue >= VALUE_MATE_IN_MAX_PLY ? beta : nullValue;
         }
+
+        if (nullValue <= VALUE_MATED_IN_MAX_PLY) {
+            mateThreat = true;
+        }
     }
 
     improving |= ss->staticEval >= beta;
@@ -736,10 +741,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
 
-        extension = 0;
+        extension  = 0;
         capture    = pos.capture_stage(move);
         movedPiece = pos.moved_piece(move);
         givesCheck = pos.gives_check(move);
+
+        if (mateThreat && extension == 0)
+            extension = 1;
 
         // Calculate new depth for this move
         newDepth = depth - 1;
