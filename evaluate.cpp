@@ -6,6 +6,7 @@
 #include "evaluate.h"
 #include "position.h"
 #include "types.h"
+#include "tune.h"
 
 #include <algorithm>
 #include <cassert>
@@ -74,10 +75,13 @@ namespace {
   // Mobility scaling parameters
   // Allows independently tuning the value of mobility for teammates based on who 
   // currently has greater board presence. Values are percentages (100 = 1.0x).
-  constexpr int StrongerTeammateWeightMg = 100;
-  constexpr int StrongerTeammateWeightEg = 100;
-  constexpr int WeakerTeammateWeightMg   = 100;
-  constexpr int WeakerTeammateWeightEg   = 100;
+  int StrongerTeammateWeightMg = 100;
+  int StrongerTeammateWeightEg = 100;
+  int WeakerTeammateWeightMg   = 100;
+  int WeakerTeammateWeightEg   = 100;
+
+  TUNE(StrongerTeammateWeightMg, StrongerTeammateWeightEg, 
+       WeakerTeammateWeightMg, WeakerTeammateWeightEg);
 
 #define S(mg, eg) make_score(mg, eg)
 
