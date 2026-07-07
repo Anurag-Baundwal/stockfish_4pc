@@ -824,43 +824,37 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
 
         // Step 8.75. Singular extension search.
-        // (Commented out for now since it doesn't add elo)
-        /*
-        if (!rootNode && move == ttData.move && !excludedMove && depth >= 6 + ss->ttPv
-            && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
-            && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
+        if (!rootNode 
+            && move == ttData.move 
+            && !excludedMove 
+            && depth >= 6 + ss->ttPv
+            && is_valid(ttData.value) 
+            && !is_decisive(ttData.value) 
+            && (ttData.bound & BOUND_LOWER)
+            && ttData.depth >= depth - 3 
+            && !is_shuffling(move, ss, pos))
         {
-            Value singularBeta  = ttData.value - (60 + 66 * (ss->ttPv && !PvNode)) * depth / 55;
-            Depth singularDepth = newDepth / 2;
+            // Calculate a threshold (singularBeta) below the TT value.
+            // If all other moves fail to reach this threshold, the ttMove is singular.
+            Value singularMargin = (60 + 66 * (ss->ttPv && !PvNode)) * depth / 55;
+            Value singularBeta   = ttData.value - singularMargin;
+            Depth singularDepth  = newDepth / 2;
 
             ss->excludedMove = move;
             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
             ss->excludedMove = Move::none();
 
+            // If the sub-search failed low, no other move is as good as the TT move.
+            // We grant an extension of 1 ply.
             if (value < singularBeta)
             {
-                int corrValAdj   = std::abs(correctionValue) / 210590;
-                int doubleMargin = -4 + 212 * PvNode - 182 * !ttCapture - corrValAdj
-                                 - 906 * ttMoveHistory / 116517 - (ss->ply > rootDepth) * 44;
-                int tripleMargin = 73 + 320 * PvNode - 218 * !ttCapture + 92 * ss->ttPv - corrValAdj
-                                 - (ss->ply > rootDepth) * 45;
-
-                extension =
-                  1 + (value < singularBeta - doubleMargin) + (value < singularBeta - tripleMargin);
-
-                depth++;
+                extension = 1;
+                
+                // We increment depth here to make futility pruning and LMR thresholds 
+                // slightly stricter for the remaining (non-singular) moves at this node.
+                depth++; 
             }
-            else if (value >= beta && !is_decisive(value))
-            {
-                ttMoveHistory << std::max(-424 - 107 * depth, -3375);
-                return value;
-            }
-            else if (ttData.value >= beta)
-                extension = -2;  // Tuned for HCE (was -3)
-            else if (cutNode)
-                extension = -1;  // Tuned for HCE (was -2)
-        } 
-        */
+        }
 
         // Capture state variables before making the move so we can score properly afterwards
         PieceType capturedType = PAWN;
