@@ -44,7 +44,40 @@ using namespace Trace;
 
 namespace {
 
-  #define S(mg, eg) make_score(mg, eg)
+  // Game phase limits
+  constexpr int MidgameLimit = 20367;
+  constexpr int EndgameLimit =  3818;
+
+  // KingAttackWeights contains evaluation weights for attackers by piece type
+  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 104, 27, 37, 9 };
+
+  // Penalties for enemy's safe checks
+  constexpr int QueenSafeCheck  =  386;
+  constexpr int RookSafeCheck   =  716;
+  constexpr int BishopSafeCheck =  728;
+  constexpr int KnightSafeCheck = 1112;
+
+  // King Danger Tuning Parameters
+  constexpr int DangerDivisor             = 2464;
+  constexpr int DangerMaxPenalty          = 1636;
+  constexpr int DangerThreshold           =   88;
+  constexpr int KingAttackCountWeight     =   96;
+  constexpr int MultiColorAttackPenalty   =  147;
+  constexpr int NoPawnShieldPenalty       =  103;
+  constexpr int NoQueenSafetyReduction    =  671;
+  constexpr int SafetyEgDivisor           =   17;
+  constexpr int UndefendedKingRingPenalty =   47;
+  constexpr int UnsafeCheckPenalty        =  246;
+  constexpr int WeakKingRingPenalty       =   74;
+  constexpr int WeakPawnShieldPenalty     =   46;
+
+  // Mobility scaling parameters
+  // Allows independently tuning the value of mobility for teammates based on who 
+  // currently has greater board presence. Values are percentages (100 = 1.0x).
+  constexpr int StrongerTeammateWeight = 125;
+  constexpr int WeakerTeammateWeight   = 125;
+
+#define S(mg, eg) make_score(mg, eg)
 
   // MobilityBonus[PieceType-2][attacked] contains bonuses for middle and end game,
   // indexed by piece type and number of attacked squares in the mobility area.
@@ -58,15 +91,6 @@ namespace {
   // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file
   // (no pawn of our color) or an open file (no pawns at all).
   constexpr Score RookOnFile[] = { S(38, 5), S(80, 42) };
-
-  // KingAttackWeights contains evaluation weights for attackers by piece type
-  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 104, 27, 37, 9 };
-
-  // King Protector penalty
-  constexpr Score KingProtector = S(10, 6);
-
-  // Penalty for a King being in check
-  constexpr Score KingInCheckPenalty = S(434, 41);
 
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
@@ -84,37 +108,18 @@ namespace {
     { S(121, 59), S(216, 109) }
   };
 
-  // Hanging pieces bonus
-  constexpr Score Hanging = S(98, 31);
+  // Assorted bonuses and penalties
+  constexpr Score Hanging            = S( 98, 31);
+  constexpr Score KingInCheckPenalty = S(434, 41);
+  constexpr Score KingProtector      = S( 10,  6);
 
-  // King Danger Tuning Parameters
-  constexpr int KingAttackCountWeight = 96;
-  constexpr int MultiColorAttackPenalty = 147;
-  constexpr int WeakKingRingPenalty = 74;
-  constexpr int UndefendedKingRingPenalty = 47;
-  constexpr int RookCheckPenalty = 716;
-  constexpr int QueenCheckPenalty = 386;
-  constexpr int BishopCheckPenalty = 728;
-  constexpr int KnightCheckPenalty = 1112;
-  constexpr int UnsafeCheckPenalty = 246;
-  constexpr int NoPawnShieldPenalty = 103;
-  constexpr int WeakPawnShieldPenalty = 46;
-  constexpr int NoQueenSafetyReduction = 671;
-  constexpr int DangerThreshold = 88;
-  constexpr int DangerDivisor = 2464;
-  constexpr int DangerMaxPenalty = 1636;
-  constexpr int SafetyEgDivisor = 17;
-  
-  constexpr int MidgameLimit = 20367;
-  constexpr int EndgameLimit = 3818;
+#undef S
 
   inline Score mobility_bonus(PieceType pt, int mob) {
       // Cap the mobility to the maximum limit of the bonus table
       const int max_idx[] = {8, 13, 14, 27};
       return MobilityBonus[pt - KNIGHT][std::min(mob, max_idx[pt - KNIGHT])];
   }
-
-  #undef S
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
@@ -474,7 +479,7 @@ namespace {
         // Rook checks
         Bitboard rookChecks = b1 & safe & enemyRookAttacks;
         if (rookChecks) {
-            danger += RookCheckPenalty;
+            danger += RookSafeCheck;
         } else {
             unsafeChecks |= b1 & enemyRookAttacks;
         }
@@ -484,13 +489,13 @@ namespace {
                              & ~attackedByQueens[us] & ~attackedByQueens[partner] 
                              & ~rookChecks;
         if (queenChecks) {
-            danger += QueenCheckPenalty;
+            danger += QueenSafeCheck;
         }
 
         // Bishop checks
         Bitboard bishopChecks = b2 & safe & enemyBishopAttacks & ~queenChecks;
         if (bishopChecks) {
-            danger += BishopCheckPenalty;
+            danger += BishopSafeCheck;
         } else {
             unsafeChecks |= b2 & enemyBishopAttacks;
         }
@@ -498,7 +503,7 @@ namespace {
         // Knight checks
         Bitboard knightChecks = PseudoAttacks[KNIGHT][ksq] & enemyKnightAttacks;
         if (knightChecks & safe) {
-            danger += KnightCheckPenalty;
+            danger += KnightSafeCheck;
         } else {
             unsafeChecks |= knightChecks;
         }
@@ -564,13 +569,6 @@ namespace {
 
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
-
-        // Mobility scaling parameters. 
-        // This structure allows us to independently tune the value of mobility for 
-        // teammates based on who currently has greater board presence.
-        // Values are represented as integer percentages (100 = 1.0x, 125 = 1.25x).
-        constexpr int StrongerTeammateWeight = 125;
-        constexpr int WeakerTeammateWeight   = 125;
 
         Color partner = (col == RED) ? YELLOW : (col == YELLOW) ? RED : (col == BLUE) ? GREEN : BLUE;
         Value p_mobMg = mg_value(mobility[partner]);
