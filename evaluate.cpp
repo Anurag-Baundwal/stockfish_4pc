@@ -74,8 +74,10 @@ namespace {
   // Mobility scaling parameters
   // Allows independently tuning the value of mobility for teammates based on who 
   // currently has greater board presence. Values are percentages (100 = 1.0x).
-  constexpr int StrongerTeammateWeight = 125;
-  constexpr int WeakerTeammateWeight   = 125;
+  constexpr int StrongerTeammateWeightMg = 125;
+  constexpr int StrongerTeammateWeightEg = 125;
+  constexpr int WeakerTeammateWeightMg   = 125;
+  constexpr int WeakerTeammateWeightEg   = 125;
 
 #define S(mg, eg) make_score(mg, eg)
 
@@ -578,14 +580,14 @@ namespace {
         // The comparison separates the teammates by relative strength, serving as a 
         // framework for future asymmetric tuning.
         if (mobMg >= p_mobMg)
-            mobMg = (mobMg * StrongerTeammateWeight) / 100;
+            mobMg = (mobMg * StrongerTeammateWeightMg) / 100;
         else
-            mobMg = (mobMg * WeakerTeammateWeight) / 100;
+            mobMg = (mobMg * WeakerTeammateWeightMg) / 100;
 
         if (mobEg >= p_mobEg)
-            mobEg = (mobEg * StrongerTeammateWeight) / 100;
+            mobEg = (mobEg * StrongerTeammateWeightEg) / 100;
         else
-            mobEg = (mobEg * WeakerTeammateWeight) / 100;
+            mobEg = (mobEg * WeakerTeammateWeightEg) / 100;
 
         Value safeMg = mg_value(kingSafety[col]);
         Value safeEg = eg_value(kingSafety[col]);
