@@ -44,52 +44,84 @@ using namespace Trace;
 
 namespace {
 
-  #define S(mg, eg) make_score(mg, eg)
+  // Game phase limits
+  constexpr int MidgameLimit = 20367;
+  constexpr int EndgameLimit =  3818;
+
+  // KingAttackWeights contains evaluation weights for attackers by piece type
+  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 104, 27, 37, 9 };
+
+  // Penalties for enemy's safe checks
+  constexpr int QueenSafeCheck  =  386;
+  constexpr int RookSafeCheck   =  716;
+  constexpr int BishopSafeCheck =  728;
+  constexpr int KnightSafeCheck = 1112;
+
+  // King Danger Tuning Parameters
+  constexpr int DangerDivisor             = 2464;
+  constexpr int DangerMaxPenalty          = 1636;
+  constexpr int DangerThreshold           =   88;
+  constexpr int KingAttackCountWeight     =   96;
+  constexpr int MultiColorAttackPenalty   =  147;
+  constexpr int NoPawnShieldPenalty       =  103;
+  constexpr int NoQueenSafetyReduction    =  671;
+  constexpr int SafetyEgDivisor           =   17;
+  constexpr int UndefendedKingRingPenalty =   47;
+  constexpr int UnsafeCheckPenalty        =  246;
+  constexpr int WeakKingRingPenalty       =   74;
+  constexpr int WeakPawnShieldPenalty     =   46;
+
+  // Mobility scaling parameters
+  // Allows independently tuning the value of mobility for teammates based on who 
+  // currently has greater board presence. Values are percentages (100 = 1.0x).
+  constexpr int StrongerTeammateWeightMg = 100;
+  constexpr int StrongerTeammateWeightEg = 100;
+  constexpr int WeakerTeammateWeightMg   = 100;
+  constexpr int WeakerTeammateWeightEg   = 100;
+
+#define S(mg, eg) make_score(mg, eg)
 
   // MobilityBonus[PieceType-2][attacked] contains bonuses for middle and end game,
   // indexed by piece type and number of attacked squares in the mobility area.
-  // Padded up to the limits of 8x8 chess. We safely cap the max limit for the 16x16 board.
   constexpr Score MobilityBonus[4][32] = {
-    { S(-62,-81), S(-53,-56), S(-12,-30), S( -4,-14), S(  3,  8), S( 13, 15), // Knights
-      S( 22, 23), S( 28, 27), S( 33, 33) },
-    { S(-48,-59), S(-20,-23), S( 16, -3), S( 26, 13), S( 38, 24), S( 51, 42), // Bishops
-      S( 55, 54), S( 63, 57), S( 63, 65), S( 68, 73), S( 81, 78), S( 81, 86),
-      S( 91, 88), S( 98, 97) },
-    { S(-58,-76), S(-27,-18), S(-15, 28), S(-10, 55), S( -5, 69), S( -2, 82), // Rooks
-      S(  9,112), S( 16,118), S( 30,132), S( 29,142), S( 32,155), S( 38,165),
-      S( 46,166), S( 48,169), S( 58,171) },
-    { S(-39,-36), S(-21,-15), S(  3,  8), S(  3, 18), S( 14, 34), S( 22, 54), // Queens
-      S( 28, 61), S( 41, 73), S( 43, 79), S( 48, 92), S( 56, 94), S( 60,104),
-      S( 60,113), S( 66,120), S( 67,123), S( 70,126), S( 71,133), S( 73,136),
-      S( 79,140), S( 88,143), S( 88,148), S( 99,166), S(102,170), S(102,175),
-      S(106,184), S(109,191), S(113,206), S(116,212) }
+    { S( -53, -76), S( -35, -42), S( -14, -30), S(  -4,  -9), S(   2,   5), S(  11,  12), S(  19,  18), S(  20,  28), S(  28,  45) },
+    { S( -49, -66), S( -16, -27), S(  10,  -3), S(  20,   9), S(  44,  25), S(  65,  39), S(  64,  61), S(  61,  62), S(  67,  69), S(  85,  85), S(  82,  69), S(  79,  80), S(  69,  74), S(  82,  92) },
+    { S( -54, -73), S( -17, -20), S( -20,  27), S( -12,  53), S(  -4,  61), S(  -2,  90), S(   9, 109), S(  21, 110), S(  35, 126), S(  28, 124), S(  29, 155), S(  31, 151), S(  44, 167), S(  48, 163), S(  63, 217) },
+    { S( -32, -32), S( -19, -20), S(   3,   9), S(   3,  19), S(  11,  26), S(  20,  55), S(  35,  58), S(  43,  59), S(  39,  68), S(  40,  94), S(  41,  79), S(  59, 112), S(  53,  95), S(  83, 126), S(  77, 112), S(  71, 143), S(  89, 133), S(  72, 130), S(  81, 144), S(  98, 177), S(  82, 155), S( 124, 166), S( 123, 186), S(  95, 156), S( 122, 182), S( 103, 190), S(  88, 227), S( 129, 208) },
   };
 
-  // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file 
+  // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file
   // (no pawn of our color) or an open file (no pawns at all).
-  constexpr Score RookOnFile[] = { S(32, 6), S(71, 38) };
-
-  // KingAttackWeights contains evaluation weights for attackers by piece type
-  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 81, 52, 44, 10 };
-
-  // King Protector penalty
-  constexpr Score KingProtector = S(7, 8);
-
-  // Penalty for a King being in check
-  constexpr Score KingInCheckPenalty = S(250, 40);
+  constexpr Score RookOnFile[] = { S(38, 5), S(80, 42) };
 
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
   constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
-    S(0, 0), S(6, 32), S(59, 41), S(79, 56), S(90, 119), S(79, 161), S(0, 0), S(0, 0)
+    S(0, 0), S(6, 34), S(55, 53), S(65, 41), S(94, 95), S(91, 166), S(0, 0), S(0, 0)
   };
 
   constexpr Score ThreatByRook[PIECE_TYPE_NB] = {
-    S(0, 0), S(3, 44), S(38, 71), S(38, 61), S(0, 38), S(51, 38), S(0, 0), S(0, 0)
+    S(0, 0), S(3, 45), S(46, 75), S(48, 62), S(0, 38), S(59, 46), S(0, 0), S(0, 0)
   };
 
-  // Hanging pieces bonus
-  constexpr Score Hanging = S(69, 36);
+  constexpr Score PawnThreat[3][2] = {
+    { S(45, 30), S(59, 53) },
+    { S(70, 42), S(111, 58) },
+    { S(121, 59), S(216, 109) }
+  };
+
+  // Assorted bonuses and penalties
+  constexpr Score Hanging            = S( 98, 31);
+  constexpr Score KingInCheckPenalty = S(434, 41);
+  constexpr Score KingProtector      = S( 10,  6);
+
+#undef S
+
+  inline Score mobility_bonus(PieceType pt, int mob) {
+      // Cap the mobility to the maximum limit of the bonus table
+      const int max_idx[] = {8, 13, 14, 27};
+      return MobilityBonus[pt - KNIGHT][std::min(mob, max_idx[pt - KNIGHT])];
+  }
 
   // 4PC Teammate starting territory masks. Used to ignore pawns at the 
   // far end of the board when calculating Open File bonuses.
@@ -99,14 +131,6 @@ namespace {
   const Bitboard GreenZoneBB  = Bitboard(0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL, 0x7000700070007000ULL);
 
   const Bitboard PartnerDeadZone[COLOR_NB] = { YellowZoneBB, GreenZoneBB, RedZoneBB, BlueZoneBB };
-
-  inline Score mobility_bonus(PieceType pt, int mob) {
-      // Cap the mobility to the maximum limit of the bonus table
-      const int max_idx[] = {8, 13, 14, 27};
-      return MobilityBonus[pt - KNIGHT][std::min(mob, max_idx[pt - KNIGHT])];
-  }
-
-  #undef S
 
   // Helper to shift a bitboard backward relative to the color's orientation
   inline Bitboard shift_down(Color c, const Bitboard& b) {
@@ -373,9 +397,9 @@ namespace {
             Square s = pop_lsb(threatenedByPawn);
             PieceType pt = type_of(pos.piece_on(s));
             bool isWeak = weak.test(s);
-            if (pt == KNIGHT || pt == BISHOP) threats[us] += isWeak ? make_score(64, 48) : make_score(48, 32);
-            else if (pt == ROOK)              threats[us] += isWeak ? make_score(96, 64) : make_score(72, 48);
-            else if (pt == QUEEN)             threats[us] += isWeak ? make_score(160, 110) : make_score(120, 80);
+            if (pt == KNIGHT || pt == BISHOP) threats[us] += PawnThreat[0][isWeak];
+            else if (pt == ROOK)              threats[us] += PawnThreat[1][isWeak];
+            else if (pt == QUEEN)             threats[us] += PawnThreat[2][isWeak];
         }
 
         // 2. Threats by our minor pieces (Knights/Bishops) on weak enemies and defended non-pawns
@@ -413,11 +437,12 @@ namespace {
 
         bool opponent_has_queen = pos.count<QUEEN>(e1) > 0 || pos.count<QUEEN>(e2) > 0;
 
-        int danger = kingAttackersCount[us] * kingAttackWeight[us] + 69 * kingAttacksCount[us];
+        int danger = kingAttackersCount[us] * kingAttackWeight[us] 
+                   + KingAttackCountWeight * kingAttacksCount[us];
 
         // 1. Multiple Attacking Colors Penalty
         if (attackedByColor[us][e1] && attackedByColor[us][e2]) {
-            danger += 150; // Extra flat penalty if coordinated by both enemies
+            danger += MultiColorAttackPenalty; // Extra flat penalty if coordinated by both enemies
         }
 
         // 2. Weak and Undefended Squares in King Ring
@@ -433,7 +458,8 @@ namespace {
         // Undefended: Attacked by enemies, but completely undefended by our team
         Bitboard undefended = kingRing[us] & attackedByEnemies & ~defendedByTeam;
 
-        danger += 80 * popcount(weak) + 100 * popcount(undefended);
+        danger += WeakKingRingPenalty * popcount(weak) 
+                + UndefendedKingRingPenalty * popcount(undefended);
 
         // 3. Slider Ray Threats (Safe/Unsafe Checks Evaluation)
         Bitboard unsafeChecks = Bitboard::zero();
@@ -455,7 +481,7 @@ namespace {
         // Rook checks
         Bitboard rookChecks = b1 & safe & enemyRookAttacks;
         if (rookChecks) {
-            danger += 1080;
+            danger += RookSafeCheck;
         } else {
             unsafeChecks |= b1 & enemyRookAttacks;
         }
@@ -465,13 +491,13 @@ namespace {
                              & ~attackedByQueens[us] & ~attackedByQueens[partner] 
                              & ~rookChecks;
         if (queenChecks) {
-            danger += 780;
+            danger += QueenSafeCheck;
         }
 
         // Bishop checks
         Bitboard bishopChecks = b2 & safe & enemyBishopAttacks & ~queenChecks;
         if (bishopChecks) {
-            danger += 635;
+            danger += BishopSafeCheck;
         } else {
             unsafeChecks |= b2 & enemyBishopAttacks;
         }
@@ -479,12 +505,12 @@ namespace {
         // Knight checks
         Bitboard knightChecks = PseudoAttacks[KNIGHT][ksq] & enemyKnightAttacks;
         if (knightChecks & safe) {
-            danger += 790;
+            danger += KnightSafeCheck;
         } else {
             unsafeChecks |= knightChecks;
         }
 
-        danger += 148 * popcount(unsafeChecks);
+        danger += UnsafeCheckPenalty * popcount(unsafeChecks);
 
         danger += mg_value(mobility[e1] + mobility[e2] - mobility[us] - mobility[partner]);
 
@@ -502,19 +528,19 @@ namespace {
                          + has_friendly_pawn(ksq + (Up + Right));
 
         if (opponent_has_queen) {
-            if (shield_count == 0)      danger += 120; // Complete lack of pawn shelter
-            else if (shield_count == 1) danger += 40;  // Weak pawn shelter
+            if (shield_count == 0)      danger += NoPawnShieldPenalty; // Complete lack of pawn shelter
+            else if (shield_count == 1) danger += WeakPawnShieldPenalty;  // Weak pawn shelter
         }
 
         // Scale down danger dynamically if no enemy queen is present on the board
-        danger -= 873 * !opponent_has_queen;
+        danger -= NoQueenSafetyReduction * !opponent_has_queen;
 
-        if (danger > 100) {
-            int penalty = danger * danger / 4096;
-            penalty = std::min(penalty, 1000); // Cap extreme bounds
+        if (danger > DangerThreshold) {
+            int penalty = danger * danger / std::max(1, DangerDivisor);
+            penalty = std::min(penalty, DangerMaxPenalty); // Cap extreme bounds
 
             // Taper the safety penalty as the game state approaches an endgame
-            kingSafety[us] = make_score(-penalty, -penalty / 16);
+            kingSafety[us] = make_score(-penalty, -penalty / std::max(1, SafetyEgDivisor));
         }
 
         // Apply a penalty if the king is currently in check
@@ -546,13 +572,6 @@ namespace {
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
-        // Mobility scaling parameters. 
-        // This structure allows us to independently tune the value of mobility for 
-        // teammates based on who currently has greater board presence.
-        // Values are represented as integer percentages (100 = 1.0x, 125 = 1.25x).
-        constexpr int StrongerTeammateWeight = 125;
-        constexpr int WeakerTeammateWeight   = 125;
-
         Color partner = (col == RED) ? YELLOW : (col == YELLOW) ? RED : (col == BLUE) ? GREEN : BLUE;
         Value p_mobMg = mg_value(mobility[partner]);
         Value p_mobEg = eg_value(mobility[partner]);
@@ -561,14 +580,14 @@ namespace {
         // The comparison separates the teammates by relative strength, serving as a 
         // framework for future asymmetric tuning.
         if (mobMg >= p_mobMg)
-            mobMg = (mobMg * StrongerTeammateWeight) / 100;
+            mobMg = (mobMg * StrongerTeammateWeightMg) / 100;
         else
-            mobMg = (mobMg * WeakerTeammateWeight) / 100;
+            mobMg = (mobMg * WeakerTeammateWeightMg) / 100;
 
         if (mobEg >= p_mobEg)
-            mobEg = (mobEg * StrongerTeammateWeight) / 100;
+            mobEg = (mobEg * StrongerTeammateWeightEg) / 100;
         else
-            mobEg = (mobEg * WeakerTeammateWeight) / 100;
+            mobEg = (mobEg * WeakerTeammateWeightEg) / 100;
 
         Value safeMg = mg_value(kingSafety[col]);
         Value safeEg = eg_value(kingSafety[col]);
@@ -602,12 +621,10 @@ namespace {
     // Map total non-pawn material into [0, 128] phase range.
     // 4PC: Limits are scaled by 2 to account for the additional players.
     const Value totalNonPawnMat = pos.non_pawn_material();
-    constexpr Value MidgameLimit = Value(30516); // 15258 * 2
-    constexpr Value EndgameLimit = Value(7830);  // 3915 * 2
 
     int phase = totalNonPawnMat >= MidgameLimit ? 128
               : totalNonPawnMat <= EndgameLimit ? 0
-              : ((totalNonPawnMat - EndgameLimit) * 128) / (MidgameLimit - EndgameLimit);
+              : ((totalNonPawnMat - EndgameLimit) * 128) / std::max(1, MidgameLimit - EndgameLimit);
 
     Value totalMg = teamMg - enemyMg;
     Value totalEg = teamEg - enemyEg;
