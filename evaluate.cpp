@@ -44,6 +44,11 @@ using namespace Trace;
 
 namespace {
 
+  // Register the material values for tuning, and pass the sync function
+  TUNE(PawnValueMg, PawnValueEg, KnightValueMg, KnightValueEg,
+       BishopValueMg, BishopValueEg, RookValueMg, RookValueEg,
+       QueenValueMg, QueenValueEg, update_piece_values);
+
   // Game phase limits
   constexpr int MidgameLimit = 20367;
   constexpr int EndgameLimit =  3818;
