@@ -169,11 +169,11 @@ constexpr bool is_loss(Value value) {
 constexpr bool is_decisive(Value value) { return is_win(value) || is_loss(value); }
 
 // HCE Material Values
-constexpr Value PawnValueMg   = 128,   PawnValueEg   = 213;
-constexpr Value KnightValueMg = 781,   KnightValueEg = 854;
-constexpr Value BishopValueMg = 825,   BishopValueEg = 915;
-constexpr Value RookValueMg   = 1276,  RookValueEg   = 1380;
-constexpr Value QueenValueMg  = 2538,  QueenValueEg  = 2682;
+constexpr Value PawnValueMg   = 127,   PawnValueEg   = 219;
+constexpr Value KnightValueMg = 569,   KnightValueEg = 679;
+constexpr Value BishopValueMg = 751,   BishopValueEg = 908;
+constexpr Value RookValueMg   = 822,   RookValueEg   = 1418;
+constexpr Value QueenValueMg  = 2361,  QueenValueEg  = 2721;
 
 // Score enum enforces type safety when dealing with MiddleGame/EndGame pairs packed into an int
 enum Score : int { SCORE_ZERO };
