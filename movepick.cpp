@@ -188,7 +188,7 @@ top:
         if (select([&]() {
                 // Filter out bad captures using Static Exchange Evaluation (SEE). 
                 // We keep bad captures for the BAD_CAPTURE stage.
-                if (pos.see_ge(*cur, 0))
+                if (pos.see_ge(*cur, -cur->value / 18))
                     return true;
 
                 std::swap(*endBadCaptures++, *cur);
