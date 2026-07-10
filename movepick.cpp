@@ -162,6 +162,7 @@ Move MovePicker::select(Pred filter) {
 // picking the move with the highest score from a list of generated moves.
 Move MovePicker::next_move() {
 
+    constexpr int goodQuietThreshold = -14000;
 top:
     switch (stage)
     {
@@ -213,8 +214,7 @@ top:
         [[fallthrough]];
 
     case GOOD_QUIET :
-        // Emit quiets scoring > 0 (typically Promotions)
-        if (!skipQuiets && select([&]() { return cur->value > 0; }))
+        if (!skipQuiets && select([&]() { return cur->value > goodQuietThreshold; }))
             return *(cur - 1);
 
         // Prepare the pointers to loop over the bad captures
@@ -237,7 +237,7 @@ top:
 
     case BAD_QUIET :
         if (!skipQuiets)
-            return select([&]() { return cur->value <= 0; });
+            return select([&]() { return cur->value <= goodQuietThreshold; });
 
         return Move::none();
 
