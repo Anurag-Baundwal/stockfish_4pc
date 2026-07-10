@@ -204,7 +204,6 @@ top:
         {
             MoveList<QUIETS> ml(pos);
 
-            cur    = endCaptures;
             endCur = endGenerated = score<QUIETS>(ml);
 
             partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
