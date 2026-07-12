@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -17,13 +18,59 @@
 
 namespace Stockfish {
 
+namespace {
+
+#if defined(__APPLE__)
+
+constexpr size_t SearchThreadStackSize = 8 * 1024 * 1024;
+
+pthread_t start_search_thread(Thread* thread) {
+    pthread_attr_t attributes;
+    int            error = pthread_attr_init(&attributes);
+
+    if (error)
+        throw std::system_error(error, std::generic_category(), "pthread_attr_init");
+
+    error = pthread_attr_setstacksize(&attributes, SearchThreadStackSize);
+    if (error)
+    {
+        pthread_attr_destroy(&attributes);
+        throw std::system_error(error, std::generic_category(), "pthread_attr_setstacksize");
+    }
+
+    pthread_t handle;
+    error = pthread_create(
+      &handle, &attributes,
+      [](void* context) -> void* {
+          static_cast<Thread*>(context)->idle_loop();
+          return nullptr;
+      },
+      thread);
+
+    const int destroyError = pthread_attr_destroy(&attributes);
+    if (error)
+        throw std::system_error(error, std::generic_category(), "pthread_create");
+    assert(destroyError == 0);
+    (void) destroyError;
+
+    return handle;
+}
+
+#endif
+
+}  // namespace
+
 // Constructor launches the thread and waits until it goes to sleep
 // in idle_loop(). Note that 'searching' and 'exit' should be already set.
 Thread::Thread(Search::SharedState&                    sharedState,
                std::unique_ptr<Search::ISearchManager> sm,
                size_t                                  n) :
     idx(n),
+#if defined(__APPLE__)
+    nativeThread(start_search_thread(this)) {
+#else
     stdThread(&Thread::idle_loop, this) {
+#endif
 
     wait_for_search_finished();
 
@@ -45,7 +92,13 @@ Thread::~Thread() {
 
     exit = true;
     start_searching();
+#if defined(__APPLE__)
+    const int error = pthread_join(nativeThread, nullptr);
+    assert(error == 0);
+    (void) error;
+#else
     stdThread.join();
+#endif
 }
 
 // Wakes up the thread that will start the search
