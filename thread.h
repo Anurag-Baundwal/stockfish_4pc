@@ -13,7 +13,11 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#if defined(__APPLE__)
+#include <pthread.h>
+#else
 #include <thread>
+#endif
 #include <vector>
 
 #include "position.h"
@@ -46,8 +50,12 @@ class Thread {
     std::mutex              mutex;
     std::condition_variable cv;
     size_t                  idx;
-    bool                    exit = false, searching = true;  // Set before starting std::thread
+    bool                    exit = false, searching = true;  // Set before starting the native thread
+#if defined(__APPLE__)
+    pthread_t               nativeThread;
+#else
     std::thread             stdThread;
+#endif
 };
 
 
