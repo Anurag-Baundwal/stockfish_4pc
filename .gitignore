@@ -18,6 +18,10 @@ __pycache__/
 # Local assets
 assets/
 
+# Local developer scripts
+/bench.py
+/export_csv.sh
+
 # Ignore all text and markdown files by default (notes, logs, prompts, etc.)
 *.txt
 *.md

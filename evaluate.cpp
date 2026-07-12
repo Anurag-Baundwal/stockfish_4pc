@@ -143,6 +143,41 @@ namespace {
       }
   }
 
+  struct PawnAttackMaps {
+      Bitboard attacked;
+      Bitboard attackedTwice;
+  };
+
+  // Compute both pawn attack directions once. Their intersection is exactly
+  // the set of squares attacked by two same-color pawns.
+  inline PawnAttackMaps pawn_attack_maps(Color c, const Bitboard& pawns) {
+      Bitboard left  = Bitboard::zero();
+      Bitboard right = Bitboard::zero();
+
+      switch (c) {
+          case RED:
+              left  = shift<NORTH_WEST>(pawns);
+              right = shift<NORTH_EAST>(pawns);
+              break;
+          case BLUE:
+              left  = shift<NORTH_EAST>(pawns);
+              right = shift<SOUTH_EAST>(pawns);
+              break;
+          case YELLOW:
+              left  = shift<SOUTH_EAST>(pawns);
+              right = shift<SOUTH_WEST>(pawns);
+              break;
+          case GREEN:
+              left  = shift<SOUTH_WEST>(pawns);
+              right = shift<NORTH_WEST>(pawns);
+              break;
+          default:
+              break;
+      }
+
+      return {(left | right) & LegalSquaresBB, (left & right) & LegalSquaresBB};
+  }
+
   // Evaluation class computes and stores attacks tables and other working data
   template<Tracing T>
   class Evaluation {
@@ -152,8 +187,11 @@ namespace {
     explicit Evaluation(const Position& p) : pos(p) {
         // Initialize occupancy and pawn attacks
         occ = pos.pieces();
-        for (int c = 0; c < COLOR_NB; ++c)
-            pawnAttacks[c] = pos.attacks_by<PAWN>(Color(c));
+        for (int c = 0; c < COLOR_NB; ++c) {
+            const PawnAttackMaps maps = pawn_attack_maps(Color(c), pos.pieces(Color(c), PAWN));
+            pawnAttacks[c]  = maps.attacked;
+            pawnAttacks2[c] = maps.attackedTwice;
+        }
     }
     Evaluation& operator=(const Evaluation&) = delete;
     
@@ -163,6 +201,7 @@ namespace {
     const Position& pos;
     Bitboard occ;
     Bitboard pawnAttacks[COLOR_NB];
+    Bitboard pawnAttacks2[COLOR_NB];
   };
 
   // Evaluation::value() is the main function of the class. It computes the various
@@ -198,9 +237,14 @@ namespace {
         
         Bitboard enemyPawnAttacks = pawnAttacks[e1] | pawnAttacks[e2];
 
-        // Initialize attack maps with pawn attacks
-        attackedBy[us] = pawnAttacks[us];
-        attackedBy2[us] = Bitboard::zero();
+        const Square ksq = pos.count<KING>(us) == 1 ? pos.square<KING>(us) : SQ_NONE;
+        const Bitboard kingAttacks = ksq != SQ_NONE ? PseudoAttacks[KING][ksq]
+                                                    : Bitboard::zero();
+
+        // Seed the aggregate maps with pawns and kings. A square starts in the
+        // double-attack map if two pawns attack it or if both a pawn and king do.
+        attackedBy[us]  = pawnAttacks[us] | kingAttacks;
+        attackedBy2[us] = pawnAttacks2[us] | (pawnAttacks[us] & kingAttacks);
         attackedByRooks[us] = Bitboard::zero();
         attackedByBishops[us] = Bitboard::zero();
         attackedByKnights[us] = Bitboard::zero();
@@ -214,9 +258,8 @@ namespace {
                              | pos.blockers_for_king(us) | enemyPawnAttacks);
 
         // Define the virtual King Ring (the king square plus adjacent squares)
-        if (pos.count<KING>(us) == 1) {
-            Square ksq = pos.square<KING>(us);
-            kingRing[us] = PseudoAttacks[KING][ksq] | square_bb(ksq);
+        if (ksq != SQ_NONE) {
+            kingRing[us] = kingAttacks | square_bb(ksq);
 
             // Register initial pawn attackers to the King Ring
             if (kingRing[us] & enemyPawnAttacks) {
