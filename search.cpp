@@ -26,6 +26,7 @@
 #include "thread.h"
 #include "timeman.h"
 #include "tt.h"
+#include "tune.h"
 #include "types.h"
 #include "uci.h"
 #include "ucioption.h"
@@ -35,6 +36,236 @@ namespace Stockfish {
 using namespace Search;
 
 namespace {
+
+// =========================================================================
+// TUNABLE SEARCH PARAMETERS
+// =========================================================================
+
+// correction_value
+int CVPawn = 12153;
+int CVMinor = 8620;
+int CVNonPawn = 12355;
+int CVCont = 7982;
+TUNE(CVPawn, CVMinor, CVNonPawn, CVCont);
+
+// update_correction_history
+int UCHMinorWeight = 153;
+int UCHNonPawnWeight = 187;
+int UCHContWeight2 = 126;
+int UCHContWeight4 = 63;
+TUNE(UCHMinorWeight, UCHNonPawnWeight, UCHContWeight2, UCHContWeight4);
+
+// Ageing main history
+int MainHistoryAgeMult = 820; // used as * MainHistoryAgeMult / 1024
+TUNE(MainHistoryAgeMult);
+
+// Base array initialization
+int ClearCaptHist = -678;
+int ClearContCorrHist = 6;
+int ClearContHist = -523;
+int ReductionsBase = 2763;
+TUNE(ClearCaptHist, ClearContHist, ReductionsBase);
+
+// Aspiration window
+int AspDeltaBase = 15;
+int AspDeltaDiv = 3000;
+TUNE(AspDeltaBase, AspDeltaDiv);
+
+// Time management
+int TM_FallingBase = 1244;
+int TM_FallingAvgSc = 2318;
+int TM_FallingIterSc = 950;
+int TM_FallingMin = 581;
+int TM_FallingMax = 1655;
+int TM_StableK = 476;
+int TM_StableCenter = 11565;
+int TM_TimeRedBase = 640;
+int TM_TimeRedMult = 930;
+int TM_TimeRedDivBase = 953;
+int TM_RedPrevBase = 1500;
+int TM_RedDivMult = 2255;
+int TM_InstabBase = 1088;
+int TM_InstabMult = 2315;
+int TM_EffortThresh = 86000;
+int TM_EffortHigh = 740;
+int TM_EffortLow = 960;
+int TM_CapMult = 5044; // represents 504.4 by dividing by 10
+TUNE(TM_FallingBase, TM_FallingAvgSc, TM_FallingIterSc, TM_FallingMin, TM_FallingMax, TM_StableK, TM_StableCenter, TM_TimeRedBase, TM_TimeRedMult, TM_TimeRedDivBase, TM_RedPrevBase, TM_RedDivMult, TM_InstabBase, TM_InstabMult, TM_EffortThresh, TM_EffortHigh, TM_EffortLow, TM_CapMult);
+
+// Hindsight eval threshold
+int HindsightEvalThresh = 195;
+TUNE(HindsightEvalThresh);
+
+// Early quiet move TT cutoff stats update
+int TTQuietDepthMult = 119;
+int TTQuietDepthOffset = 74;
+int TTQuietDepthMax = 855;
+int TTQuietDepthBoardMult = 2048; // instead of * 2
+int TTQuietContHistMalus = 2014;
+int TTQuietContHistBoardMult = 2048; // instead of * 2
+TUNE(TTQuietDepthMult, TTQuietDepthOffset, TTQuietDepthMax, TTQuietContHistMalus);
+
+// GHI workaround
+int GhiRule50Thresh = 96;
+int GhiDepthThresh = 7;
+TUNE(GhiRule50Thresh);
+
+// Futility pruning margin (Reverse Futility)
+int RFPDepthLimit = 6;
+int RFPMarginBase = 217;
+TUNE(RFPMarginBase);
+
+// Null move pruning
+int NMPDepthThresh = 2;
+int NMPBase = 3;
+int NMPDiv = 4;
+
+// Capture futility
+int CaptFutilityDepthLimit = 7;
+int CaptFutilityKingBonus = 100;
+int CaptFutilityMarginBase = 218;
+int CaptFutilityMarginMult = 223;
+int CaptFutilityHistMult = 131;
+TUNE(CaptFutilityKingBonus, CaptFutilityMarginBase, CaptFutilityMarginMult, CaptFutilityHistMult);
+
+// Quiet futility move count threshold
+int LMPBase = 3;
+int LMPImprBase = 2;
+
+// Quiet futility pruning evaluation
+int QuietFutilityHistWeight = 71;
+int QuietFutilityHistDiv = 2995;
+int QuietFutilityMarginBase = 42;
+int QuietFutilityMarginMult = 120;
+int QuietFutilityDepthLimit = 13;
+TUNE(QuietFutilityHistWeight, QuietFutilityHistDiv, QuietFutilityMarginBase, QuietFutilityMarginMult);
+
+// Late Moves Reduction (LMR) Adjustments
+int LmrDepthThresh = 2;
+int LmrTTPvConst = 2819;
+int LmrTTPvNode = 973;
+int LmrTTPvValAlpha = 905;
+int LmrTTPvDepthBase = 935;
+int LmrTTPvDepthCut = 959;
+int LmrConst = 691;
+int LmrMoveCount = 40;
+int LmrCutNodeConst = 3611;
+int LmrCutNodeNoTT = 985;
+int LmrTTCapture = 1054;
+int LmrCutoffCnt1 = 251;
+int LmrCutoffCnt2 = 1124;
+int LmrCutoffCntAll = 1042;
+int LmrTTMovePenalty = 2239;
+TUNE(LmrTTPvConst, LmrTTPvNode, LmrTTPvValAlpha, LmrTTPvDepthBase, LmrTTPvDepthCut, LmrConst, LmrMoveCount, LmrCutNodeConst, LmrCutNodeNoTT, LmrTTCapture, LmrCutoffCnt1, LmrCutoffCnt2, LmrCutoffCntAll, LmrTTMovePenalty);
+
+// LMR Stat score
+int StatScoreCapMult = 863;
+int LmrStatScoreMainHistMult = 2048; // Replaces 2 * mainHistory... (2048 / 1024 = 2)
+int LmrStatScoreMult = 428;
+int LmrAllNodeMult = 273;
+int LmrAllNodeDivMult = 256;
+int LmrAllNodeDivBase = 260;
+TUNE(StatScoreCapMult, LmrStatScoreMult, LmrAllNodeMult, LmrAllNodeDivMult, LmrAllNodeDivBase);
+
+// LMR deeper search success
+int LmrDeeperBase = 48;
+int LmrShallowerBase = 9;
+int LmrPostContHist = 1426;
+int LmrPostContHistBoardMult = 2048; // instead of * 2
+TUNE(LmrDeeperBase, LmrShallowerBase, LmrPostContHist);
+
+// Skip LMR full search parameters
+int SkipLmrNoTT = 1057;
+int SkipLmrThresh1 = 4628;
+int SkipLmrThresh2 = 5772;
+TUNE(SkipLmrNoTT, SkipLmrThresh1, SkipLmrThresh2);
+
+// TTMove history
+int TTMoveHistGood = 805;
+int TTMoveHistBad = 787;
+TUNE(TTMoveHistGood, TTMoveHistBad);
+
+// Prior quiet countermove bonus
+int PriorQuietBonusBase = -232;
+int PriorQuietBonusStatDiv = 108;
+int PriorQuietBonusDepth = 59;
+int PriorQuietBonusDepthMax = 454;
+int PriorQuietBonusMoveCount = 169;
+int PriorQuietBonusMoveCountThresh = 8;
+int PriorQuietBonusNoCheck1 = 145;
+int PriorQuietBonusNoCheck1Eval = 110;
+int PriorQuietBonusNoCheck2 = 154;
+int PriorQuietBonusNoCheck2Eval = 73;
+int PriorQuietBonusScaleDepth = 135;
+int PriorQuietBonusScaleOffset = 80;
+int PriorQuietBonusScaleMax = 1400;
+int PriorQuietBonusBoardMult = 2048; // instead of * 2
+int PriorQuietBonusContHistMult = 221;
+int PriorQuietBonusMainHistMult = 235;
+TUNE(PriorQuietBonusBase, PriorQuietBonusStatDiv, PriorQuietBonusDepth, PriorQuietBonusDepthMax, PriorQuietBonusMoveCount, PriorQuietBonusNoCheck1, PriorQuietBonusNoCheck1Eval, PriorQuietBonusNoCheck2, PriorQuietBonusNoCheck2Eval, PriorQuietBonusScaleDepth, PriorQuietBonusScaleOffset, PriorQuietBonusScaleMax, PriorQuietBonusContHistMult, PriorQuietBonusMainHistMult);
+
+// Prior capture countermove bonus
+int PriorCaptBonus = 1018;
+int PriorCaptBonusBoardMult = 2048; // instead of * 2
+TUNE(PriorCaptBonus);
+
+// Non-capture bestmove eval correction
+int BestMoveCorrBest = 12;
+int BestMoveCorrNotBest = 17;
+int BestMoveCorrBonusScale = 1069;
+TUNE(BestMoveCorrBest, BestMoveCorrNotBest, BestMoveCorrBonusScale);
+
+// Qsearch
+int QS_FutilityBase = 328;
+int QS_SeeThresh = 73;
+int QS_FutilityMoveCount = 2;
+TUNE(QS_FutilityBase, QS_SeeThresh);
+
+// Reductions formulas
+int ReductionsDelta = 585;
+int ReductionsImpr = 206;
+int ReductionsConst = 1133;
+TUNE(ReductionsDelta, ReductionsImpr, ReductionsConst);
+
+// Continuation histories
+int ContHistWeight0 = 1071;
+int ContHistWeight1 = 753;
+int ContHistWeight2 = 329;
+int ContHistWeight3 = 539;
+int ContHistWeight4 = 124;
+int ContHistWeight5 = 434;
+int ContHistBonusMult = 73;
+TUNE(ContHistWeight0, ContHistWeight1, ContHistWeight2, ContHistWeight3, ContHistWeight4, ContHistWeight5, ContHistBonusMult);
+
+int CMHCMult0 = 96;
+int CMHCMult1 = 100;
+int CMHCMult2 = 100;
+int CMHCMult3 = 100;
+int CMHCMult4 = 115;
+int CMHCMult5 = 118;
+int CMHCMult6 = 129;
+TUNE(CMHCMult0, CMHCMult1, CMHCMult2, CMHCMult3, CMHCMult4, CMHCMult5, CMHCMult6);
+
+// update_all_stats histories
+int HistBonusDepthMult = 128;
+int HistBonusOffset = 77;
+int HistBonusMax = 1529;
+int HistBonusBoardMult = 2048; // instead of * 2
+
+int HistMalusDepthMult = 882;
+int HistMalusOffset = 204;
+int HistMalusMax = 2122;
+int HistMalusBoardMult = 2048; // instead of * 2
+
+int HistMalusBase = 1113;
+int HistMalusDecay = 977;
+int HistBonusCaptScale = 1286;
+int HistMalusPrevScale = 616;
+int HistMalusCaptScale = 1559;
+int HistBonusQuietContScale = 894;
+TUNE(HistBonusDepthMult, HistBonusOffset, HistBonusMax, HistMalusDepthMult, HistMalusOffset, HistMalusMax, HistMalusBase, HistMalusDecay, HistBonusCaptScale, HistMalusPrevScale, HistMalusCaptScale, HistBonusQuietContScale);
+
+// =========================================================================
 
 constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 
@@ -57,7 +288,7 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
                     + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                   : 8;
 
-    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv;
+    return CVPawn * pcv + CVMinor * micv + CVNonPawn * npcv + CVCont * cntcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -73,13 +304,12 @@ void update_correction_history(const Position& pos,
     const Move  m  = (ss - 1)->currentMove;
     const Color us = pos.side_to_move();
 
-    constexpr int nonPawnWeight = 187;
     auto&         shared        = workerThread.sharedHistory;
 
     shared.pawn_correction_entry(pos)[us].pawn << bonus;
-    shared.minor_piece_correction_entry(pos)[us].minor << bonus * 153 / 128; 
+    shared.minor_piece_correction_entry(pos)[us].minor << bonus * UCHMinorWeight / 128; 
     for (int c = 0; c < COLOR_NB; ++c) {
-        shared.nonpawn_correction_entry(Color(c), pos)[us].nonPawn[c] << bonus * nonPawnWeight / 128;
+        shared.nonpawn_correction_entry(Color(c), pos)[us].nonPawn[c] << bonus * UCHNonPawnWeight / 128;
     }
 
     if (m.is_ok())
@@ -87,8 +317,8 @@ void update_correction_history(const Position& pos,
         const Square to = m.to_sq();
         const Piece  pc = pos.piece_on(to);
         const int    dp = dense_piece(pc);
-        (*(ss - 2)->continuationCorrectionHistory)[dp][to] << bonus * 126 / 128;
-        (*(ss - 4)->continuationCorrectionHistory)[dp][to] << bonus * 63 / 128;
+        (*(ss - 2)->continuationCorrectionHistory)[dp][to] << bonus * UCHContWeight2 / 128;
+        (*(ss - 4)->continuationCorrectionHistory)[dp][to] << bonus * UCHContWeight4 / 128;
     }
 }
 
@@ -122,7 +352,7 @@ Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager>
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(0);
-    captureHistory.fill(-678);
+    captureHistory.fill(ClearCaptHist);
 
     ttMoveHistory = 0;
 
@@ -132,16 +362,16 @@ void Search::Worker::clear() {
 
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
-            h.fill(6);
+            h.fill(ClearContCorrHist);
 
     for (bool inCheck : {false, true})
         for (int c : {0, 1})
             for (auto& to : continuationHistory[inCheck][c])
                 for (auto& h : to)
-                    h.fill(-523);
+                    h.fill(ClearContHist);
 
     for (size_t i = 1; i < reductions.size(); ++i)
-        reductions[i] = int(2763 / 128.0 * std::log(i));
+        reductions[i] = int(ReductionsBase / 128.0 * std::log(i));
 }
 
 // Called when the program receives the UCI 'go' command.
@@ -245,7 +475,7 @@ bool Search::Worker::iterative_deepening() {
     // Age the main history
     for (int c = 0; c < COLOR_NB; ++c)
         for (int i = 0; i < MOVE_HISTORY_SIZE; i++)
-            mainHistory[Color(c)][i] = mainHistory[Color(c)][i] * 820 / 1024;
+            mainHistory[Color(c)][i] = mainHistory[Color(c)][i] * MainHistoryAgeMult / 1024;
 
     // Iterative deepening loop until requested to stop or the target depth is reached
     while (++rootDepth < MAX_PLY && !threads.stop && !(limits.depth && mainThread && rootDepth > limits.depth)) {
@@ -273,8 +503,7 @@ bool Search::Worker::iterative_deepening() {
             selDepth = 0;
 
             // Reset aspiration window starting size
-            // Tuned for 4PC: Base delta 15, divisor 3000 (scaled for PawnValueMg = 128)
-            int delta = 15 + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / 3000;
+            int delta = AspDeltaBase + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / AspDeltaDiv;
             Value avg = rootMoves[pvIdx].averageScore;
             alpha     = std::max(avg - delta, -VALUE_INFINITE);
             beta      = std::min(avg + delta, VALUE_INFINITE);
@@ -398,29 +627,29 @@ bool Search::Worker::iterative_deepening() {
         {
             uint64_t nodesEffort = rootMoves[0].effort * 100000 / std::max(uint64_t(1), uint64_t(nodes));
 
-            double fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
-                                  + 0.95 * (mainThread->iterValue[iterIdx] - bestValue))
+            double fallingEval = (TM_FallingBase / 100.0 + (TM_FallingAvgSc / 1000.0) * (mainThread->bestPreviousAverageScore - bestValue)
+                                  + (TM_FallingIterSc / 1000.0) * (mainThread->iterValue[iterIdx] - bestValue))
                                / 100.0;
-            fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+            fallingEval = std::clamp(fallingEval, TM_FallingMin / 1000.0, TM_FallingMax / 1000.0);
 
             // If the bestMove is stable over several iterations, reduce time accordingly
-            double k      = 0.476;
-            double center = lastBestMoveDepth + 11.565;
+            double k      = TM_StableK / 1000.0;
+            double center = lastBestMoveDepth + TM_StableCenter / 1000.0;
 
-            timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
+            timeReduction = TM_TimeRedBase / 1000.0 + (TM_TimeRedMult / 1000.0) / (TM_TimeRedDivBase / 1000.0 + std::exp(-k * (completedDepth - center)));
 
-            double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
+            double reduction = (TM_RedPrevBase / 1000.0 + mainThread->previousTimeReduction) / ((TM_RedDivMult / 1000.0) * timeReduction);
 
-            double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+            double bestMoveInstability = TM_InstabBase / 1000.0 + (TM_InstabMult / 1000.0) * totBestMoveChanges / threads.size();
 
-            double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+            double highBestMoveEffort = nodesEffort > (uint64_t)TM_EffortThresh ? TM_EffortHigh / 1000.0 : TM_EffortLow / 1000.0;
 
             double totalTime = mainThread->tm.optimum() * fallingEval * reduction
                              * bestMoveInstability * highBestMoveEffort;
 
             // Cap used time in case of a single legal move for a better viewer experience
             if (rootMoves.size() == 1)
-                totalTime = std::min(504.4, totalTime);
+                totalTime = std::min(TM_CapMult / 10.0, totalTime);
 
             auto elapsedTime = elapsed();
 
@@ -604,7 +833,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     // Hindsight adjustment of reductions based on static evaluation difference.
     if (priorReduction >= 3 && !opponentWorsening)
         depth++;
-    if (priorReduction >= 2 && depth >= 2 && ss->staticEval + (ss - 1)->staticEval > 195)
+    if (priorReduction >= 2 && depth >= 2 && ss->staticEval + (ss - 1)->staticEval > HindsightEvalThresh)
         depth--;
 
     // At non-PV nodes we check for an early TT cutoff
@@ -616,18 +845,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If ttMove is quiet, update move sorting heuristics on TT hit
         if (ttData.move && ttData.value >= beta) {
             if (!ttCapture)
-                update_quiet_histories(pos, ss, *this, ttData.move, std::min(119 * depth - 74, 855) * 2);
+                update_quiet_histories(pos, ss, *this, ttData.move, std::min(TTQuietDepthMult * depth - TTQuietDepthOffset, TTQuietDepthMax) * TTQuietDepthBoardMult / 1024);
 
             // Extra penalty for early quiet moves of the previous ply
             if (prevSq != SQ_NONE && (ss - 1)->moveCount < 4 && !priorCapture)
-                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2014 * 2);
+                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -TTQuietContHistMalus * TTQuietContHistBoardMult / 1024);
         }
 
         // Partial workaround for the graph history interaction problem
         // For high rule50 counts don't produce transposition table cutoffs.
-        if (pos.rule50_count() < 96)
+        if (pos.rule50_count() < GhiRule50Thresh)
         {
-            if (depth >= 7 && ttData.move && pos.pseudo_legal(ttData.move) && pos.legal(ttData.move)
+            if (depth >= GhiDepthThresh && ttData.move && pos.pseudo_legal(ttData.move) && pos.legal(ttData.move)
                 && !is_decisive(ttData.value))
             {
                 pos.do_move(ttData.move, st);
@@ -655,8 +884,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !partnerInCheck
         && !ss->ttPv
         && !excludedMove
-        && depth < 6
-        && eval - Value(217 * (depth - improving)) >= beta
+        && depth < RFPDepthLimit
+        && eval - Value(RFPMarginBase * (depth - improving)) >= beta
         && eval < VALUE_KNOWN_WIN)
     {
         return eval;
@@ -674,12 +903,12 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && pos.non_pawn_material(us) > VALUE_ZERO
         && beta > -VALUE_KNOWN_WIN
         && beta < VALUE_KNOWN_WIN
-        && depth >= 2)
+        && depth >= NMPDepthThresh)
     {
         ss->currentMove = Move::null();
         
         // Null move dynamic reduction based on depth and evaluation margin.
-        Depth R = 3 + depth / 4;
+        Depth R = NMPBase + depth / NMPDiv;
         
         do_null_move(pos, st, ss);
 
@@ -767,12 +996,12 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
 
                 // Futility pruning for captures
-                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck)
+                if (!givesCheck && lmrDepth < CaptFutilityDepthLimit && !enemy1InCheck)
                 {
-                    int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
+                    int capVal = (capturedType == KING) ? int(QueenValueMg) + CaptFutilityKingBonus : int(PieceValue[make_piece(RED, capturedType)]);
 
-                    Value futilityValue = ss->staticEval + 218 + 223 * lmrDepth
-                                        + capVal + 131 * captHist / 1024;
+                    Value futilityValue = ss->staticEval + CaptFutilityMarginBase + CaptFutilityMarginMult * lmrDepth
+                                        + capVal + CaptFutilityHistMult * captHist / 1024;
 
                     if (futilityValue <= alpha)
                         continue;
@@ -780,7 +1009,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             }
             else
             {
-                int lmpThreshold = (3 + depth * depth) / (2 - improving);
+                int lmpThreshold = (LMPBase + depth * depth) / (LMPImprBase - improving);
                 
                 // Skip quiet moves if movecount exceeds our threshold
                 if (moveCount > lmpThreshold) {
@@ -793,11 +1022,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                                 + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
 
-                    history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
+                    history += QuietFutilityHistWeight * mainHistory[us][move.raw() & 0xFFFF] / 32;
 
-                    lmrDepth += history / 2995;
+                    lmrDepth += history / QuietFutilityHistDiv;
 
-                    Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
+                    Value futilityValue = ss->staticEval + QuietFutilityMarginBase + QuietFutilityMarginMult * lmrDepth;
                     
                     // Extra safety margins based on bestMove absence and failing high eval
                     // (Commented out for now since it's unclear whether this adds elo)
@@ -807,7 +1036,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     */
 
                     // Futility pruning: parent node
-                    if (lmrDepth < 13 && futilityValue <= alpha) {
+                    if (lmrDepth < QuietFutilityDepthLimit && futilityValue <= alpha) {
                         
                         // Artificially raise the node's bestValue to the futilityValue
                         // (Commented out for now since it's unclear whether this adds elo)
@@ -878,43 +1107,43 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         // Decrease/increase reduction for various factors
         if (ss->ttPv)
-            r -= 2819 + PvNode * 973 + (ttData.value > alpha) * 905
-               + (ttData.depth >= depth) * (935 + cutNode * 959);
+            r -= LmrTTPvConst + PvNode * LmrTTPvNode + (ttData.value > alpha) * LmrTTPvValAlpha
+               + (ttData.depth >= depth) * (LmrTTPvDepthBase + cutNode * LmrTTPvDepthCut);
 
-        r += 691;
-        r -= moveCount * 40;
+        r += LmrConst;
+        r -= moveCount * LmrMoveCount;
 
         if (cutNode)
-            r += 3611 + 985 * !ttData.move;
+            r += LmrCutNodeConst + LmrCutNodeNoTT * !ttData.move;
 
         if (ttCapture)
-            r += 1054;
+            r += LmrTTCapture;
 
         if ((ss + 1)->cutoffCnt > 1)
-            r += 251 + 1124 * ((ss + 1)->cutoffCnt > 2) + 1042 * allNode;
+            r += LmrCutoffCnt1 + LmrCutoffCnt2 * ((ss + 1)->cutoffCnt > 2) + LmrCutoffCntAll * allNode;
 
         if (move == ttData.move)
-            r -= 2239;
+            r -= LmrTTMovePenalty;
 
         // Calculate statScore safely after the SE sub-search and reductions evaluation
         if (capture) {
             int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
             
-            ss->statScore = 863 * capVal / 128
+            ss->statScore = StatScoreCapMult * capVal / 128
                           + captureHistory[movedPiece][move.to_sq()][capturedType];
         } else {
-            ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
+            ss->statScore = LmrStatScoreMainHistMult * mainHistory[us][move.raw() & 0xFFFF] / 1024
                           + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                           + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
         }
 
-        r -= ss->statScore * 428 / 4096;
+        r -= ss->statScore * LmrStatScoreMult / 4096;
 
         if (allNode)
-            r += r * 273 / (256 * depth + 260);
+            r += r * LmrAllNodeMult / (LmrAllNodeDivMult * depth + LmrAllNodeDivBase);
 
         // Step 10. Late moves reduction / extension (LMR)
-        if (depth >= 2 && moveCount > 1 && !givesCheck) {
+        if (depth >= LmrDepthThresh && moveCount > 1 && !givesCheck) {
             Depth d = std::max(1, std::min(newDepth - r / 1024, newDepth + 2)) + PvNode;
 
             ss->reduction = newDepth - d;
@@ -923,8 +1152,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
             // Do a full-depth search when reduced LMR search fails high
             if (value > alpha) {
-                const bool doDeeperSearch    = d < newDepth && value > bestValue + 48;
-                const bool doShallowerSearch = value < bestValue + 9;
+                const bool doDeeperSearch    = d < newDepth && value > bestValue + LmrDeeperBase;
+                const bool doShallowerSearch = value < bestValue + LmrShallowerBase;
 
                 newDepth += doDeeperSearch - doShallowerSearch;
 
@@ -932,15 +1161,15 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
 
                 // Post LMR continuation history updates
-                update_continuation_histories(ss, movedPiece, move.to_sq(), 1426 * 2);
+                update_continuation_histories(ss, movedPiece, move.to_sq(), LmrPostContHist * LmrPostContHistBoardMult / 1024);
             }
         } 
         // Step 11. Full-depth search when LMR is skipped
         else if (!PvNode || moveCount > 1) {
-            if (!ttData.move) r += 1057;
+            if (!ttData.move) r += SkipLmrNoTT;
 
             value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha,
-                                   newDepth - (r > 4628) - (r > 5772 && newDepth > 2), !cutNode);
+                                   newDepth - (r > SkipLmrThresh1) - (r > SkipLmrThresh2 && newDepth > 2), !cutNode);
         }
 
         // For PV nodes only, do a full PV search on the first move or after a fail high
@@ -1036,29 +1265,29 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched, depth, ttData.move);
         
         if (!PvNode)
-            ttMoveHistory << (bestMove == ttData.move ? 805 : -787);
+            ttMoveHistory << (bestMove == ttData.move ? TTMoveHistGood : -TTMoveHistBad);
     } else if (!priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior quiet countermove that caused the fail low
-        int bonusScale = -232;
-        bonusScale -= (ss - 1)->statScore / 108;
-        bonusScale += std::min(59 * depth, 454);
-        bonusScale += 169 * ((ss - 1)->moveCount > 8);
-        bonusScale += 145 * (!ss->inCheck && bestValue <= ss->staticEval - 110);
-        bonusScale += 154 * (!(ss - 1)->inCheck && bestValue <= -(ss - 1)->staticEval - 73);
+        int bonusScale = PriorQuietBonusBase;
+        bonusScale -= (ss - 1)->statScore / PriorQuietBonusStatDiv;
+        bonusScale += std::min(PriorQuietBonusDepth * depth, PriorQuietBonusDepthMax);
+        bonusScale += PriorQuietBonusMoveCount * ((ss - 1)->moveCount > PriorQuietBonusMoveCountThresh);
+        bonusScale += PriorQuietBonusNoCheck1 * (!ss->inCheck && bestValue <= ss->staticEval - PriorQuietBonusNoCheck1Eval);
+        bonusScale += PriorQuietBonusNoCheck2 * (!(ss - 1)->inCheck && bestValue <= -(ss - 1)->staticEval - PriorQuietBonusNoCheck2Eval);
 
         bonusScale = std::max(bonusScale, 0);
-        const int scaledBonus = std::min(135 * depth - 80, 1400) * bonusScale * 2;
+        const int scaledBonus = std::min(PriorQuietBonusScaleDepth * depth - PriorQuietBonusScaleOffset, PriorQuietBonusScaleMax) * bonusScale * PriorQuietBonusBoardMult / 1024;
 
-        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 221 / 16384);
+        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * PriorQuietBonusContHistMult / 16384);
 
         Color prevPlayer = pos.side_to_move();
         --prevPlayer; // Get the player who made the previous move
-        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * 235 / 32768;
+        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * PriorQuietBonusMainHistMult / 32768;
     } else if (priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior capture countermove that caused the fail low
         PieceType capturedType = type_of(pos.captured_piece());
         if (((ss - 1)->currentMove).type_of() == EN_PASSANT) capturedType = PAWN;
-        captureHistory[pos.piece_on(prevSq)][prevSq][capturedType] << 1018 * 2;
+        captureHistory[pos.piece_on(prevSq)][prevSq][capturedType] << PriorCaptBonus * PriorCaptBonusBoardMult / 1024;
     }
 
     // If no good move is found and the previous position was ttPv, 
@@ -1081,9 +1310,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && (bestValue > ss->staticEval) == bool(bestMove))
     {
         auto bonus =
-          std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 17) / 128,
+          std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? BestMoveCorrBest : BestMoveCorrNotBest) / 128,
                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
-        update_correction_history(pos, ss, *this, 1069 * bonus / 1024);
+        update_correction_history(pos, ss, *this, BestMoveCorrBonusScale * bonus / 1024);
     }
 
     return bestValue;
@@ -1196,7 +1425,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         if (bestValue > alpha)
             alpha = bestValue;
 
-        futilityBase = ss->staticEval + 328;
+        futilityBase = ss->staticEval + QS_FutilityBase;
     }
 
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
@@ -1226,7 +1455,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 && !is_loss(futilityBase)
                 && !move.is_promotion()
                 && type_of(pos.piece_on(move.to_sq())) != KING) {
-                if (moveCount > 2)
+                if (moveCount > QS_FutilityMoveCount)
                     continue;
 
                 Value futilityValue = futilityBase + PieceValue[pos.piece_on(move.to_sq())];
@@ -1247,7 +1476,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 continue;
 
             // Do not search moves with bad enough SEE values
-            if (!pos.see_ge(move, -73))
+            if (!pos.see_ge(move, -QS_SeeThresh))
                 continue;
         }
 
@@ -1300,7 +1529,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
 int Search::Worker::reduction(bool i, Depth d, int mn, int delta) const {
     int reductionScale = reductions[d] * reductions[mn];
-    return reductionScale - delta * 585 / rootDelta + !i * reductionScale * 206 / 512 + 1133;
+    return reductionScale - delta * ReductionsDelta / rootDelta + !i * reductionScale * ReductionsImpr / 512 + ReductionsConst;
 }
 
 TimePoint Search::Worker::elapsed() const {
@@ -1421,8 +1650,15 @@ void update_pv(Move* pv, Move move, const Move* childPv) {
 }
 
 void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
-    static constexpr std::array<int, 6> conthist_weights = { 1071, 753, 329, 539, 124, 434 };
-    constexpr int CMHCMultipliers[] = {96, 100, 100, 100, 115, 118, 129};
+    const std::array<int, 6> conthist_weights = { 
+        ContHistWeight0, 
+        ContHistWeight1, 
+        ContHistWeight2, 
+        ContHistWeight3, 
+        ContHistWeight4, 
+        ContHistWeight5 
+    };
+    const int CMHCMultipliers[] = {CMHCMult0, CMHCMult1, CMHCMult2, CMHCMult3, CMHCMult4, CMHCMult5, CMHCMult6};
     int positiveCount = 0;
 
     for (int i = 1; i <= 6; ++i) {
@@ -1431,7 +1667,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
             auto& historyEntry = (*(ss - i)->continuationHistory)[dense_piece(pc)][to];
             if (historyEntry > 0) positiveCount++;
             int multiplier = CMHCMultipliers[positiveCount];
-            historyEntry << (bonus * conthist_weights[i-1] * multiplier / 131072) + 73 * (i < 3);
+            historyEntry << (bonus * conthist_weights[i-1] * multiplier / 131072) + ContHistBonusMult * (i < 3);
         }
     }
 }
@@ -1451,20 +1687,20 @@ void update_all_stats(const Position& pos,
     PieceType              capturedPiece;
 
     // Multiply by 2 to account for 4PC's larger board (160 active squares vs 64)
-    int bonus = std::min(128 * depth - 77, 1529) * 2;
+    int bonus = std::min(HistBonusDepthMult * depth - HistBonusOffset, HistBonusMax) * HistBonusBoardMult / 1024;
               // + 353 * (bestMove == ttMove) // commented out for now since it didn't seem to be adding any elo (-1.31 +- 7.51 elo after 8212 games at STC (8+0.08))
               // + (ss - 1)->statScore / 32; // commented out for now for since it dominates the main term and reduces elo. will be re-enabled once the engine searches deep enough that the main term dominates. 
-    int malus = std::min(882 * depth - 204, 2122) * 2;
+    int malus = std::min(HistMalusDepthMult * depth - HistMalusOffset, HistMalusMax) * HistMalusBoardMult / 1024;
 
     if (!pos.capture_stage(bestMove))
     {
         update_quiet_histories(pos, ss, workerThread, bestMove, bonus);
         
         // Decrease stats for all non-best quiet moves
-        int actualMalus = malus * 1113 / 1024;
+        int actualMalus = malus * HistMalusBase / 1024;
         for (Move move : quietsSearched)
         {
-            actualMalus = actualMalus * 977 / 1024;
+            actualMalus = actualMalus * HistMalusDecay / 1024;
             update_quiet_histories(pos, ss, workerThread, move, -actualMalus);
         }
     }
@@ -1473,13 +1709,13 @@ void update_all_stats(const Position& pos,
         // Increase stats for the best move in case it was a capture move
         capturedPiece = type_of(pos.piece_on(bestMove.to_sq()));
         if (bestMove.type_of() == EN_PASSANT) capturedPiece = PAWN;
-        captureHistory[movedPiece][bestMove.to_sq()][capturedPiece] << bonus * 1286 / 1024;
+        captureHistory[movedPiece][bestMove.to_sq()][capturedPiece] << bonus * HistBonusCaptScale / 1024;
     }
 
     bool priorCapture = ((ss - 1)->currentMove).is_ok() && (((ss - 1)->currentMove).type_of() == EN_PASSANT || pos.captured_piece() != NO_PIECE);
 
     if (prevSq != SQ_NONE && ((ss - 1)->moveCount == 1 + (ss - 1)->ttHit) && !priorCapture)
-        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 616 / 1024);
+        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * HistMalusPrevScale / 1024);
 
     // Decrease stats for all non-best capture moves
     for (Move move : capturesSearched)
@@ -1488,7 +1724,7 @@ void update_all_stats(const Position& pos,
         PieceType cPiece = type_of(pos.piece_on(move.to_sq()));
         if (move.type_of() == EN_PASSANT) cPiece = PAWN;
         
-        captureHistory[mPiece][move.to_sq()][cPiece] << -malus * 1559 / 1024;
+        captureHistory[mPiece][move.to_sq()][cPiece] << -malus * HistMalusCaptScale / 1024;
     }
 }
 
@@ -1497,7 +1733,7 @@ void update_quiet_histories(
 
     Color us = pos.side_to_move();
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
-    update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
+    update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * HistBonusQuietContScale / 1024);
 }
 
 } // namespace
