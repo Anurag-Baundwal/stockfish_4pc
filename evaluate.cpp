@@ -114,6 +114,9 @@ namespace {
   constexpr Score Hanging            = S(104, 35);
   constexpr Score KingInCheckPenalty = S(496, 40);
   constexpr Score KingProtector      = S( 12,  7);
+  
+  // Bishop Pair Bonus
+  constexpr Score BishopPair         = S( 50, 50);
 
 #undef S
 
@@ -611,6 +614,12 @@ namespace {
                     + pos.count<ROOK>(col)   * RookValueEg
                     + pos.count<QUEEN>(col)  * QueenValueEg
                     + pos.count<PAWN>(col)   * PawnValueEg;
+
+        // Bishop Pair Bonus
+        if (pos.count<BISHOP>(col) >= 2) {
+            matMg += mg_value(BishopPair);
+            matEg += eg_value(BishopPair);
+        }
 
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
