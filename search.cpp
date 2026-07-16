@@ -662,37 +662,37 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         return eval;
     }
 
-    // Step 7. Null move search
-    // If the opponent is not threatening us and we have enough material,
-    // we can pass the turn to see if the opponent can actually do damage.
-    // If they cannot (the null move search still fails high), we can safely prune.
-    if (!PvNode 
-        && !ss->inCheck 
-        && ss->staticEval >= beta
-        && !excludedMove
-        && (ss - 1)->currentMove != Move::null()
-        && pos.non_pawn_material(us) > VALUE_ZERO
-        && beta > -VALUE_KNOWN_WIN
-        && beta < VALUE_KNOWN_WIN
-        && depth >= 2)
-    {
-        ss->currentMove = Move::null();
+    // // Step 7. Null move search
+    // // If the opponent is not threatening us and we have enough material,
+    // // we can pass the turn to see if the opponent can actually do damage.
+    // // If they cannot (the null move search still fails high), we can safely prune.
+    // if (!PvNode 
+    //     && !ss->inCheck 
+    //     && ss->staticEval >= beta
+    //     && !excludedMove
+    //     && (ss - 1)->currentMove != Move::null()
+    //     && pos.non_pawn_material(us) > VALUE_ZERO
+    //     && beta > -VALUE_KNOWN_WIN
+    //     && beta < VALUE_KNOWN_WIN
+    //     && depth >= 2)
+    // {
+    //     ss->currentMove = Move::null();
         
-        // Null move dynamic reduction based on depth and evaluation margin.
-        Depth R = 3 + depth / 4;
+    //     // Null move dynamic reduction based on depth and evaluation margin.
+    //     Depth R = 3 + depth / 4;
         
-        do_null_move(pos, st, ss);
+    //     do_null_move(pos, st, ss);
 
-        // Perform a zero-window search 
-        Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, !cutNode);
+    //     // Perform a zero-window search 
+    //     Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, !cutNode);
 
-        undo_null_move(pos);
+    //     undo_null_move(pos);
 
-        if (nullValue >= beta) {
-            // Do not return unproven mate scores; clamp to beta
-            return nullValue >= VALUE_MATE_IN_MAX_PLY ? beta : nullValue;
-        }
-    }
+    //     if (nullValue >= beta) {
+    //         // Do not return unproven mate scores; clamp to beta
+    //         return nullValue >= VALUE_MATE_IN_MAX_PLY ? beta : nullValue;
+    //     }
+    // }
 
     improving |= ss->staticEval >= beta;
 
