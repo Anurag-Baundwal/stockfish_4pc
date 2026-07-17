@@ -662,37 +662,49 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         return eval;
     }
 
-    // // Step 7. Null move search
-    // // If the opponent is not threatening us and we have enough material,
-    // // we can pass the turn to see if the opponent can actually do damage.
-    // // If they cannot (the null move search still fails high), we can safely prune.
-    // if (!PvNode 
-    //     && !ss->inCheck 
-    //     && ss->staticEval >= beta
-    //     && !excludedMove
-    //     && (ss - 1)->currentMove != Move::null()
-    //     && pos.non_pawn_material(us) > VALUE_ZERO
-    //     && beta > -VALUE_KNOWN_WIN
-    //     && beta < VALUE_KNOWN_WIN
-    //     && depth >= 2)
-    // {
-    //     ss->currentMove = Move::null();
+    // Step 7. Null move search with verification search
+    if (   cutNode 
+        && !ss->inCheck
+        && !partnerInCheck
+        // && eval >= beta
+        // && eval >= ss->staticEval
+        && ss->staticEval >= beta - 32 * depth + 350 - 30 * improving 
+        && !excludedMove
+        && (ss - 1)->currentMove != Move::null()
+        && pos.non_pawn_material(us) > VALUE_ZERO
+        && ss->ply >= nmpMinPly 
+        && !is_loss(beta))
+    {
+        // Null move dynamic reduction based on depth
+        Depth R = 7 + depth / 3;
         
-    //     // Null move dynamic reduction based on depth and evaluation margin.
-    //     Depth R = 3 + depth / 4;
-        
-    //     do_null_move(pos, st, ss);
+        do_null_move(pos, st, ss);
 
-    //     // Perform a zero-window search 
-    //     Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, !cutNode);
+        // Perform the null move search
+        Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
-    //     undo_null_move(pos);
+        undo_null_move(pos);
 
-    //     if (nullValue >= beta) {
-    //         // Do not return unproven mate scores; clamp to beta
-    //         return nullValue >= VALUE_MATE_IN_MAX_PLY ? beta : nullValue;
-    //     }
-    // }
+        // Do not return unproven mate scores
+        if (nullValue >= beta && !is_win(nullValue))
+        {
+            if (nmpMinPly || depth < 15)
+                return nullValue;
+
+            assert(!nmpMinPly);  // Recursive verification is not allowed
+
+            // Do verification search at high depths, with null move pruning disabled
+            // until ply exceeds nmpMinPly.
+            nmpMinPly = ss->ply + 3 * (depth - R) / 4;
+
+            Value v = search<NonPV>(pos, ss, beta - 1, beta, depth - R, false);
+
+            nmpMinPly = 0;
+
+            if (v >= beta)
+                return nullValue;
+        }
+    }
 
     improving |= ss->staticEval >= beta;
 
