@@ -1014,15 +1014,23 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         if (value > bestValue) {
             bestValue = value;
+            
             if (value > alpha) {
                 bestMove = move;
-                if (PvNode && !rootNode) update_pv(ss->pv, move, (ss + 1)->pv);
                 
-                alpha = value;
+                if (PvNode && !rootNode) // Update pv even in fail-high case
+                    update_pv(ss->pv, move, (ss + 1)->pv);
+                
                 if (value >= beta) {
                     ss->cutoffCnt += (extension < 2) || PvNode;
                     break; // Beta cutoff
                 }
+
+                // Reduce other moves if we have found at least one score improvement
+                if (depth > 2 && depth < 13 && !is_decisive(value))
+                    depth -= 1;
+
+                alpha = value; // Update alpha! Always alpha < beta
             }
         }
 
