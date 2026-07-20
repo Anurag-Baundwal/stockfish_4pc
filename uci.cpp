@@ -140,6 +140,99 @@ std::string UCIEngine::move(Move m) {
     return ss.str();
 }
 
+std::string UCIEngine::move_to_san(Position& pos, Move m) {
+    if (m == Move::none() || m == Move::null()) return "(none)";
+
+    Square from = m.from_sq();
+    Square to   = m.to_sq();
+    Piece  pc   = pos.piece_on(from);
+    PieceType pt = type_of(pc);
+    bool is_capture = pos.capture(m);
+    MoveType mt = m.type_of();
+
+    std::string san;
+
+    if (mt == CASTLING) {
+        Color us = pos.side_to_move();
+        CastlingRights cr_ks = us == RED ? RED_OO : us == BLUE ? BLUE_OO : us == YELLOW ? YELLOW_OO : GREEN_OO;
+        Square ks_rook = pos.castling_rook_square(cr_ks);
+        
+        bool is_ks = false;
+        if (ks_rook != SQ_NONE) {
+            if (us == RED || us == YELLOW) {
+                is_ks = ((file_of(to) > file_of(from)) == (file_of(ks_rook) > file_of(from)));
+            } else {
+                is_ks = ((rank_of(to) > rank_of(from)) == (rank_of(ks_rook) > rank_of(from)));
+            }
+        }
+        san = is_ks ? "O-O" : "O-O-O";
+    } else {
+        if (pt != PAWN) {
+            const char pieceChars[] = {' ', ' ', 'N', 'B', 'R', 'Q', 'K'};
+            san += pieceChars[pt];
+
+            // Disambiguation
+            int file_matches = 0, rank_matches = 0, total_matches = 0;
+            for (const auto& alt_m : MoveList<LEGAL>(pos)) {
+                if (alt_m.to_sq() == to && alt_m.from_sq() != from) {
+                    if (type_of(pos.piece_on(alt_m.from_sq())) == pt) {
+                        total_matches++;
+                        if (file_of(alt_m.from_sq()) == file_of(from)) file_matches++;
+                        if (rank_of(alt_m.from_sq()) == rank_of(from)) rank_matches++;
+                    }
+                }
+            }
+
+            if (total_matches > 0) {
+                if (file_matches == 0) san += char('a' + file_of(from) - 1);
+                else if (rank_matches == 0) san += std::to_string(rank_of(from));
+                else {
+                    san += char('a' + file_of(from) - 1);
+                    san += std::to_string(rank_of(from));
+                }
+            }
+        } else if (is_capture) {
+            // For pawn captures, standard 4PC notation just uses the file (e.g. jxi12)
+            san += char('a' + file_of(from) - 1);
+        }
+
+        if (is_capture) san += "x";
+
+        san += char('a' + file_of(to) - 1);
+        san += std::to_string(rank_of(to));
+
+        if (m.is_promotion()) {
+            san += "=";
+            const char promoChars[] = {' ', ' ', 'N', 'B', 'R', 'Q', 'K'};
+            san += promoChars[m.promotion_type()];
+        }
+    }
+
+    // Apply move temporarily to test if it results in check or checkmate
+    bool gives_check = pos.gives_check(m);
+    StateInfo st;
+    pos.do_move(m, st, gives_check);
+    
+    bool is_mate = false;
+    Value res;
+    
+    // Checkmate detection
+    if (pos.is_immediate_game_end(res, 0) && is_decisive(res)) {
+        is_mate = true;
+    } else if (pos.checkers() && MoveList<LEGAL>(pos).size() == 0) {
+        is_mate = true;
+    } else if (gives_check && MoveList<LEGAL>(pos).size() == 0) {
+        is_mate = true;
+    }
+    
+    pos.undo_move(m);
+
+    if (is_mate) san += "#";
+    else if (gives_check) san += "+";
+
+    return san;
+}
+
 std::string UCIEngine::to_lower(std::string str) {
     std::transform(str.begin(), str.end(), str.begin(), [](unsigned char c) { return std::tolower(c); });
     return str;
@@ -511,6 +604,31 @@ void UCIEngine::loop() {
                 sync_cout << move_str << " see " << see_val << sync_endl;
             }
             sync_cout << "seelistok" << sync_endl;
+        }
+        else if (token == "format_pv")
+        {
+            // Translates a sequence of moves into algebraic notation.
+            // Uses a separate board state so engine history isn't modified.
+            Position tempPos;
+            StateInfo st;
+            tempPos.set(engine.fen(), &st);
+
+            std::string move_str;
+            std::vector<StateInfo> states(MAX_PLY);
+            int ply = 0;
+            std::string out;
+            
+            while (is >> move_str && ply < MAX_PLY) {
+                Move m = to_move(tempPos, move_str);
+                if (m != Move::none()) {
+                    out += move_to_san(tempPos, m) + " ";
+                    tempPos.do_move(m, states[ply++], tempPos.gives_check(m));
+                } else {
+                    break; 
+                }
+            }
+            if (!out.empty()) out.pop_back(); // Remove trailing space
+            sync_cout << "pv_formatted " << out << sync_endl;
         }
         else if (token == "go")
         {
