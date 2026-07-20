@@ -208,41 +208,52 @@ std::string UCIEngine::move_to_san(Position& pos, Move m) {
         }
     }
 
-    bool gives_check = pos.gives_check(m);
+    Color us = pos.side_to_move();
     
-    StateInfo st;
-    pos.do_move(m, st, gives_check);
+    // We clone the board strictly to preserve 'pos' from any side-effects.
+    // We use TWO separate StateInfo objects to completely prevent memory overlap UB during do_move.
+    Position tempPos;
+    StateInfo tempSt1, tempSt2;
+    tempPos.set(pos.fen(), &tempSt1);
+    tempPos.do_move(m, tempSt2);
     
+    bool gives_check = false;
     bool is_mate = false;
-    Value res;
     
-    // 1. Check for immediate King captures (Game Over)
-    if (pos.is_immediate_game_end(res, 0) && is_decisive(res)) {
+    Team enemyTeam = ~team_of(us);
+    Color e1 = (enemyTeam == TEAM_RED_YELLOW) ? RED : BLUE;
+    Color e2 = (enemyTeam == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+    
+    // Direct inspection post-move: check if ANY of our team's pieces attack either enemy King.
+    // This absolutely guarantees we catch every check, bypassing the broken pos.gives_check() cache entirely.
+    if (tempPos.count<KING>(e1) == 1 && tempPos.attackers_to_exist(tempPos.square<KING>(e1), tempPos.pieces(), team_of(us))) {
+        gives_check = true;
+    }
+    if (tempPos.count<KING>(e2) == 1 && tempPos.attackers_to_exist(tempPos.square<KING>(e2), tempPos.pieces(), team_of(us))) {
+        gives_check = true;
+    }
+    
+    Value res;
+    // 1. King Capture = Mate (Game Over)
+    if (tempPos.is_immediate_game_end(res, 0) && is_decisive(res)) {
         is_mate = true;
     } 
-    // 2. 4PC Mate Detection
+    // 2. No Escapes = Mate
     else if (gives_check) {
-        Team enemyTeam = ~team_of(color_of(pc)); // The team that was just attacked
-        Color e1 = (enemyTeam == TEAM_RED_YELLOW) ? RED : BLUE;
-        Color e2 = (enemyTeam == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-        
         auto check_player_mate = [&](Color c) {
-            if (pos.count<KING>(c) == 1 && pos.attackers_to_exist(pos.square<KING>(c), pos.pieces(), ~enemyTeam)) {
+            if (tempPos.count<KING>(c) == 1 && tempPos.attackers_to_exist(tempPos.square<KING>(c), tempPos.pieces(), team_of(us))) {
                 
-                // To accurately count legal evasions for the checked player without 
-                // breaking internal state or encapsulation, we instantiate a dummy position.
-                std::string fen = pos.fen();
-                
+                std::string fen = tempPos.fen();
                 if (c == RED) fen[0] = 'R';
                 else if (c == BLUE) fen[0] = 'B';
                 else if (c == YELLOW) fen[0] = 'Y';
                 else fen[0] = 'G';
 
-                Position tempPos;
-                StateInfo tempSt;
-                tempPos.set(fen, &tempSt);
+                Position mateCheckPos;
+                StateInfo mateCheckSt;
+                mateCheckPos.set(fen, &mateCheckSt);
 
-                return MoveList<LEGAL>(tempPos).size() == 0;
+                return MoveList<LEGAL>(mateCheckPos).size() == 0;
             }
             return false;
         };
@@ -251,8 +262,6 @@ std::string UCIEngine::move_to_san(Position& pos, Move m) {
             is_mate = true;
         }
     }
-    
-    pos.undo_move(m);
 
     if (is_mate) san += "#";
     else if (gives_check) san += "+";
