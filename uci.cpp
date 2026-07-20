@@ -208,21 +208,48 @@ std::string UCIEngine::move_to_san(Position& pos, Move m) {
         }
     }
 
-    // Apply move temporarily to test if it results in check or checkmate
     bool gives_check = pos.gives_check(m);
+    
     StateInfo st;
     pos.do_move(m, st, gives_check);
     
     bool is_mate = false;
     Value res;
     
-    // Checkmate detection
+    // 1. Check for immediate King captures (Game Over)
     if (pos.is_immediate_game_end(res, 0) && is_decisive(res)) {
         is_mate = true;
-    } else if (pos.checkers() && MoveList<LEGAL>(pos).size() == 0) {
-        is_mate = true;
-    } else if (gives_check && MoveList<LEGAL>(pos).size() == 0) {
-        is_mate = true;
+    } 
+    // 2. 4PC Mate Detection
+    else if (gives_check) {
+        Team enemyTeam = ~team_of(color_of(pc)); // The team that was just attacked
+        Color e1 = (enemyTeam == TEAM_RED_YELLOW) ? RED : BLUE;
+        Color e2 = (enemyTeam == TEAM_RED_YELLOW) ? YELLOW : GREEN;
+        
+        auto check_player_mate = [&](Color c) {
+            if (pos.count<KING>(c) == 1 && pos.attackers_to_exist(pos.square<KING>(c), pos.pieces(), ~enemyTeam)) {
+                
+                // To accurately count legal evasions for the checked player without 
+                // breaking internal state or encapsulation, we instantiate a dummy position.
+                std::string fen = pos.fen();
+                
+                if (c == RED) fen[0] = 'R';
+                else if (c == BLUE) fen[0] = 'B';
+                else if (c == YELLOW) fen[0] = 'Y';
+                else fen[0] = 'G';
+
+                Position tempPos;
+                StateInfo tempSt;
+                tempPos.set(fen, &tempSt);
+
+                return MoveList<LEGAL>(tempPos).size() == 0;
+            }
+            return false;
+        };
+
+        if (check_player_mate(e1) || check_player_mate(e2)) {
+            is_mate = true;
+        }
     }
     
     pos.undo_move(m);
