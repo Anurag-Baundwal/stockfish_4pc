@@ -15,6 +15,7 @@
 
 #include "misc.h"
 #include "movegen.h"
+#include "psqt.h"
 #include "tt.h"
 
 namespace Stockfish {
@@ -556,6 +557,14 @@ bool Position::pos_is_ok() const {
             assert(0 && "pos_is_ok: nonPawnMaterial Mismatch");
     }
 
+    Score calculatedPsq = SCORE_ZERO;
+    for (int s = 0; s < SQUARE_NB; ++s) {
+        Piece pc = board[s];
+        if (pc != NO_PIECE)
+            calculatedPsq += PSQT::psq[pc][s];
+    }
+    if (psq != calculatedPsq) assert(0 && "pos_is_ok: PSQT Mismatch");
+
     return true;
 }
 
@@ -578,6 +587,8 @@ Key Position::compute_material_key() const {
 // data that once computed is updated incrementally as moves are made.
 // The function is only used when a new position is set up.
 void Position::set_state() const {
+    const_cast<Position*>(this)->psq = SCORE_ZERO;
+
     // 1. Reset all incremental state variables
     st->key = 0;
     st->minorPieceKey = 0;
@@ -607,6 +618,7 @@ void Position::set_state() const {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
             st->key ^= Zobrist::psq[pc][s];
+            const_cast<Position*>(this)->psq += PSQT::psq[pc][s];
 
             if (type_of(pc) == PAWN) {
                 st->pawnKey ^= Zobrist::psq[pc][s];
@@ -641,6 +653,16 @@ void Position::set_state() const {
     } else {
         st->checkersBB = Bitboard::zero();
     }
+}
+
+Score Position::psq_score(Color c) const {
+    Score score = SCORE_ZERO;
+    Bitboard colorPieces = pieces(c);
+    while (colorPieces) {
+        Square s = pop_lsb(colorPieces);
+        score += PSQT::color_bonus(piece_on(s), s);
+    }
+    return score;
 }
 
 // Helper to calculate pinners/blockers
@@ -1678,12 +1700,14 @@ bool Position::check_hash() const {
     Key mk_minor = 0;
     Key npk[COLOR_NB] = {0};
     Value npMat[COLOR_NB] = {VALUE_ZERO};
+    Score psqt = SCORE_ZERO;
 
     // 1. Piece locations
     for (int s = 0; s < SQUARE_NB; ++s) {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
             k ^= Zobrist::psq[pc][s];
+            psqt += PSQT::psq[pc][s];
 
             if (type_of(pc) == PAWN) {
                 pk ^= Zobrist::psq[pc][s];
@@ -1723,6 +1747,10 @@ bool Position::check_hash() const {
         if (npMat[c] != st->nonPawnMaterial[c]) { 
             std::cerr << "Non-Pawn Material mismatch for color " << c << "!\n"; ok = false; 
         }
+    }
+
+    if (psqt != psq) {
+        std::cerr << "PSQT mismatch!\n"; ok = false;
     }
 
     return ok;

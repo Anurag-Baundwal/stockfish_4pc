@@ -5,6 +5,7 @@
 
 #include "evaluate.h"
 #include "position.h"
+#include "psqt.h"
 #include "types.h"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ namespace Trace {
   enum Term {
       // Indices 0-7 are reserved for PieceType values (such as KING = 6)
       MATERIAL = 8,
+      PSQT_TERM,
       MOBILITY,
       THREAT,
       TOTAL,
@@ -643,6 +645,7 @@ namespace {
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
+            Trace::add(PSQT_TERM, col, mg_value(pos.psq_score(col)));
             Trace::add(MOBILITY, col, mobMg);
             Trace::add(KING, col, safeMg);
             Trace::add(THREAT, col, thrMg);
@@ -671,6 +674,13 @@ namespace {
 
     Value totalMg = teamMg - enemyMg;
     Value totalEg = teamEg - enemyEg;
+
+    // Incorporate incrementally tracked PSQT score
+    Score psqt = pos.psq_score();
+    int psqtPerspective = (usTeam == TEAM_RED_YELLOW) ? 1 : -1;
+    totalMg += psqtPerspective * mg_value(psqt);
+    totalEg += psqtPerspective * eg_value(psqt);
+
     Value v = (totalMg * phase + totalEg * (128 - phase)) / 128;
 
     // 3. Add tempo bonus for the side to move
@@ -728,6 +738,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[MATERIAL][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][GREEN]) << " |\n"
+       << "|       PSQT | " 
+       << std::setw(6) << to_cp(scores[PSQT_TERM][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PSQT_TERM][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PSQT_TERM][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PSQT_TERM][GREEN]) << " |\n"
        << "|   Mobility | " 
        << std::setw(6) << to_cp(scores[MOBILITY][RED]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "
