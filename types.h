@@ -440,6 +440,13 @@ constexpr Rank relative_rank(Color c, Rank r) {
     return r; 
 }
 
+constexpr File relative_file(Color c, Square s) {
+    if (c == RED) return File(file_of(s) - 1);
+    if (c == YELLOW) return File(14 - file_of(s));
+    if (c == BLUE) return File(14 - rank_of(s));
+    return File(rank_of(s) - 1);
+}
+
 // ------------------------------------
 //  IO & Printing
 // ------------------------------------
