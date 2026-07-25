@@ -2,9 +2,9 @@
   Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
   Piece-Square Table Implementation
 
-  Initial parameters are adapted from Stockfish 15. The lookup coordinates
-  are native to 4PC: relative advancement is rotated for each player, while the
-  lateral coordinate follows that player's eight-file home sector.
+  Parameters are adapted from Stockfish 15 (including tuned 4PC knight and bishop values).
+  The lookup uses 2D Bilinear Interpolation to smoothly project Stockfish's 8x8 PSQT 
+  anchors across all 14 ranks of depth and 14 files of width on the 4PC board.
 */
 
 #include "psqt.h"
@@ -25,7 +25,6 @@ constexpr int EG = 1;
 #define S(mg, eg) make_score(mg, eg)
 
 // Non-pawn tables use eight advancement anchors and four mirrored lateral buckets.
-// Their 4PC lookup values are interpolated over all 14 board depths.
 // KnightBonus includes tuned 4PC values (+30 ELO).
 constexpr Score KnightBonus[8][4] = {
   { S( -80, -73), S(-128,-134), S( -58, -66), S(-179, -94) },
@@ -57,7 +56,7 @@ constexpr Score RookBonus[8][4] = {
   { S(-13,  -6), S( -5,   1), S( -4,  -9), S(-6,   7) },
   { S(-27,  -5), S(-15,   8), S( -4,   7), S( 3,  -6) },
   { S(-22,   6), S( -2,   1), S(  6,  -7), S(12,  10) },
-  { S( -2,   4), S( 12,   5), S( 16,  20), S(18,  -5) },
+  { S( -2,   4), S( 12,   5), S( 16, 20), S(18,  -5) },
   { S(-17,  18), S(-19,   0), S( -1,  19), S( 9,  13) }
 };
 
@@ -83,9 +82,7 @@ constexpr Score KingBonus[8][4] = {
   { S( 59,  11), S( 89,  59), S( 45,  73), S( -1,  78) }
 };
 
-// Pawn anchors retain Stockfish's asymmetric eight-file distribution. Ranks
-// 1..6 are interpolated over 4PC's legal pawn depths 1..9; depths 0 and 10
-// have zero bonuses because they are the back rank and promotion rank.
+// Pawn anchors retain Stockfish's asymmetric eight-file distribution.
 constexpr Score PawnBonus[6][8] = {
   { S(  2,  -8), S(  4,  -6), S( 11,   9), S( 18,   5), S( 16,  16), S( 21,   6), S(  9,  -6), S( -3, -18) },
   { S( -9,  -9), S(-15,  -7), S( 11, -10), S( 15,   5), S( 31,   2), S( 23,   3), S(  6,  -8), S(-20,  -5) },
@@ -110,14 +107,15 @@ const PieceTable& table_for(PieceType pt) {
     }
 }
 
-// Return the canonical file in a player's D-K home sector. Rotating a square
-// and advancing the color (Red -> Blue -> Yellow -> Green) preserves this value.
-int relative_home_file(Color c, Square s) {
+// Return the 0..13 board file in the player's perspective.
+// Rotating a square 90 deg clockwise and advancing the player (Red -> Blue -> Yellow -> Green)
+// yields the exact same relative board file.
+int relative_board_file(Color c, Square s) {
     switch (c) {
-        case RED:    return int(file_of(s)) - int(FILE_D);
-        case BLUE:   return int(RANK_11) - int(rank_of(s));
-        case YELLOW: return int(FILE_K) - int(file_of(s));
-        case GREEN:  return int(rank_of(s)) - int(RANK_4);
+        case RED:    return int(file_of(s)) - int(FILE_A);
+        case BLUE:   return int(RANK_14) - int(rank_of(s));
+        case YELLOW: return int(FILE_N) - int(file_of(s));
+        case GREEN:  return int(rank_of(s)) - int(RANK_1);
         default:     assert(false); return 0;
     }
 }
@@ -133,18 +131,41 @@ Score interpolate(Score first, Score second, int numerator, int denominator) {
     return make_score(mg, eg);
 }
 
-Score piece_parameter(const PieceTable& table, int depth, int file) {
+// 2D Bilinear Interpolation over Depth (0..13) and Width (0..13) for Non-Pawns
+Score piece_parameter(const PieceTable& table, int depth, int boardFile) {
     constexpr int LastSourceRank = 7;
     constexpr int LastBoardDepth = 13;
 
-    const int scaled = depth * LastSourceRank;
-    const int lower = scaled / LastBoardDepth;
-    const int remainder = scaled % LastBoardDepth;
-    const int upper = std::min(lower + 1, LastSourceRank);
-    return interpolate(table[lower][file], table[upper][file], remainder, LastBoardDepth);
+    // 1. Depth Interpolation (0..13 depth ranks -> 0..7 source ranks)
+    const int scaledDepth = depth * LastSourceRank;
+    const int lowerRank = scaledDepth / LastBoardDepth;
+    const int remainderRank = scaledDepth % LastBoardDepth;
+    const int upperRank = std::min(lowerRank + 1, LastSourceRank);
+
+    // 2. Lateral Mirroring & File Interpolation (0..13 board files -> 0..3 source files)
+    const int mirroredFile = std::min(boardFile, 13 - boardFile); // 0..6
+    constexpr int LastSourceFile = 3;
+    constexpr int LastBoardFile = 6;
+
+    const int scaledFile = mirroredFile * LastSourceFile;
+    const int lowerFile = scaledFile / LastBoardFile;
+    const int remainderFile = scaledFile % LastBoardFile;
+    const int upperFile = std::min(lowerFile + 1, LastSourceFile);
+
+    // Perform 2D bilinear interpolation
+    Score s00 = table[lowerRank][lowerFile];
+    Score s01 = table[lowerRank][upperFile];
+    Score s10 = table[upperRank][lowerFile];
+    Score s11 = table[upperRank][upperFile];
+
+    Score s0 = interpolate(s00, s01, remainderFile, LastBoardFile);
+    Score s1 = interpolate(s10, s11, remainderFile, LastBoardFile);
+
+    return interpolate(s0, s1, remainderRank, LastBoardDepth);
 }
 
-Score pawn_parameter(int depth, int file) {
+// 2D Bilinear Interpolation over Depth (1..9) and Width (0..13) for Pawns
+Score pawn_parameter(int depth, int boardFile) {
     if (depth <= 0 || depth >= 10)
         return SCORE_ZERO;
 
@@ -152,13 +173,30 @@ Score pawn_parameter(int depth, int file) {
     constexpr int LastSourceRank = 6;
     constexpr int PawnDepthIntervals = 8;
 
-    const int scaled = (depth - 1) * (LastSourceRank - FirstSourceRank);
-    const int lower = FirstSourceRank + scaled / PawnDepthIntervals;
-    const int remainder = scaled % PawnDepthIntervals;
-    const int upper = std::min(lower + 1, LastSourceRank);
-    return interpolate(PawnBonus[lower - FirstSourceRank][file],
-                       PawnBonus[upper - FirstSourceRank][file],
-                       remainder, PawnDepthIntervals);
+    // 1. Depth Interpolation
+    const int scaledDepth = (depth - 1) * (LastSourceRank - FirstSourceRank);
+    const int lowerRank = FirstSourceRank + scaledDepth / PawnDepthIntervals;
+    const int remainderRank = scaledDepth % PawnDepthIntervals;
+    const int upperRank = std::min(lowerRank + 1, LastSourceRank);
+
+    // 2. Asymmetric File Interpolation (0..13 board files -> 0..7 source files)
+    constexpr int LastSourceFile = 7;
+    constexpr int LastBoardFile = 13;
+
+    const int scaledFile = boardFile * LastSourceFile;
+    const int lowerFile = scaledFile / LastBoardFile;
+    const int remainderFile = scaledFile % LastBoardFile;
+    const int upperFile = std::min(lowerFile + 1, LastSourceFile);
+
+    Score s00 = PawnBonus[lowerRank - FirstSourceRank][lowerFile];
+    Score s01 = PawnBonus[lowerRank - FirstSourceRank][upperFile];
+    Score s10 = PawnBonus[upperRank - FirstSourceRank][lowerFile];
+    Score s11 = PawnBonus[upperRank - FirstSourceRank][upperFile];
+
+    Score s0 = interpolate(s00, s01, remainderFile, LastBoardFile);
+    Score s1 = interpolate(s10, s11, remainderFile, LastBoardFile);
+
+    return interpolate(s0, s1, remainderRank, PawnDepthIntervals);
 }
 
 #ifndef NDEBUG
@@ -188,14 +226,13 @@ void init() {
                 const Color color = Color(c);
                 const PieceType pieceType = PieceType(pt);
                 const int depth = std::clamp(int(relative_rank(color, square)), 0, 13);
-                const int homeFile = std::clamp(relative_home_file(color, square), 0, 7);
+                const int boardFile = std::clamp(relative_board_file(color, square), 0, 13);
 
                 Score value = SCORE_ZERO;
                 if (pieceType == PAWN) {
-                    value = pawn_parameter(depth, homeFile);
+                    value = pawn_parameter(depth, boardFile);
                 } else {
-                    const int mirroredFile = std::min(homeFile, 7 - homeFile);
-                    value = piece_parameter(table_for(pieceType), depth, mirroredFile);
+                    value = piece_parameter(table_for(pieceType), depth, boardFile);
                 }
 
                 psq[make_piece(color, pieceType)][square]
