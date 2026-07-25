@@ -5,6 +5,7 @@
 
 #include "evaluate.h"
 #include "position.h"
+#include "psqt.h"
 #include "types.h"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ namespace Trace {
   enum Term {
       // Indices 0-7 are reserved for PieceType values (such as KING = 6)
       MATERIAL = 8,
+      PSQT_TERM,
       MOBILITY,
       THREAT,
       TOTAL,
@@ -612,6 +614,9 @@ namespace {
                     + pos.count<QUEEN>(col)  * QueenValueEg
                     + pos.count<PAWN>(col)   * PawnValueEg;
 
+        Value psqMg = mg_value(pos.psq_score(col));
+        Value psqEg = eg_value(pos.psq_score(col));
+
         Value mobMg = mg_value(mobility[col]);
         Value mobEg = eg_value(mobility[col]);
 
@@ -638,11 +643,12 @@ namespace {
         Value thrMg = mg_value(threats[col]);
         Value thrEg = eg_value(threats[col]);
 
-        Value colMg = matMg + mobMg + safeMg + thrMg;
-        Value colEg = matEg + mobEg + safeEg + thrEg;
+        Value colMg = matMg + psqMg + mobMg + safeMg + thrMg;
+        Value colEg = matEg + psqEg + mobEg + safeEg + thrEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
+            Trace::add(PSQT_TERM, col, psqMg);
             Trace::add(MOBILITY, col, mobMg);
             Trace::add(KING, col, safeMg);
             Trace::add(THREAT, col, thrMg);
@@ -728,6 +734,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[MATERIAL][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[MATERIAL][GREEN]) << " |\n"
+       << "|       PSQT | " 
+       << std::setw(6) << to_cp(scores[PSQT_TERM][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PSQT_TERM][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PSQT_TERM][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PSQT_TERM][GREEN]) << " |\n"
        << "|   Mobility | " 
        << std::setw(6) << to_cp(scores[MOBILITY][RED]) << " | "
        << std::setw(6) << to_cp(scores[MOBILITY][BLUE]) << " | "
