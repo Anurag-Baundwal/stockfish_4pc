@@ -21,14 +21,6 @@
 
 namespace Stockfish {
 
-// External access to the PSQT tables defined in psqt.cpp
-extern Score KnightBonus[14][7];
-extern Score BishopBonus[14][7];
-extern Score RookBonus[14][7];
-extern Score QueenBonus[14][7];
-extern Score KingBonus[14][7];
-extern Score PawnBonus[14][14];
-
 const std::string START_FEN = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','','','')}--3,yR,yN,yB,yK,yQ,yB,yN,yR,3/3,yP,yP,yP,yP,yP,yP,yP,yP,3/14/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bK,bP,10,gP,gQ/bQ,bP,10,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/14/3,rP,rP,rP,rP,rP,rP,rP,rP,3/3,rR,rN,rB,rQ,rK,rB,rN,rR,3";
 
 struct TrainingPosition {
@@ -156,17 +148,17 @@ void print_psqt_tables() {
         std::cout << "};\n\n";
     };
 
-    print_table("KnightBonus", KnightBonus);
-    print_table("BishopBonus", BishopBonus);
-    print_table("RookBonus", RookBonus);
-    print_table("QueenBonus", QueenBonus);
-    print_table("KingBonus", KingBonus);
+    print_table("KnightBonus", PSQT::KnightBonus);
+    print_table("BishopBonus", PSQT::BishopBonus);
+    print_table("RookBonus", PSQT::RookBonus);
+    print_table("QueenBonus", PSQT::QueenBonus);
+    print_table("KingBonus", PSQT::KingBonus);
 
     std::cout << "Score PawnBonus[14][14] = {\n";
     for (int r = 0; r < 14; ++r) {
         std::cout << "  { ";
         for (int f = 0; f < 14; ++f) {
-            std::cout << "S(" << std::setw(4) << mg_value(PawnBonus[r][f]) << "," << std::setw(4) << eg_value(PawnBonus[r][f]) << ")";
+            std::cout << "S(" << std::setw(4) << mg_value(PSQT::PawnBonus[r][f]) << "," << std::setw(4) << eg_value(PSQT::PawnBonus[r][f]) << ")";
             if (f < 13) std::cout << ", ";
         }
         std::cout << " }" << (r < 13 ? "," : "") << "\n";
@@ -301,14 +293,14 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
 
             for (int d = 0; d < 14; ++d) {
                 for (int f = 0; f < 7; ++f) {
-                    APPLY_ADAM(KnightBonus, grad_Knight, adam_Knight, d, f);
-                    APPLY_ADAM(BishopBonus, grad_Bishop, adam_Bishop, d, f);
-                    APPLY_ADAM(RookBonus, grad_Rook, adam_Rook, d, f);
-                    APPLY_ADAM(QueenBonus, grad_Queen, adam_Queen, d, f);
-                    APPLY_ADAM(KingBonus, grad_King, adam_King, d, f);
+                    APPLY_ADAM(PSQT::KnightBonus, grad_Knight, adam_Knight, d, f);
+                    APPLY_ADAM(PSQT::BishopBonus, grad_Bishop, adam_Bishop, d, f);
+                    APPLY_ADAM(PSQT::RookBonus, grad_Rook, adam_Rook, d, f);
+                    APPLY_ADAM(PSQT::QueenBonus, grad_Queen, adam_Queen, d, f);
+                    APPLY_ADAM(PSQT::KingBonus, grad_King, adam_King, d, f);
                 }
                 for (int f = 0; f < 14; ++f) {
-                    APPLY_ADAM(PawnBonus, grad_Pawn, adam_Pawn, d, f);
+                    APPLY_ADAM(PSQT::PawnBonus, grad_Pawn, adam_Pawn, d, f);
                 }
             }
 
