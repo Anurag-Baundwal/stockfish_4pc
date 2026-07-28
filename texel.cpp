@@ -49,6 +49,9 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
     std::string line;
     int positions_saved = 0;
 
+    std::mt19937 rgen(42);
+    std::uniform_real_distribution<double> dist(0.0, 1.0);
+
     std::cout << "Extracting FENs from " << jsonl_file << "..." << std::endl;
 
     while (std::getline(infile, line)) {
@@ -111,30 +114,35 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
             pos.do_move(move, states->back());
             ply++;
 
-            // Save quiet, mid-to-late positions.
-            // (ply % 2 == 0) prevents highly correlated back-to-back positions
-            if (ply >= 16 && (ply % 2 == 0) && !pos.checkers() && !is_capture) {
-                Color stm = pos.side_to_move();
-                Team stm_team = team_of(stm);
+            // Save quiet, mid-to-late positions
+            if (ply >= 16 && !pos.checkers() && !is_capture) {
+                // Keep only ~25% of positions to prevent dataset auto-correlation
+                if (dist(rgen) < 0.25) {
+                    Color stm = pos.side_to_move();
+                    Team stm_team = team_of(stm);
 
-                double target = 0.5;
-                if (result == "ry_win") target = (stm_team == TEAM_RED_YELLOW) ? 1.0 : 0.0;
-                else if (result == "bg_win") target = (stm_team == TEAM_BLUE_GREEN) ? 1.0 : 0.0;
+                    double target = 0.5;
+                    if (result == "ry_win") target = (stm_team == TEAM_RED_YELLOW) ? 1.0 : 0.0;
+                    else if (result == "bg_win") target = (stm_team == TEAM_BLUE_GREEN) ? 1.0 : 0.0;
 
-                outfile << pos.fen() << "|" << target << "\n";
-                positions_saved++;
+                    outfile << pos.fen() << "|" << target << "\n";
+                    positions_saved++;
+                }
             }
         }
     }
 
-    std::cout << "Done! Extracted " << positions_saved << " quiet FENs." << std::endl;
+    std::cout << "Done! Extracted " << positions_saved << " decorrelated quiet FENs." << std::endl;
 }
 
 // -------------------------------------------------------------------------
-// Analytical Adam Optimizer
+// Sparse Lazy AdamW Optimizer
 // -------------------------------------------------------------------------
 
-struct AdamState { double m_mg = 0.0, v_mg = 0.0, m_eg = 0.0, v_eg = 0.0; };
+struct AdamState { 
+    double m_mg = 0.0, v_mg = 0.0, m_eg = 0.0, v_eg = 0.0;
+    int t = 0; // Local step counter prevents ghost gradients on rare squares
+};
 
 void print_psqt_tables() {
     std::cout << "\n// === Paste these tuned tables into psqt.cpp ===\n\n";
@@ -192,13 +200,12 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
     if (dataset.empty()) return;
     std::cout << "Loaded " << dataset.size() << " positions. Starting Adam optimization..." << std::endl;
 
-    // Adam optimizer parameters
+    // Adam hyper-parameters
     const double beta1 = 0.9, beta2 = 0.999, epsilon = 1e-8;
-    int t = 0; // global step counter
+    const double weight_decay = 0.001; // AdamW L2 penalty
 
-    // State arrays mapped exactly to the 6 tables
-    AdamState adam_Knight[14][7], adam_Bishop[14][7], adam_Rook[14][7], adam_Queen[14][7], adam_King[14][7];
-    AdamState adam_Pawn[14][14];
+    AdamState adam_Knight[14][7] = {}, adam_Bishop[14][7] = {}, adam_Rook[14][7] = {}, adam_Queen[14][7] = {}, adam_King[14][7] = {};
+    AdamState adam_Pawn[14][14] = {};
 
     int batch_size = 16384;
     Position pos;
@@ -274,25 +281,27 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
                 }
             }
 
-            t++; // Adam step counter
-
-            // Apply Adam update macro
+            // Lazy Sparse AdamW
             #define APPLY_ADAM(TABLE, GRAD, ADAM, D, F) { \
                 double g_mg = GRAD[D][F].m_mg / current_batch_size; \
                 double g_eg = GRAD[D][F].m_eg / current_batch_size; \
-                ADAM[D][F].m_mg = beta1 * ADAM[D][F].m_mg + (1.0 - beta1) * g_mg; \
-                ADAM[D][F].v_mg = beta2 * ADAM[D][F].v_mg + (1.0 - beta2) * (g_mg * g_mg); \
-                ADAM[D][F].m_eg = beta1 * ADAM[D][F].m_eg + (1.0 - beta1) * g_eg; \
-                ADAM[D][F].v_eg = beta2 * ADAM[D][F].v_eg + (1.0 - beta2) * (g_eg * g_eg); \
-                double m_hat_mg = ADAM[D][F].m_mg / (1.0 - std::pow(beta1, t)); \
-                double v_hat_mg = ADAM[D][F].v_mg / (1.0 - std::pow(beta2, t)); \
-                double m_hat_eg = ADAM[D][F].m_eg / (1.0 - std::pow(beta1, t)); \
-                double v_hat_eg = ADAM[D][F].v_eg / (1.0 - std::pow(beta2, t)); \
-                int mg = mg_value(TABLE[D][F]); \
-                int eg = eg_value(TABLE[D][F]); \
-                mg = std::clamp(static_cast<int>(std::round(mg - lr * m_hat_mg / (std::sqrt(v_hat_mg) + epsilon))), -500, 500); \
-                eg = std::clamp(static_cast<int>(std::round(eg - lr * m_hat_eg / (std::sqrt(v_hat_eg) + epsilon))), -500, 500); \
-                TABLE[D][F] = make_score(mg, eg); \
+                if (g_mg != 0.0 || g_eg != 0.0) { \
+                    ADAM[D][F].t++; \
+                    int t_local = ADAM[D][F].t; \
+                    ADAM[D][F].m_mg = beta1 * ADAM[D][F].m_mg + (1.0 - beta1) * g_mg; \
+                    ADAM[D][F].v_mg = beta2 * ADAM[D][F].v_mg + (1.0 - beta2) * (g_mg * g_mg); \
+                    ADAM[D][F].m_eg = beta1 * ADAM[D][F].m_eg + (1.0 - beta1) * g_eg; \
+                    ADAM[D][F].v_eg = beta2 * ADAM[D][F].v_eg + (1.0 - beta2) * (g_eg * g_eg); \
+                    double m_hat_mg = ADAM[D][F].m_mg / (1.0 - std::pow(beta1, t_local)); \
+                    double v_hat_mg = ADAM[D][F].v_mg / (1.0 - std::pow(beta2, t_local)); \
+                    double m_hat_eg = ADAM[D][F].m_eg / (1.0 - std::pow(beta1, t_local)); \
+                    double v_hat_eg = ADAM[D][F].v_eg / (1.0 - std::pow(beta2, t_local)); \
+                    int mg = mg_value(TABLE[D][F]); \
+                    int eg = eg_value(TABLE[D][F]); \
+                    mg = std::clamp(static_cast<int>(std::round(mg - lr * (m_hat_mg / (std::sqrt(v_hat_mg) + epsilon)) - lr * weight_decay * mg)), -500, 500); \
+                    eg = std::clamp(static_cast<int>(std::round(eg - lr * (m_hat_eg / (std::sqrt(v_hat_eg) + epsilon)) - lr * weight_decay * eg)), -500, 500); \
+                    TABLE[D][F] = make_score(mg, eg); \
+                } \
             }
 
             for (int d = 0; d < 14; ++d) {
