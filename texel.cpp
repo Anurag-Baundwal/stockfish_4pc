@@ -111,8 +111,9 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
             pos.do_move(move, states->back());
             ply++;
 
-            // Save quiet, mid-to-late positions
-            if (ply >= 16 && !pos.checkers() && !pos.checkers() && !is_capture) {
+            // Save quiet, mid-to-late positions.
+            // (ply % 2 == 0) prevents highly correlated back-to-back positions
+            if (ply >= 16 && (ply % 2 == 0) && !pos.checkers() && !is_capture) {
                 Color stm = pos.side_to_move();
                 Team stm_team = team_of(stm);
 
