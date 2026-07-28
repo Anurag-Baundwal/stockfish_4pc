@@ -141,6 +141,7 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
 
 struct AdamState { 
     double m_mg = 0.0, v_mg = 0.0, m_eg = 0.0, v_eg = 0.0;
+    double w_mg = 0.0, w_eg = 0.0; // Floating-point shadow weights
     int t = 0; // Local step counter prevents ghost gradients on rare squares
 };
 
@@ -206,6 +207,20 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
 
     AdamState adam_Knight[14][7] = {}, adam_Bishop[14][7] = {}, adam_Rook[14][7] = {}, adam_Queen[14][7] = {}, adam_King[14][7] = {};
     AdamState adam_Pawn[14][14] = {};
+
+    // Initialize shadow weights from the current integer PSQTs
+    for (int d = 0; d < 14; ++d) {
+        for (int f = 0; f < 7; ++f) {
+            adam_Knight[d][f].w_mg = mg_value(PSQT::KnightBonus[d][f]); adam_Knight[d][f].w_eg = eg_value(PSQT::KnightBonus[d][f]);
+            adam_Bishop[d][f].w_mg = mg_value(PSQT::BishopBonus[d][f]); adam_Bishop[d][f].w_eg = eg_value(PSQT::BishopBonus[d][f]);
+            adam_Rook[d][f].w_mg   = mg_value(PSQT::RookBonus[d][f]);   adam_Rook[d][f].w_eg   = eg_value(PSQT::RookBonus[d][f]);
+            adam_Queen[d][f].w_mg  = mg_value(PSQT::QueenBonus[d][f]);  adam_Queen[d][f].w_eg  = eg_value(PSQT::QueenBonus[d][f]);
+            adam_King[d][f].w_mg   = mg_value(PSQT::KingBonus[d][f]);   adam_King[d][f].w_eg   = eg_value(PSQT::KingBonus[d][f]);
+        }
+        for (int f = 0; f < 14; ++f) {
+            adam_Pawn[d][f].w_mg = mg_value(PSQT::PawnBonus[d][f]); adam_Pawn[d][f].w_eg = eg_value(PSQT::PawnBonus[d][f]);
+        }
+    }
 
     int batch_size = 16384;
     Position pos;
@@ -281,7 +296,7 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
                 }
             }
 
-            // Lazy Sparse AdamW
+            // Lazy Sparse AdamW with continuous shadow weights
             #define APPLY_ADAM(TABLE, GRAD, ADAM, D, F) { \
                 double g_mg = GRAD[D][F].m_mg / current_batch_size; \
                 double g_eg = GRAD[D][F].m_eg / current_batch_size; \
@@ -296,10 +311,14 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
                     double v_hat_mg = ADAM[D][F].v_mg / (1.0 - std::pow(beta2, t_local)); \
                     double m_hat_eg = ADAM[D][F].m_eg / (1.0 - std::pow(beta1, t_local)); \
                     double v_hat_eg = ADAM[D][F].v_eg / (1.0 - std::pow(beta2, t_local)); \
-                    int mg = mg_value(TABLE[D][F]); \
-                    int eg = eg_value(TABLE[D][F]); \
-                    mg = std::clamp(static_cast<int>(std::round(mg - lr * (m_hat_mg / (std::sqrt(v_hat_mg) + epsilon)) - lr * weight_decay * mg)), -500, 500); \
-                    eg = std::clamp(static_cast<int>(std::round(eg - lr * (m_hat_eg / (std::sqrt(v_hat_eg) + epsilon)) - lr * weight_decay * eg)), -500, 500); \
+                    \
+                    /* Update floating-point shadow weights */ \
+                    ADAM[D][F].w_mg -= lr * (m_hat_mg / (std::sqrt(v_hat_mg) + epsilon)) + lr * weight_decay * ADAM[D][F].w_mg; \
+                    ADAM[D][F].w_eg -= lr * (m_hat_eg / (std::sqrt(v_hat_eg) + epsilon)) + lr * weight_decay * ADAM[D][F].w_eg; \
+                    \
+                    /* Round and clamp into Stockfish Score table */ \
+                    int mg = std::clamp(static_cast<int>(std::round(ADAM[D][F].w_mg)), -500, 500); \
+                    int eg = std::clamp(static_cast<int>(std::round(ADAM[D][F].w_eg)), -500, 500); \
                     TABLE[D][F] = make_score(mg, eg); \
                 } \
             }
