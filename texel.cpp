@@ -104,12 +104,15 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
 
             if (move == Move::none()) break;
 
+            // VERY IMPORTANT: Check if it's a capture BEFORE making the move
+            bool is_capture = pos.capture(move);
+
             states->emplace_back();
             pos.do_move(move, states->back());
             ply++;
 
             // Save quiet, mid-to-late positions
-            if (ply >= 16 && !pos.checkers() && !pos.capture(move)) {
+            if (ply >= 16 && !pos.checkers() && !pos.checkers() && !is_capture) {
                 Color stm = pos.side_to_move();
                 Team stm_team = team_of(stm);
 
