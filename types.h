@@ -168,12 +168,12 @@ constexpr bool is_loss(Value value) {
 
 constexpr bool is_decisive(Value value) { return is_win(value) || is_loss(value); }
 
-// HCE Material Values
-constexpr Value PawnValueMg   = 127,   PawnValueEg   = 219;
-constexpr Value KnightValueMg = 569,   KnightValueEg = 679;
-constexpr Value BishopValueMg = 751,   BishopValueEg = 908;
-constexpr Value RookValueMg   = 822,   RookValueEg   = 1418;
-constexpr Value QueenValueMg  = 2361,  QueenValueEg  = 2721;
+// HCE Material Values - Exposed for Tuning
+inline Value PawnValueMg   = 127,   PawnValueEg   = 219;
+inline Value KnightValueMg = 569,   KnightValueEg = 679;
+inline Value BishopValueMg = 751,   BishopValueEg = 908;
+inline Value RookValueMg   = 822,   RookValueEg   = 1418;
+inline Value QueenValueMg  = 2361,  QueenValueEg  = 2721;
 
 // Score enum enforces type safety when dealing with MiddleGame/EndGame pairs packed into an int
 enum Score : int { SCORE_ZERO };
@@ -221,7 +221,8 @@ enum Piece : int {
     PIECE_NB = 32 // 4 colors * 8 slots (though 6 used)
 };
 
-constexpr Value PieceValue[PIECE_NB] = {
+// PieceValue made inline for tuning
+inline Value PieceValue[PIECE_NB] = {
     // Red (Indices 0-7)
     VALUE_ZERO, PawnValueMg, KnightValueMg, BishopValueMg, RookValueMg, QueenValueMg, VALUE_ZERO, VALUE_ZERO,
     // Blue (Indices 8-15)
@@ -231,6 +232,15 @@ constexpr Value PieceValue[PIECE_NB] = {
     // Green (Indices 24-31)
     VALUE_ZERO, PawnValueMg, KnightValueMg, BishopValueMg, RookValueMg, QueenValueMg, VALUE_ZERO, VALUE_ZERO
 };
+
+// Function to synchronize the global PieceValue array when material values are tuned
+inline void update_piece_values() {
+    PieceValue[R_PAWN]   = PieceValue[B_PAWN]   = PieceValue[Y_PAWN]   = PieceValue[G_PAWN]   = PawnValueMg;
+    PieceValue[R_KNIGHT] = PieceValue[B_KNIGHT] = PieceValue[Y_KNIGHT] = PieceValue[G_KNIGHT] = KnightValueMg;
+    PieceValue[R_BISHOP] = PieceValue[B_BISHOP] = PieceValue[Y_BISHOP] = PieceValue[G_BISHOP] = BishopValueMg;
+    PieceValue[R_ROOK]   = PieceValue[B_ROOK]   = PieceValue[Y_ROOK]   = PieceValue[G_ROOK]   = RookValueMg;
+    PieceValue[R_QUEEN]  = PieceValue[B_QUEEN]  = PieceValue[Y_QUEEN]  = PieceValue[G_QUEEN]  = QueenValueMg;
+}
 
 // ------------------------------------
 //  Squares & Board Layout

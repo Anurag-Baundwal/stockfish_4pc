@@ -12,13 +12,12 @@
 
 namespace Stockfish {
 
-namespace {
+namespace PSQT {
 
 auto constexpr S = make_score;
 
-// 'Bonus' contains Piece-Square parameters.
-// Scores are explicit for files A to G, implicitly mirrored for H to N.
-constexpr Score Bonus[][14][7] = {
+// 'Bonus' contains Piece-Square parameters. Exposed for tuning.
+Score Bonus[PIECE_TYPE_NB][14][7] = {
   { }, // NO_PIECE_TYPE
   { }, // PAWN (handled separately via PBonus below)
   { // KNIGHT
@@ -104,7 +103,7 @@ constexpr Score Bonus[][14][7] = {
 };
 
 // Pawn (asymmetric distribution requires the full 14 files)
-constexpr Score PBonus[14][14] = { 
+Score PBonus[14][14] = { 
   { S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0) },
   { S(   0,   0), S(   0,   0), S(   0,   0), S( -17, -53), S( -21, -66), S(  12,  17), S(  16, -26), S( -12,  51), S(  42,   5), S(   6, -53), S( -32,  22), S(   0,   0), S(   0,   0), S(   0,   0) },
   { S(   0,   0), S(   0,   0), S(   0,   0), S( -41, -64), S( -41, -28), S( -38, -60), S(  12,  40), S(  -2,  23), S(   8, -60), S(  10,  28), S(  -7, -11), S(   0,   0), S(   0,   0), S(   0,   0) },
@@ -121,12 +120,6 @@ constexpr Score PBonus[14][14] = {
   { S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0) }
 };
 
-#undef S
-
-} // namespace
-
-
-namespace PSQT {
 
 Score psq[PIECE_NB][SQUARE_NB];
 

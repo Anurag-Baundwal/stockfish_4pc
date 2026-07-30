@@ -12,6 +12,10 @@ namespace Stockfish::PSQT {
 
 extern Score psq[PIECE_NB][SQUARE_NB];
 
+// Exposed for Texel Tuning
+extern Score Bonus[PIECE_TYPE_NB][14][7];
+extern Score PBonus[14][14];
+
 // Fill psqt array from a set of internally linked parameters
 void init();
 
