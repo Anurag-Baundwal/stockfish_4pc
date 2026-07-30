@@ -31,7 +31,6 @@ namespace Stockfish {
 const std::string START_FEN = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','','','')}--3,yR,yN,yB,yK,yQ,yB,yN,yR,3/3,yP,yP,yP,yP,yP,yP,yP,yP,3/14/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bK,bP,10,gP,gQ/bQ,bP,10,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/14/3,rP,rP,rP,rP,rP,rP,rP,rP,3/3,rR,rN,rB,rQ,rK,rB,rN,rR,3";
 
 // --- High Performance Thread Pool ---
-// Renamed to TexelThreadPool to avoid colliding with Stockfish's internal ThreadPool
 class TexelThreadPool {
 public:
     TexelThreadPool(size_t threads) : stop(false) {
@@ -209,7 +208,7 @@ void print_tuned_parameters() {
     std::cout << "  constexpr int MidgameLimit = " << Params::MidgameLimit << ";\n"
               << "  constexpr int EndgameLimit = " << Params::EndgameLimit << ";\n\n"
               << "  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, " << Params::KingAttackWeights[2] << ", " 
-              << Params::KingAttackWeights[3] << ", " << Params::KingAttackWeights[4] << ", " << Params::KingAttackWeights[5] << " };\n\n"
+              << Params::KingAttackWeights[3] << ", " << Params::KingAttackWeights[4] << ", " << Params::KingAttackWeights[5] << ", 0, 0 };\n\n"
               << "  constexpr int QueenSafeCheck  = " << std::setw(4) << Params::QueenSafeCheck << ";\n"
               << "  constexpr int RookSafeCheck   = " << std::setw(4) << Params::RookSafeCheck << ";\n"
               << "  constexpr int BishopSafeCheck = " << std::setw(4) << Params::BishopSafeCheck << ";\n"
@@ -248,13 +247,15 @@ void print_tuned_parameters() {
     std::cout << "  constexpr Score RookOnFile[] = { S(" << mg_value(Params::RookOnFile[0]) << ", " << eg_value(Params::RookOnFile[0]) << "), S("
               << mg_value(Params::RookOnFile[1]) << ", " << eg_value(Params::RookOnFile[1]) << ") };\n\n";
               
-    std::cout << "  constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {\n    S(0, 0), S(6, 25), S(" 
+    std::cout << "  constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {\n    S(0, 0), S(" 
+              << mg_value(Params::ThreatByMinor[1]) << ", " << eg_value(Params::ThreatByMinor[1]) << "), S("
               << mg_value(Params::ThreatByMinor[2]) << ", " << eg_value(Params::ThreatByMinor[2]) << "), S("
               << mg_value(Params::ThreatByMinor[3]) << ", " << eg_value(Params::ThreatByMinor[3]) << "), S("
               << mg_value(Params::ThreatByMinor[4]) << ", " << eg_value(Params::ThreatByMinor[4]) << "), S("
               << mg_value(Params::ThreatByMinor[5]) << ", " << eg_value(Params::ThreatByMinor[5]) << "), S(0, 0), S(0, 0)\n  };\n\n";
 
-    std::cout << "  constexpr Score ThreatByRook[PIECE_TYPE_NB] = {\n    S(0, 0), S(3, 41), S(" 
+    std::cout << "  constexpr Score ThreatByRook[PIECE_TYPE_NB] = {\n    S(0, 0), S(" 
+              << mg_value(Params::ThreatByRook[1]) << ", " << eg_value(Params::ThreatByRook[1]) << "), S("
               << mg_value(Params::ThreatByRook[2]) << ", " << eg_value(Params::ThreatByRook[2]) << "), S("
               << mg_value(Params::ThreatByRook[3]) << ", " << eg_value(Params::ThreatByRook[3]) << "), S("
               << mg_value(Params::ThreatByRook[4]) << ", " << eg_value(Params::ThreatByRook[4]) << "), S("
@@ -274,14 +275,14 @@ void print_tuned_parameters() {
               << "#undef S\n\n";
 
     std::cout << "// ================== COPY PASTE INTO types.h ==================\n\n"
-              << "constexpr Value PawnValueMg   = " << PawnValueMg << ",   PawnValueEg   = " << PawnValueEg << ";\n"
-              << "constexpr Value KnightValueMg = " << KnightValueMg << ",   KnightValueEg = " << KnightValueEg << ";\n"
-              << "constexpr Value BishopValueMg = " << BishopValueMg << ",   BishopValueEg = " << BishopValueEg << ";\n"
-              << "constexpr Value RookValueMg   = " << RookValueMg << ",   RookValueEg   = " << RookValueEg << ";\n"
-              << "constexpr Value QueenValueMg  = " << QueenValueMg << ",  QueenValueEg  = " << QueenValueEg << ";\n\n";
+              << "inline Value PawnValueMg   = " << PawnValueMg << ",   PawnValueEg   = " << PawnValueEg << ";\n"
+              << "inline Value KnightValueMg = " << KnightValueMg << ",   KnightValueEg = " << KnightValueEg << ";\n"
+              << "inline Value BishopValueMg = " << BishopValueMg << ",   BishopValueEg = " << BishopValueEg << ";\n"
+              << "inline Value RookValueMg   = " << RookValueMg << ",   RookValueEg   = " << RookValueEg << ";\n"
+              << "inline Value QueenValueMg  = " << QueenValueMg << ",  QueenValueEg  = " << QueenValueEg << ";\n\n";
 
     std::cout << "// ================== COPY PASTE INTO psqt.cpp ==================\n\n"
-              << "constexpr Score Bonus[][14][7] = {\n  { }, // NO_PIECE_TYPE\n  { }, // PAWN\n";
+              << "Score Bonus[PIECE_TYPE_NB][14][7] = {\n  { }, // NO_PIECE_TYPE\n  { }, // PAWN\n";
 
     const std::string pt_names[] = { "", "", "KNIGHT", "BISHOP", "ROOK", "QUEEN", "KING" };
     for (int pt = KNIGHT; pt <= KING; ++pt) {
@@ -298,7 +299,7 @@ void print_tuned_parameters() {
     }
     std::cout << "};\n\n";
 
-    std::cout << "constexpr Score PBonus[14][14] = { \n";
+    std::cout << "Score PBonus[14][14] = { \n";
     for (int r = 0; r < 14; ++r) {
         std::cout << "  { ";
         for (int f = 0; f < 14; ++f) {
@@ -340,8 +341,8 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
     };
     const int max_idx[] = {9, 14, 15, 28};
     for(int i=0; i<4; ++i) for(int j=0; j<max_idx[i]; ++j) score_params.push_back(&Params::MobilityBonus[i][j]);
-    for(int i=2; i<=5; ++i) score_params.push_back(&Params::ThreatByMinor[i]);
-    for(int i=2; i<=5; ++i) score_params.push_back(&Params::ThreatByRook[i]);
+    for(int i=1; i<=5; ++i) score_params.push_back(&Params::ThreatByMinor[i]);
+    for(int i=1; i<=5; ++i) score_params.push_back(&Params::ThreatByRook[i]);
     for(int i=0; i<3; ++i) { score_params.push_back(&Params::PawnThreat[i][0]); score_params.push_back(&Params::PawnThreat[i][1]); }
 
     std::vector<int*> int_params = {
@@ -385,7 +386,7 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
     };
     load_weights();
 
-    const double beta1 = 0.9, beta2 = 0.999, epsilon = 1e-8, weight_decay = 0.001;
+    const double beta1 = 0.9, beta2 = 0.999, epsilon = 1e-8;
     int batch_size = 16384;
     std::mt19937 rgen(42);
 
@@ -502,7 +503,7 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
                 for (auto& f : futures) f.get();
             }
 
-            // --- PHASE 2: Finite Difference (Parallelized + Forward Difference) ---
+            // --- PHASE 2: Finite Difference (Symmetric) ---
             auto calc_batch_loss = [&]() {
                 std::vector<std::future<double>> futures;
                 size_t chunk = batch.size() / num_threads;
@@ -528,16 +529,21 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
             };
 
             std::vector<double> grad_score_mg(score_params.size()), grad_score_eg(score_params.size());
-            double base_loss = calc_batch_loss();
             
             for(size_t p = 0; p < score_params.size(); ++p) {
                 int o_mg = mg_value(*score_params[p]), o_eg = eg_value(*score_params[p]);
                 
                 *score_params[p] = make_score(o_mg + 1, o_eg);
-                grad_score_mg[p] = (calc_batch_loss() - base_loss);
+                double lp_mg = calc_batch_loss();
+                *score_params[p] = make_score(o_mg - 1, o_eg);
+                double lm_mg = calc_batch_loss();
+                grad_score_mg[p] = (lp_mg - lm_mg) / 2.0;
 
                 *score_params[p] = make_score(o_mg, o_eg + 1);
-                grad_score_eg[p] = (calc_batch_loss() - base_loss);
+                double lp_eg = calc_batch_loss();
+                *score_params[p] = make_score(o_mg, o_eg - 1);
+                double lm_eg = calc_batch_loss();
+                grad_score_eg[p] = (lp_eg - lm_eg) / 2.0;
                 
                 *score_params[p] = make_score(o_mg, o_eg); // Restore
             }
@@ -546,66 +552,74 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
             for(size_t p = 0; p < int_params.size(); ++p) {
                 int orig = *int_params[p];
                 *int_params[p] = orig + 1;
-                grad_int[p] = (calc_batch_loss() - base_loss);
+                double lp = calc_batch_loss();
+                *int_params[p] = orig - 1;
+                double lm = calc_batch_loss();
+                grad_int[p] = (lp - lm) / 2.0;
                 *int_params[p] = orig; // Restore
             }
 
             // --- ADAM UPDATES ---
-            auto apply_adam = [&](double g_mg, double g_eg, AdamState& a, auto& val_mg, auto& val_eg, bool is_int) {
-                g_mg /= cbs; g_eg /= cbs;
+            auto apply_adam = [&](double grad_sum_mg, double grad_sum_eg, AdamState& a, bool is_int) {
+                double g_mg = grad_sum_mg / cbs;
+                double g_eg = grad_sum_eg / cbs;
+                
                 if (g_mg != 0.0 || g_eg != 0.0) {
                     a.t++;
                     a.m_mg = beta1 * a.m_mg + (1.0 - beta1) * g_mg;
                     a.v_mg = beta2 * a.v_mg + (1.0 - beta2) * (g_mg * g_mg);
                     a.m_eg = beta1 * a.m_eg + (1.0 - beta1) * g_eg;
                     a.v_eg = beta2 * a.v_eg + (1.0 - beta2) * (g_eg * g_eg);
+                    
                     double m_hat_mg = a.m_mg / (1.0 - std::pow(beta1, a.t));
                     double v_hat_mg = a.v_mg / (1.0 - std::pow(beta2, a.t));
                     double m_hat_eg = a.m_eg / (1.0 - std::pow(beta1, a.t));
                     double v_hat_eg = a.v_eg / (1.0 - std::pow(beta2, a.t));
                     
-                    a.w_mg -= lr * (m_hat_mg / (std::sqrt(v_hat_mg) + epsilon)) + lr * weight_decay * a.w_mg;
-                    a.w_eg -= lr * (m_hat_eg / (std::sqrt(v_hat_eg) + epsilon)) + lr * weight_decay * a.w_eg;
+                    a.w_mg -= lr * (m_hat_mg / (std::sqrt(v_hat_mg) + epsilon));
+                    a.w_eg -= lr * (m_hat_eg / (std::sqrt(v_hat_eg) + epsilon));
                     
+                    // Clamp to prevent integer pack overflowing or division by 0 limits
                     if (is_int) {
-                        // Ensure Divisors never reach zero!
-                        val_mg = std::clamp(static_cast<int>(std::round(a.w_mg)), 1, 5000);
+                        a.w_mg = std::clamp(a.w_mg, 1.0, 5000.0);
                     } else {
-                        val_mg = std::clamp(static_cast<int>(std::round(a.w_mg)), -5000, 5000);
-                        val_eg = std::clamp(static_cast<int>(std::round(a.w_eg)), -5000, 5000);
+                        a.w_mg = std::clamp(a.w_mg, -5000.0, 5000.0);
+                        a.w_eg = std::clamp(a.w_eg, -5000.0, 5000.0);
                     }
                 }
             };
 
-            for(int k = 0; k < 5; ++k) apply_adam(grad_Mat[k].m_mg, grad_Mat[k].m_eg, adam_Mat[k], *mat_vars[k], *mat_vars_eg[k], false);
+            for(int k = 0; k < 5; ++k) {
+                apply_adam(grad_Mat[k].m_mg, grad_Mat[k].m_eg, adam_Mat[k], false);
+                *mat_vars[k] = std::round(adam_Mat[k].w_mg);
+                *mat_vars_eg[k] = std::round(adam_Mat[k].w_eg);
+            }
+            
             update_piece_values(); // Sync material globally
 
             for (int pt = KNIGHT; pt <= KING; ++pt) {
                 for (int d = 0; d < 14; ++d) {
                     for (int f = 0; f < 7; ++f) {
-                        int dump = 0;
-                        apply_adam(grad_PSQT[pt][d][f].m_mg, grad_PSQT[pt][d][f].m_eg, adam_PSQT[pt][d][f], dump, dump, false);
+                        apply_adam(grad_PSQT[pt][d][f].m_mg, grad_PSQT[pt][d][f].m_eg, adam_PSQT[pt][d][f], false);
                         PSQT::Bonus[pt][d][f] = make_score(std::round(adam_PSQT[pt][d][f].w_mg), std::round(adam_PSQT[pt][d][f].w_eg));
                     }
                 }
             }
             for (int d = 0; d < 14; ++d) {
                 for (int f = 0; f < 14; ++f) {
-                    int dump = 0;
-                    apply_adam(grad_Pawn[d][f].m_mg, grad_Pawn[d][f].m_eg, adam_Pawn[d][f], dump, dump, false);
+                    apply_adam(grad_Pawn[d][f].m_mg, grad_Pawn[d][f].m_eg, adam_Pawn[d][f], false);
                     PSQT::PBonus[d][f] = make_score(std::round(adam_Pawn[d][f].w_mg), std::round(adam_Pawn[d][f].w_eg));
                 }
             }
             PSQT::init(); 
 
             for(size_t p = 0; p < score_params.size(); ++p) {
-                int dump = 0;
-                apply_adam(grad_score_mg[p], grad_score_eg[p], adam_scores[p], dump, dump, false);
+                apply_adam(grad_score_mg[p], grad_score_eg[p], adam_scores[p], false);
                 *score_params[p] = make_score(std::round(adam_scores[p].w_mg), std::round(adam_scores[p].w_eg));
             }
             for(size_t p = 0; p < int_params.size(); ++p) {
-                int dump = 0;
-                apply_adam(grad_int[p], 0, adam_ints[p], *int_params[p], dump, true);
+                apply_adam(grad_int[p], 0, adam_ints[p], true);
+                *int_params[p] = std::round(adam_ints[p].w_mg);
             }
         }
         std::cout << "Epoch [" << epoch << "/" << epochs << "] Loss: " << (total_loss / dataset.size()) << std::endl;
