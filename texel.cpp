@@ -248,14 +248,14 @@ void print_tuned_parameters() {
               << mg_value(Params::RookOnFile[1]) << ", " << eg_value(Params::RookOnFile[1]) << ") };\n\n";
               
     std::cout << "  constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {\n    S(0, 0), S(" 
-              << mg_value(Params::ThreatByMinor[1]) << ", " << eg_value(Params::ThreatByMinor[1]) << "), S("
+              << mg_value(Params::ThreatByMinor[1]) << ", " << eg_value(Params::ThreatByMinor[1]) << "), S(" 
               << mg_value(Params::ThreatByMinor[2]) << ", " << eg_value(Params::ThreatByMinor[2]) << "), S("
               << mg_value(Params::ThreatByMinor[3]) << ", " << eg_value(Params::ThreatByMinor[3]) << "), S("
               << mg_value(Params::ThreatByMinor[4]) << ", " << eg_value(Params::ThreatByMinor[4]) << "), S("
               << mg_value(Params::ThreatByMinor[5]) << ", " << eg_value(Params::ThreatByMinor[5]) << "), S(0, 0), S(0, 0)\n  };\n\n";
 
     std::cout << "  constexpr Score ThreatByRook[PIECE_TYPE_NB] = {\n    S(0, 0), S(" 
-              << mg_value(Params::ThreatByRook[1]) << ", " << eg_value(Params::ThreatByRook[1]) << "), S("
+              << mg_value(Params::ThreatByRook[1]) << ", " << eg_value(Params::ThreatByRook[1]) << "), S(" 
               << mg_value(Params::ThreatByRook[2]) << ", " << eg_value(Params::ThreatByRook[2]) << "), S("
               << mg_value(Params::ThreatByRook[3]) << ", " << eg_value(Params::ThreatByRook[3]) << "), S("
               << mg_value(Params::ThreatByRook[4]) << ", " << eg_value(Params::ThreatByRook[4]) << "), S("
@@ -272,7 +272,7 @@ void print_tuned_parameters() {
     std::cout << "  constexpr Score Hanging            = S(" << std::setw(3) << mg_value(Params::Hanging) << ", " << std::setw(3) << eg_value(Params::Hanging) << ");\n"
               << "  constexpr Score KingInCheckPenalty = S(" << std::setw(3) << mg_value(Params::KingInCheckPenalty) << ", " << std::setw(3) << eg_value(Params::KingInCheckPenalty) << ");\n"
               << "  constexpr Score KingProtector      = S(" << std::setw(3) << mg_value(Params::KingProtector) << ", " << std::setw(3) << eg_value(Params::KingProtector) << ");\n\n"
-              << "#undef S\n\n";
+              << "#undef S\n} // namespace Params\n\n";
 
     std::cout << "// ================== COPY PASTE INTO types.h ==================\n\n"
               << "inline Value PawnValueMg   = " << PawnValueMg << ",   PawnValueEg   = " << PawnValueEg << ";\n"
@@ -576,6 +576,7 @@ void texel_tune(const std::string& dataset_file, int epochs, double lr, double K
                     double m_hat_eg = a.m_eg / (1.0 - std::pow(beta1, a.t));
                     double v_hat_eg = a.v_eg / (1.0 - std::pow(beta2, a.t));
                     
+                    // No weight decay! Standard Adam.
                     a.w_mg -= lr * (m_hat_mg / (std::sqrt(v_hat_mg) + epsilon));
                     a.w_eg -= lr * (m_hat_eg / (std::sqrt(v_hat_eg) + epsilon));
                     
