@@ -47,7 +47,7 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
     }
 
     std::string line;
-    int positions_saved = 0;
+    int positions_saved = 0, timeouts = 0;
 
     std::mt19937 rgen(42);
     std::uniform_real_distribution<double> dist(0.0, 1.0);
@@ -56,6 +56,14 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
 
     while (std::getline(infile, line)) {
         if (line.empty()) continue;
+
+        // Skip games that ended in timeouts or errors
+        if (line.find("timeout") != std::string::npos || 
+            line.find("time_loss") != std::string::npos || 
+            line.find("runner_error") != std::string::npos) {
+            timeouts++;
+            continue;
+        }
 
         // 1. Determine the game result
         std::string result;
@@ -132,6 +140,7 @@ void extract_dataset(const std::string& jsonl_file, const std::string& output_fi
         }
     }
 
+    std::cout << "Skipped " << timeouts << " invalid/timeout games.\n";
     std::cout << "Done! Extracted " << positions_saved << " decorrelated quiet FENs." << std::endl;
 }
 
