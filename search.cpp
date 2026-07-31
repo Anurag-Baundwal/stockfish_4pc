@@ -848,10 +848,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             ss->excludedMove = Move::none();
 
             if (value < singularBeta)
-            {
                 extension = 1;
-                depth++;
-            }
         }
 
         // Capture state variables before making the move so we can score properly afterwards
