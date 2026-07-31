@@ -840,8 +840,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
             && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
         {
-            Value singularBeta  = ttData.value - (59 + 66 * (ss->ttPv && !PvNode)) * depth / 63;
-            Depth singularDepth = newDepth / 2;
+            Value singularBeta  = ttData.value - ((ss->ttPv + 4) * depth) / 2;
+            Depth singularDepth = (depth - 1 + 3 * ss->ttPv) / 2;
 
             ss->excludedMove = move;
             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
