@@ -17,7 +17,7 @@ class Position;
 namespace Eval {
 
 // A standard small bonus given to the side to move
-constexpr Value Tempo = Value(28);
+inline Value Tempo = Value(28);
 
 // Returns a string containing a detailed breakdown of the evaluation
 std::string trace(const Position& pos);

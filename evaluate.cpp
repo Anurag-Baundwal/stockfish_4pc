@@ -7,6 +7,7 @@
 #include "position.h"
 #include "psqt.h"
 #include "types.h"
+#include "tune.h"
 
 #include <algorithm>
 #include <cassert>
@@ -46,76 +47,107 @@ using namespace Trace;
 
 namespace {
 
+  // Register the material values for tuning, and pass the sync function
+  TUNE(PawnValueMg, PawnValueEg, KnightValueMg, KnightValueEg,
+       BishopValueMg, BishopValueEg, RookValueMg, RookValueEg,
+       QueenValueMg, QueenValueEg, update_piece_values);
+
   // Game phase limits
-  constexpr int MidgameLimit = 24966;
-  constexpr int EndgameLimit =  1693;
+  int MidgameLimit = 24966;
+  int EndgameLimit =  1693;
+
+  TUNE(MidgameLimit, EndgameLimit);
 
   // KingAttackWeights contains evaluation weights for attackers by piece type
-  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 95, 4, 44, 9 };
+  int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 95, 4, 44, 9 };
+
+  TUNE(KingAttackWeights);
 
   // Penalties for enemy's safe checks
-  constexpr int QueenSafeCheck  =  332;
-  constexpr int RookSafeCheck   =  646;
-  constexpr int BishopSafeCheck =  638;
-  constexpr int KnightSafeCheck = 1112;
+  int QueenSafeCheck  =  332;
+  int RookSafeCheck   =  646;
+  int BishopSafeCheck =  638;
+  int KnightSafeCheck = 1112;
+
+  TUNE(QueenSafeCheck, RookSafeCheck, BishopSafeCheck, KnightSafeCheck);
 
   // King Danger Tuning Parameters
-  constexpr int DangerDivisor             = 1774;
-  constexpr int DangerMaxPenalty          = 1743;
-  constexpr int DangerThreshold           =  125;
-  constexpr int KingAttackCountWeight     =  104;
-  constexpr int MultiColorAttackPenalty   =  151;
-  constexpr int NoPawnShieldPenalty       =   59;
-  constexpr int NoQueenSafetyReduction    =  286;
-  constexpr int SafetyEgDivisor           =   16;
-  constexpr int UndefendedKingRingPenalty =    2;
-  constexpr int UnsafeCheckPenalty        =  293;
-  constexpr int WeakKingRingPenalty       =   19;
-  constexpr int WeakPawnShieldPenalty     =   46;
+  int DangerDivisor             = 1774;
+  int DangerMaxPenalty          = 1743;
+  int DangerThreshold           =  125;
+  int KingAttackCountWeight     =  104;
+  int MultiColorAttackPenalty   =  151;
+  int NoPawnShieldPenalty       =   59;
+  int NoQueenSafetyReduction    =  286;
+  int SafetyEgDivisor           =   16;
+  int UndefendedKingRingPenalty =    2;
+  int UnsafeCheckPenalty        =  293;
+  int WeakKingRingPenalty       =   19;
+  int WeakPawnShieldPenalty     =   46;
+
+  TUNE(DangerDivisor, DangerMaxPenalty, DangerThreshold, KingAttackCountWeight,
+       MultiColorAttackPenalty, NoPawnShieldPenalty, NoQueenSafetyReduction,
+       SafetyEgDivisor, UndefendedKingRingPenalty, UnsafeCheckPenalty,
+       WeakKingRingPenalty, WeakPawnShieldPenalty);
 
   // Mobility scaling parameters
   // Allows independently tuning the value of mobility for teammates based on who 
   // currently has greater board presence. Values are percentages (100 = 1.0x).
-  constexpr int StrongerTeammateWeightMg = 100;
-  constexpr int StrongerTeammateWeightEg = 100;
-  constexpr int WeakerTeammateWeightMg   = 100;
-  constexpr int WeakerTeammateWeightEg   = 100;
+  int StrongerTeammateWeightMg = 100;
+  int StrongerTeammateWeightEg = 100;
+  int WeakerTeammateWeightMg   = 100;
+  int WeakerTeammateWeightEg   = 100;
+
+  TUNE(StrongerTeammateWeightMg, StrongerTeammateWeightEg, 
+       WeakerTeammateWeightMg, WeakerTeammateWeightEg);
 
 #define S(mg, eg) make_score(mg, eg)
 
   // MobilityBonus[PieceType-2][attacked] contains bonuses for middle and end game,
   // indexed by piece type and number of attacked squares in the mobility area.
-  constexpr Score MobilityBonus[4][32] = {
+  Score MobilityBonus[4][32] = {
     { S( -35, -89), S( -20, -46), S( -10, -40), S(  -6, -11), S(   2,   7), S(  14,  16), S(  23,  11), S(  30,  32), S(  32,  43) },
     { S( -46, -63), S( -18, -27), S(   6,  -2), S(  23,   7), S(  48,  21), S(  60,  30), S(  54,  34), S(  56,  57), S(  65,  39), S(  62,  85), S(  76,  75), S(  43, 102), S(  73,  54), S(  87,  95) },
     { S( -67, -92), S( -23, -19), S( -25,  35), S( -13,  55), S(  -4,  64), S(  -2,  98), S(  12,  90), S(  20, 131), S(  43, 115), S(  21, 135), S(  28, 147), S(  20, 151), S(  44, 207), S(  58, 212), S(  80, 211) },
     { S( -25, -28), S( -18, -18), S(   3,   7), S(   3,  16), S(  10,  30), S(  20,  63), S(  31,  44), S(  24,  64), S(  33,  58), S(  48,  96), S(  30,  67), S(  59, 135), S(  48, 138), S(  72,  96), S(  77, 113), S(  68, 142), S(  97, 152), S(  70,  99), S(  95, 156), S( 120, 186), S( 108, 133), S( 137, 195), S( 117, 236), S( 121, 179), S( 141, 169), S( 115, 173), S( 127, 235), S( 130, 266) },
   };
 
+  TUNE(MobilityBonus);
+
   // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file
   // (no pawn of our color) or an open file (no pawns at all).
-  constexpr Score RookOnFile[] = { S(41, 4), S(61, 45) };
+  Score RookOnFile[] = { S(41, 4), S(61, 45) };
+
+  TUNE(RookOnFile);
 
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
-  constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
+  Score ThreatByMinor[PIECE_TYPE_NB] = {
     S(0, 0), S(6, 25), S(52, 58), S(70, 32), S(73, 125), S(132, 115), S(0, 0), S(0, 0)
   };
 
-  constexpr Score ThreatByRook[PIECE_TYPE_NB] = {
+  Score ThreatByRook[PIECE_TYPE_NB] = {
     S(0, 0), S(3, 41), S(55, 81), S(44, 68), S(0, 38), S(55, 48), S(0, 0), S(0, 0)
   };
 
-  constexpr Score PawnThreat[3][2] = {
+  Score PawnThreat[3][2] = {
     { S(43, 27), S(69, 52) },
     { S(58, 36), S(86, 52) },
     { S(108, 64), S(320, 135) }
   };
 
+  TUNE(ThreatByMinor, ThreatByRook, PawnThreat);
+
   // Assorted bonuses and penalties
-  constexpr Score Hanging            = S(104, 35);
-  constexpr Score KingInCheckPenalty = S(496, 40);
-  constexpr Score KingProtector      = S( 12,  7);
+  Score Hanging            = S(104, 35);
+  Score KingInCheckPenalty = S(496, 40);
+  Score KingProtector      = S( 12,  7);
+
+  TUNE(Hanging, KingInCheckPenalty, KingProtector);
+
+  TUNE(Eval::Tempo);
+
+  UPDATE_ON_LAST();
 
 #undef S
 
