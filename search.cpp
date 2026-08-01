@@ -822,13 +822,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     if (lmrDepth < 13 && futilityValue <= alpha) {
                         
                         // Artificially raise the node's bestValue to the futilityValue
-                        // (Commented out for now since it's unclear whether this adds elo)
-                        /*
                         if (bestValue <= futilityValue && !is_decisive(bestValue)
                             && !is_win(futilityValue))
                             bestValue = futilityValue;
-                        */
-                        
                         continue;
                     }
                 }
