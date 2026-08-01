@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "benchmark.h"
+#include "evaluate.h"
 #include "misc.h"
 #include "movegen.h"
 #include "position.h"
@@ -527,6 +528,11 @@ void UCIEngine::loop() {
             sync_cout << compiler_info() << sync_endl;
         else if (token == "eval")
             engine.trace_eval();
+        else if (token == "evalvalue") {
+            const Position& pos = engine.position();
+            sync_cout << "evalvalue " << Eval::evaluate(pos) 
+                      << " key " << pos.key() << sync_endl;
+        }
         else if (token == "d")
             sync_cout << engine.position() << sync_endl;
         else if (!token.empty() && token[0] != '#')
