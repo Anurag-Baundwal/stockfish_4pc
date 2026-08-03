@@ -264,6 +264,8 @@ class Worker {
     LimitsType            limits;
     size_t                pvIdx, pvLast;
     std::atomic<uint64_t> nodes, bestMoveChanges;
+    std::atomic<uint64_t> singularExtensionSearches{0}; // Tracks attempts
+    std::atomic<uint64_t> singularExtensions{0};       // Tracks successful extensions
     int                   selDepth, nmpMinPly;
 
     /* Value optimism[COLOR_NB]; */

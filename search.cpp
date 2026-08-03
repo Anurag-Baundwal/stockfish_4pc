@@ -125,6 +125,8 @@ void Search::Worker::clear() {
     captureHistory.fill(-678);
 
     ttMoveHistory = 0;
+    singularExtensionSearches = 0;
+    singularExtensions = 0;
 
     if (is_mainthread()) {
         sharedHistory.correctionHistory.fill(0);
@@ -197,6 +199,18 @@ void Search::Worker::start_searching() {
 
     if (!uciPvSent || bestThread != this)
         main_manager()->pv(*bestThread, threads, tt, bestThread->completedDepth);
+
+    uint64_t totalSearches = 0;
+    uint64_t totalExtensions = 0;
+    for (const auto& th : threads) {
+        totalSearches   += th->worker->singularExtensionSearches.load(std::memory_order_relaxed);
+        totalExtensions += th->worker->singularExtensions.load(std::memory_order_relaxed);
+    }
+
+    double triggerRate = totalSearches ? (100.0 * totalExtensions / totalSearches) : 0.0;
+    std::cout << "info string Singular Extensions: " << totalExtensions 
+              << " / " << totalSearches 
+              << " (" << triggerRate << "%)" << std::endl;        
 
     auto bestmove = UCIEngine::move(bestThread->rootMoves[0].pv[0]);
     main_manager()->updates.onBestmove(bestmove, ponder);
@@ -836,6 +850,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
             && ttData.depth >= depth - 2 && !is_shuffling(move, ss, pos))
         {
+            // Record that a singular extension sub-search was attempted
+            singularExtensionSearches.fetch_add(1, std::memory_order_relaxed);
+
             Value singularBeta  = ttData.value - (59 + 66 * (ss->ttPv && !PvNode)) * depth / 55;
             Depth singularDepth = newDepth / 2;
 
@@ -847,6 +864,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             {
                 extension = 1;
                 depth++;
+
+                // Record that the singular extension triggered
+                singularExtensions.fetch_add(1, std::memory_order_relaxed);
             }
         }
 
