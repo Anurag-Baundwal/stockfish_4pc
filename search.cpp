@@ -601,6 +601,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     improving = ss->staticEval > (ss - 2)->staticEval;
     opponentWorsening = ss->staticEval > -(ss - 1)->staticEval;
 
+    if (((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
+    {
+        // Calculate positional improvement/deterioration from previous move
+        int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -214, 171) + 60;
+
+        Color prevPlayer = us;
+        --prevPlayer; // The player who played (ss - 1)->currentMove
+
+        // Reward or penalize the previous quiet move in mainHistory
+        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << evalDiff * 10;
+    }
+
     // Hindsight adjustment of reductions based on static evaluation difference.
     if (priorReduction >= 3 && !opponentWorsening)
         depth++;
