@@ -832,8 +832,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
 
         // Step 8.75. Singular extension search.
-        // (Commented out for now since it doesn't add elo)
-        /*
         if (!rootNode && move == ttData.move && !excludedMove && depth >= 6 + ss->ttPv
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
             && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
@@ -864,11 +862,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 return value;
             }
             else if (ttData.value >= beta)
-                extension = -2;  // Tuned for HCE (was -3)
+                extension = -3;
             else if (cutNode)
-                extension = -1;  // Tuned for HCE (was -2)
-        } 
-        */
+                extension = -2;
+        }
 
         // Capture state variables before making the move so we can score properly afterwards
         PieceType capturedType = PAWN;
