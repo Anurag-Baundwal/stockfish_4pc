@@ -856,11 +856,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                 depth++;
             }
-            else if (value >= beta && !is_decisive(value))
-            {
-                ttMoveHistory << std::max(-424 - 107 * depth, -3375);
-                return value;
-            }
+            // else if (value >= beta && !is_decisive(value))
+            // {
+            //     ttMoveHistory << std::max(-424 - 107 * depth, -3375);
+            //     return value;
+            // }
             else if (ttData.value >= beta)
                 extension = -3;
             else if (cutNode)
