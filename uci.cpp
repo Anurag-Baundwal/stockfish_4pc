@@ -477,8 +477,9 @@ void UCIEngine::loop() {
         else if (token == "uci")
         { 
             sync_cout << "id name " << engine_info(true) << "\n"
-                      << engine.get_options()
-                      << "uciok" << sync_endl; 
+                      << engine.get_options() << sync_endl; 
+
+            sync_cout << "uciok" << sync_endl;
         }
         else if (token == "setoption")
             setoption(is);
