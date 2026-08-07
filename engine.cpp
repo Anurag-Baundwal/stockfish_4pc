@@ -5,7 +5,10 @@
 
 #include "engine.h"
 
+#include <filesystem>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <thread>
 
 #include "evaluate.h"
@@ -31,11 +34,34 @@ constexpr auto StartFEN =
     "x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/"
     "x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
 
-constexpr int MaxHashMB  = 33554432;
-constexpr int MaxThreads = 1024;
+constexpr int  MaxHashMB       = 33554432;
+constexpr int  MaxThreads      = 1024;
+constexpr auto EvalFileDefault = "nnue/nn-c3a96d282b23d2ef.nnue";
 
-Engine::Engine() :
-    states(new std::deque<StateInfo>(1)) {
+namespace {
+
+std::string executable_directory(const std::string& binaryPath) {
+    std::error_code ec;
+    std::filesystem::path path = binaryPath.empty() ? std::filesystem::current_path(ec)
+                                                     : std::filesystem::path(binaryPath);
+
+    if (!binaryPath.empty())
+    {
+        path = std::filesystem::absolute(path, ec);
+        if (!ec)
+            path = path.parent_path();
+    }
+
+    if (ec || path.empty())
+        return ".";
+    return path.lexically_normal().string();
+}
+
+}  // namespace
+
+Engine::Engine(const std::string& binaryPath) :
+    states(new std::deque<StateInfo>(1)),
+    binaryDirectory(executable_directory(binaryPath)) {
 
     pos.set(StartFEN, &states->back());
 
@@ -70,11 +96,22 @@ Engine::Engine() :
 
     options.add("nodestime", Option(0, 0, 10000));
 
+    options.add("EvalFile", Option(EvalFileDefault, [this](const Option& o) {
+        return load_nnue(std::string(o));
+    }));
+
+    options.add("Use NNUE", Option(true, [this](const Option& o) {
+        return set_nnue_enabled(int(o) != 0);
+    }));
+
     // Initialize the ThreadPool with initial option values
-    Search::SharedState sharedState(options, threads, tt, sharedHistory);
+    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled);
     threads.set(sharedState, updateContext);
 
     set_tt_size(options["Hash"]);
+
+    std::string error;
+    nnueEnabled = nnueNetwork.load(resolve_nnue_path(EvalFileDefault), error);
 }
 
 std::uint64_t Engine::perft(int depth) {
@@ -82,6 +119,12 @@ std::uint64_t Engine::perft(int depth) {
 }
 
 void Engine::go(Search::LimitsType& limits) {
+    if (int(options["Use NNUE"]) && !nnueEnabled)
+    {
+        sync_cout << "info string NNUE search refused: load a valid EvalFile or disable Use NNUE"
+                  << sync_endl;
+        return;
+    }
     threads.start_thinking(options, pos, states, limits);
 }
 
@@ -115,9 +158,21 @@ void Engine::set_position(const std::string& fen, const std::vector<std::string>
 
 // modifiers
 
+std::string Engine::resolve_nnue_path(const std::string& path) const {
+    const std::filesystem::path requested(path);
+    if (requested.is_absolute())
+        return requested.lexically_normal().string();
+
+    std::error_code ec;
+    if (std::filesystem::exists(requested, ec) && !ec)
+        return requested.lexically_normal().string();
+
+    return (std::filesystem::path(binaryDirectory) / requested).lexically_normal().string();
+}
+
 void Engine::resize_threads() {
     threads.wait_for_search_finished();
-    Search::SharedState sharedState(options, threads, tt, sharedHistory);
+    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled);
     threads.set(sharedState, updateContext);
     
     // Re-clear TT with new thread count to optimize parallel memory alignment
@@ -133,6 +188,72 @@ void Engine::search_clear() {
     wait_for_search_finished();
     tt.clear(threads);
     threads.clear();
+}
+
+std::string Engine::load_nnue(const std::string& path) {
+    wait_for_search_finished();
+
+    if (path.empty())
+    {
+        nnueEnabled = false;
+        nnueNetwork.clear();
+        search_clear();
+        return "EvalFile cleared; NNUE disabled";
+    }
+
+    const std::string resolvedPath = resolve_nnue_path(path);
+    std::string       error;
+    if (!nnueNetwork.load(resolvedPath, error))
+    {
+        // Network::load() is transactional, but a failed requested EvalFile
+        // must never leave search silently using an older network.
+        nnueEnabled = false;
+        search_clear();
+        return "NNUE load failed: " + error;
+    }
+
+    nnueEnabled = int(options["Use NNUE"]) != 0;
+    search_clear();
+
+    std::ostringstream message;
+    message << "Loaded NNUE " << resolvedPath << " (payload 0x" << std::hex
+            << nnueNetwork.checksum() << std::dec << ')';
+    if (!nnueEnabled)
+        message << "; set Use NNUE to true to enable it";
+    return message.str();
+}
+
+std::string Engine::set_nnue_enabled(bool enabled) {
+    wait_for_search_finished();
+
+    if (!enabled)
+    {
+        nnueEnabled = false;
+        search_clear();
+        return "NNUE disabled; using classical evaluation";
+    }
+
+    const std::string path = options.count("EvalFile") ? std::string(options["EvalFile"]) : "";
+    if (path.empty())
+    {
+        nnueEnabled = false;
+        return "NNUE remains disabled: EvalFile is empty";
+    }
+
+    const std::string resolvedPath = resolve_nnue_path(path);
+    if (!nnueNetwork.loaded() || nnueNetwork.metadata().sourceFile != resolvedPath)
+    {
+        std::string error;
+        if (!nnueNetwork.load(resolvedPath, error))
+        {
+            nnueEnabled = false;
+            return "NNUE remains disabled: " + error;
+        }
+    }
+
+    nnueEnabled = true;
+    search_clear();
+    return "NNUE enabled using " + nnueNetwork.metadata().sourceFile;
 }
 
 // Callbacks
@@ -157,7 +278,20 @@ void Engine::trace_eval() const {
     Position     p;
     p.set(pos.fen(), &trace_states->back());
     
-    sync_cout << "\n" << Eval::trace(p) << sync_endl;
+    if (nnueEnabled)
+    {
+        const Value nnueValue = nnueNetwork.evaluate_full(p);
+        std::ostringstream trace;
+        trace << "\nNNUE evaluation\n"
+              << "Network: " << nnueNetwork.metadata().sourceFile << '\n'
+              << "Payload: 0x" << std::hex << nnueNetwork.checksum() << std::dec << '\n'
+              << "Raw Value: " << nnueValue << '\n'
+              << "UCI centipawns: " << nnueValue * 100 / PawnValueEg << "\n\n"
+              << "Classical comparison\n" << Eval::trace(p);
+        sync_cout << trace.str() << sync_endl;
+    }
+    else
+        sync_cout << "\nClassical evaluation (NNUE disabled)\n" << Eval::trace(p) << sync_endl;
 }
 
 const OptionsMap& Engine::get_options() const { return options; }

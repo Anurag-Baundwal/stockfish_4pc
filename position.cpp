@@ -695,6 +695,13 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
     newSt.previous = st;
     st = &newSt;
 
+    st->dirtyPieceCount = 0;
+    auto add_dirty = [this](Piece piece, Square from, Square to) {
+        assert(piece != NO_PIECE);
+        assert(st->dirtyPieceCount < int(st->dirtyPieces.size()));
+        st->dirtyPieces[st->dirtyPieceCount++] = {piece, from, to};
+    };
+
     // Reset lazy evaluation flags
     st->checkSquaresCalculated = false;
     for (int c = 0; c < COLOR_NB; ++c)
@@ -737,6 +744,7 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
     // --- 2. Move Execution ---
     if (type == CASTLING) {
         move_piece(from, to);
+        add_dirty(pc, from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
 
         // The King is a non-pawn piece, so its movement must 
@@ -765,12 +773,14 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
         
         Piece rook = piece_on(rfrom);
         move_piece(rfrom, rto);
+        add_dirty(rook, rfrom, rto);
         st->key ^= Zobrist::psq[rook][rfrom] ^ Zobrist::psq[rook][rto];
         st->nonPawnKey[us] ^= Zobrist::psq[rook][rfrom] ^ Zobrist::psq[rook][rto];
     } else {
         // Handle removals first (Captures)
         if (captured != NO_PIECE) {
             remove_piece(to);
+            add_dirty(captured, to, SQ_NONE);
             st->rule50 = 0;
             
             st->key ^= Zobrist::psq[captured][to];
@@ -805,6 +815,7 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
                     Piece victim = piece_on(victimSq);
                     
                     remove_piece(victimSq);
+                    add_dirty(victim, victimSq, SQ_NONE);
                     
                     st->key ^= Zobrist::psq[victim][victimSq];
                     st->pawnKey ^= Zobrist::psq[victim][victimSq];
@@ -816,6 +827,8 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
         
         // Handle standard movement. Castling is handled earlier.
         move_piece(from, to);
+        if (!m.is_promotion())
+            add_dirty(pc, from, to);
         st->key ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
         
         // Update pawn hash key
@@ -848,6 +861,11 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
             // above, and the EP victim (if any) has been removed by the EN_PASSANT
             // block. We now replace the pawn on 'to' with the promoted piece.
             Piece promo = make_piece(us, m.promotion_type());
+
+            // Describe a promotion by its net board effect rather than the
+            // temporary pawn placement used by Position internally.
+            add_dirty(pc, from, SQ_NONE);
+            add_dirty(promo, SQ_NONE, to);
             
             remove_piece(to);     // Remove pawn from 'to'; unhashes psq[pc][to]
             st->key ^= Zobrist::psq[pc][to];
@@ -994,6 +1012,7 @@ void Position::do_null_move(StateInfo& newSt) {
     std::memcpy(&newSt, st, sizeof(StateInfo));
     newSt.previous = st;
     st = &newSt;
+    st->dirtyPieceCount = 0;
 
     // Reset lazy evaluation flags (blockers remain valid across null moves)
     st->checkSquaresCalculated = false;
@@ -1538,7 +1557,13 @@ std::string Position::fen() const {
         if (r > 1) fen << "/";
     }
 
-    return fen.str();
+    // seekp() above lets a following rank separator overwrite the comma, but
+    // moving the put pointer on the final rank does not truncate a
+    // stringstream. Remove that historical final separator explicitly.
+    std::string result = fen.str();
+    if (!result.empty() && result.back() == ',')
+        result.pop_back();
+    return result;
 }
 
 // ----------------------------------------------------------------------------

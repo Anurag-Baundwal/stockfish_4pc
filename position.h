@@ -20,6 +20,15 @@ namespace Stockfish {
 
 class TranspositionTable;
 
+// A compact, net-effect description of one piece change. SQ_NONE denotes an
+// insertion (from) or removal (to). Four entries are sufficient for the most
+// involved 4PC move: an occupied-destination en-passant promotion.
+struct DirtyPiece {
+    Piece  piece = NO_PIECE;
+    Square from  = SQ_NONE;
+    Square to    = SQ_NONE;
+};
+
 // StateInfo struct stores information needed to restore a Position object to
 // its previous state when we retract a move.
 struct StateInfo {
@@ -41,6 +50,9 @@ struct StateInfo {
 
     // --- Not copied when making a move (recomputed) ---
     StateInfo* previous;
+
+    std::array<DirtyPiece, 4> dirtyPieces;
+    int                       dirtyPieceCount;
     
     // Checkers attacking the *current* side to move
     Bitboard checkersBB;

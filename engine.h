@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "history.h"
+#include "nnue/nnue_network.h"
 #include "position.h"
 #include "search.h"
 #include "thread.h"
@@ -24,7 +25,7 @@ namespace Stockfish {
 
 class Engine {
    public:
-    Engine();
+    explicit Engine(const std::string& binaryPath = {});
 
     // Cannot be movable due to components holding backreferences
     Engine(const Engine&)            = delete;
@@ -54,6 +55,8 @@ class Engine {
     void resize_threads();
     void set_tt_size(size_t mb);
     void search_clear();
+    std::string load_nnue(const std::string& path);
+    std::string set_nnue_enabled(bool enabled);
 
     // utility functions
     const Position& position() const { return pos; }
@@ -74,10 +77,15 @@ class Engine {
     TranspositionTable& get_tt() { return tt; }
 
    private:
+    std::string resolve_nnue_path(const std::string& path) const;
+
     Position           pos;
     StateListPtr       states;
     OptionsMap         options;
     TranspositionTable tt;
+    Eval::NNUE::Network nnueNetwork;
+    bool                nnueEnabled = false;
+    std::string         binaryDirectory;
     ThreadPool         threads;
     SharedHistories    sharedHistory;
 

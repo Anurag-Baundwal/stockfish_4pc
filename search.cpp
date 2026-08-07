@@ -115,12 +115,16 @@ void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThr
 } // namespace
 
 Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
-    : sharedHistory(sharedState.sharedHistory), threadIdx(threadId), manager(std::move(sm)), options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt) {
+    : sharedHistory(sharedState.sharedHistory), threadIdx(threadId), manager(std::move(sm)),
+      options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt),
+      nnueNetwork(sharedState.nnueNetwork), nnueEnabled(sharedState.nnueEnabled) {
     clear();
 }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    nnueAccumulator.reset();
+
     mainHistory.fill(0);
     captureHistory.fill(-678);
 
@@ -148,6 +152,11 @@ void Search::Worker::clear() {
 // It searches from the root position and outputs the "bestmove".
 void Search::Worker::start_searching() {
     lastIterationPV.clear();
+
+    if (nnueEnabled)
+        nnueAccumulator.reset(rootPos, nnueNetwork);
+    else
+        nnueAccumulator.reset();
 
     // Non-main threads go directly to iterative_deepening()
     if (!is_mainthread()) {
@@ -458,6 +467,13 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
     
     pos.do_move(move, st, &tt);
 
+    if (nnueEnabled)
+    {
+        const bool pushed = nnueAccumulator.push(st);
+        assert(pushed);
+        (void) pushed;
+    }
+
     if (ss != nullptr) {
         ss->currentMove = move;
         ss->continuationHistory = &continuationHistory[ss->inCheck][capture][dense_piece(pc)][move.to_sq()];
@@ -467,6 +483,12 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
 
 void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss) {
     pos.do_null_move(st);
+    if (nnueEnabled)
+    {
+        const bool pushed = nnueAccumulator.push_null();
+        assert(pushed);
+        (void) pushed;
+    }
     if (ss != nullptr) {
         ss->currentMove = Move::null();
         ss->continuationHistory = &continuationHistory[0][0][0][0];
@@ -475,10 +497,22 @@ void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss)
 }
 
 void Search::Worker::undo_null_move(Position& pos) {
+    if (nnueEnabled)
+    {
+        const bool popped = nnueAccumulator.pop();
+        assert(popped);
+        (void) popped;
+    }
     pos.undo_null_move();
 }
 
 void Search::Worker::undo_move(Position& pos, const Move move) {
+    if (nnueEnabled)
+    {
+        const bool popped = nnueAccumulator.pop();
+        assert(popped);
+        (void) popped;
+    }
     pos.undo_move(move);
 }
 
@@ -1309,7 +1343,12 @@ TimePoint Search::Worker::elapsed_time() const {
 }
 
 Value Search::Worker::evaluate(const Position& pos) {
-    return Eval::evaluate(pos);
+    if (!nnueEnabled)
+        return Eval::evaluate(pos);
+
+    const Value value = nnueAccumulator.evaluate(pos, nnueNetwork);
+    assert(value != VALUE_NONE);
+    return value == VALUE_NONE ? VALUE_ZERO : value;
 }
 
 // Used to detect when we are out of available time and thus stop the search.

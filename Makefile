@@ -31,7 +31,9 @@ else
     EXE ?= stockfish_4pc.exe
 endif
 
-SRCS = benchmark.cpp bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp position.cpp psqt.cpp search.cpp thread.cpp timeman.cpp tt.cpp tune.cpp uci.cpp ucioption.cpp
+SRCS = benchmark.cpp bitboard.cpp engine.cpp evaluate.cpp main.cpp misc.cpp movegen.cpp movepick.cpp nnue/nnue_accumulator.cpp nnue/nnue_network.cpp position.cpp psqt.cpp search.cpp thread.cpp timeman.cpp tt.cpp tune.cpp uci.cpp ucioption.cpp
+
+.PHONY: all clean
 
 all:
 	$(CXX) $(CXXFLAGS) $(SRCS) $(LDFLAGS) -o $(EXE)

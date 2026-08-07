@@ -58,7 +58,10 @@ void UCIEngine::print_info_string(std::string_view str) {
     sync_cout_end();
 }
 
-UCIEngine::UCIEngine(int argc, char* argv[]) : argc(argc), argv(argv) {
+UCIEngine::UCIEngine(int argc, char* argv[]) :
+    engine(argc > 0 && argv[0] ? argv[0] : ""),
+    argc(argc),
+    argv(argv) {
     // Bind UCI Option Output Callback
     engine.get_options().add_info_listener([](const std::optional<std::string>& str) {
         if (str.has_value())

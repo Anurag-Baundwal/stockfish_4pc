@@ -21,6 +21,7 @@
 
 #include "history.h"
 #include "misc.h"
+#include "nnue/nnue_accumulator.h"
 #include "position.h"
 #include "timeman.h"
 #include "types.h"
@@ -41,6 +42,10 @@ enum NodeType {
 class TranspositionTable;
 class ThreadPool;
 class OptionsMap;
+
+namespace Eval::NNUE {
+class Network;
+}
 
 namespace Search {
 
@@ -120,16 +125,22 @@ struct SharedState {
     SharedState(const OptionsMap&   optionsMap,
                 ThreadPool&         threadPool,
                 TranspositionTable& transpositionTable,
-                SharedHistories&    sh) :
+                SharedHistories&    sh,
+                const Eval::NNUE::Network& network,
+                const bool&                enabled) :
         options(optionsMap),
         threads(threadPool),
         tt(transpositionTable),
-        sharedHistory(sh) {}
+        sharedHistory(sh),
+        nnueNetwork(network),
+        nnueEnabled(enabled) {}
 
     const OptionsMap&   options;
     ThreadPool&         threads;
     TranspositionTable& tt;
     SharedHistories&    sharedHistory;
+    const Eval::NNUE::Network& nnueNetwork;
+    const bool&                nnueEnabled;
 };
 
 class Worker;
@@ -285,6 +296,9 @@ class Worker {
     const OptionsMap&   options;
     ThreadPool&         threads;
     TranspositionTable& tt;
+    const Eval::NNUE::Network& nnueNetwork;
+    const bool&                nnueEnabled;
+    Eval::NNUE::AccumulatorStack nnueAccumulator;
 
     friend class Stockfish::ThreadPool;
     friend class SearchManager;
