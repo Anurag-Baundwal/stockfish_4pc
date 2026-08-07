@@ -104,8 +104,13 @@ Engine::Engine(const std::string& binaryPath) :
         return set_nnue_enabled(int(o) != 0);
     }));
 
+    options.add("NNUE Weight", Option(50, 0, 100, [this](const Option& o) {
+        return set_nnue_weight(int(o));
+    }));
+
     // Initialize the ThreadPool with initial option values
-    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled);
+    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled,
+                                    nnueWeight);
     threads.set(sharedState, updateContext);
 
     set_tt_size(options["Hash"]);
@@ -119,7 +124,7 @@ std::uint64_t Engine::perft(int depth) {
 }
 
 void Engine::go(Search::LimitsType& limits) {
-    if (int(options["Use NNUE"]) && !nnueEnabled)
+    if (int(options["Use NNUE"]) && nnueWeight > 0 && !nnueEnabled)
     {
         sync_cout << "info string NNUE search refused: load a valid EvalFile or disable Use NNUE"
                   << sync_endl;
@@ -172,7 +177,8 @@ std::string Engine::resolve_nnue_path(const std::string& path) const {
 
 void Engine::resize_threads() {
     threads.wait_for_search_finished();
-    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled);
+    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled,
+                                    nnueWeight);
     threads.set(sharedState, updateContext);
     
     // Re-clear TT with new thread count to optimize parallel memory alignment
@@ -256,6 +262,15 @@ std::string Engine::set_nnue_enabled(bool enabled) {
     return "NNUE enabled using " + nnueNetwork.metadata().sourceFile;
 }
 
+std::string Engine::set_nnue_weight(int weight) {
+    wait_for_search_finished();
+
+    nnueWeight = weight;
+    search_clear();
+
+    return "NNUE weight set to " + std::to_string(weight) + "%";
+}
+
 // Callbacks
 
 void Engine::set_on_update_no_moves(std::function<void(const Search::InfoShort&)>&& f) { 
@@ -285,9 +300,21 @@ void Engine::trace_eval() const {
         trace << "\nNNUE evaluation\n"
               << "Network: " << nnueNetwork.metadata().sourceFile << '\n'
               << "Payload: 0x" << std::hex << nnueNetwork.checksum() << std::dec << '\n'
+              << "NNUE weight: " << nnueWeight << "%\n"
               << "Raw Value: " << nnueValue << '\n'
-              << "UCI centipawns: " << nnueValue * 100 / PawnValueEg << "\n\n"
-              << "Classical comparison\n" << Eval::trace(p);
+              << "UCI centipawns: " << nnueValue * 100 / PawnValueEg << '\n';
+
+        if (nnueWeight < 100 && !p.checkers())
+        {
+            const Value hceValue = Eval::evaluate(p);
+            const Value blendedValue =
+              Value((int(nnueValue) * nnueWeight + int(hceValue) * (100 - nnueWeight)) / 100);
+            trace << "HCE Value: " << hceValue << '\n'
+                  << "Blended Value: " << blendedValue << '\n'
+                  << "Blended UCI centipawns: " << blendedValue * 100 / PawnValueEg << '\n';
+        }
+
+        trace << "\nClassical comparison\n" << Eval::trace(p);
         sync_cout << trace.str() << sync_endl;
     }
     else

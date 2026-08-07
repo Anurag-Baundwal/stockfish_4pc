@@ -127,13 +127,15 @@ struct SharedState {
                 TranspositionTable& transpositionTable,
                 SharedHistories&    sh,
                 const Eval::NNUE::Network& network,
-                const bool&                enabled) :
+                const bool&                enabled,
+                const int&                 weight) :
         options(optionsMap),
         threads(threadPool),
         tt(transpositionTable),
         sharedHistory(sh),
         nnueNetwork(network),
-        nnueEnabled(enabled) {}
+        nnueEnabled(enabled),
+        nnueWeight(weight) {}
 
     const OptionsMap&   options;
     ThreadPool&         threads;
@@ -141,6 +143,7 @@ struct SharedState {
     SharedHistories&    sharedHistory;
     const Eval::NNUE::Network& nnueNetwork;
     const bool&                nnueEnabled;
+    const int&                 nnueWeight;
 };
 
 class Worker;
@@ -298,6 +301,7 @@ class Worker {
     TranspositionTable& tt;
     const Eval::NNUE::Network& nnueNetwork;
     const bool&                nnueEnabled;
+    const int&                 nnueWeight;
     Eval::NNUE::AccumulatorStack nnueAccumulator;
 
     friend class Stockfish::ThreadPool;

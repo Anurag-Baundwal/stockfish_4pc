@@ -57,6 +57,7 @@ class Engine {
     void search_clear();
     std::string load_nnue(const std::string& path);
     std::string set_nnue_enabled(bool enabled);
+    std::string set_nnue_weight(int weight);
 
     // utility functions
     const Position& position() const { return pos; }
@@ -85,6 +86,7 @@ class Engine {
     TranspositionTable tt;
     Eval::NNUE::Network nnueNetwork;
     bool                nnueEnabled = false;
+    int                 nnueWeight  = 50;
     std::string         binaryDirectory;
     ThreadPool         threads;
     SharedHistories    sharedHistory;
