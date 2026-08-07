@@ -1,6 +1,6 @@
 /*
   Stockfish 4PC, a 4-Player Chess Engine derived from Stockfish
-  Evaluation Implementation
+  Evaluation Implementation (King Safety Removed)
 */
 
 #include "evaluate.h"
@@ -50,29 +50,6 @@ namespace {
   constexpr int MidgameLimit = 24966;
   constexpr int EndgameLimit =  1693;
 
-  // KingAttackWeights contains evaluation weights for attackers by piece type
-  constexpr int KingAttackWeights[PIECE_TYPE_NB] = { 0, 0, 95, 4, 44, 9 };
-
-  // Penalties for enemy's safe checks
-  constexpr int QueenSafeCheck  =  332;
-  constexpr int RookSafeCheck   =  646;
-  constexpr int BishopSafeCheck =  638;
-  constexpr int KnightSafeCheck = 1112;
-
-  // King Danger Tuning Parameters
-  constexpr int DangerDivisor             = 1774;
-  constexpr int DangerMaxPenalty          = 1743;
-  constexpr int DangerThreshold           =  125;
-  constexpr int KingAttackCountWeight     =  104;
-  constexpr int MultiColorAttackPenalty   =  151;
-  constexpr int NoPawnShieldPenalty       =   59;
-  constexpr int NoQueenSafetyReduction    =  286;
-  constexpr int SafetyEgDivisor           =   16;
-  constexpr int UndefendedKingRingPenalty =    2;
-  constexpr int UnsafeCheckPenalty        =  293;
-  constexpr int WeakKingRingPenalty       =   19;
-  constexpr int WeakPawnShieldPenalty     =   46;
-
   // Mobility scaling parameters
   // Allows independently tuning the value of mobility for teammates based on who 
   // currently has greater board presence. Values are percentages (100 = 1.0x).
@@ -113,9 +90,7 @@ namespace {
   };
 
   // Assorted bonuses and penalties
-  constexpr Score Hanging            = S(104, 35);
-  constexpr Score KingInCheckPenalty = S(496, 40);
-  constexpr Score KingProtector      = S( 12,  7);
+  constexpr Score Hanging = S(104, 35);
 
 #undef S
 
@@ -212,16 +187,8 @@ namespace {
   Value Evaluation<T>::value() {
 
     Score mobility[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
-    Score kingSafety[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
-    Score threats[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
+    Score threats[COLOR_NB]  = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
     Bitboard mobilityArea[COLOR_NB];
-
-    // King Safety and Attack Map variables
-    Bitboard kingRing[COLOR_NB];
-    int kingAttackersCount[COLOR_NB] = {0};
-    int kingAttackWeight[COLOR_NB] = {0};
-    int kingAttacksCount[COLOR_NB] = {0};
-    bool attackedByColor[COLOR_NB][COLOR_NB] = {{false}};
 
     Bitboard attackedBy[COLOR_NB];
     Bitboard attackedBy2[COLOR_NB];
@@ -230,7 +197,7 @@ namespace {
     Bitboard attackedByKnights[COLOR_NB];
     Bitboard attackedByQueens[COLOR_NB];
 
-    // Initialize mobility area bitboards and king rings for all colors
+    // Initialize mobility area bitboards for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         Team enemies = ~team_of(us);
@@ -258,52 +225,9 @@ namespace {
         // or controlled by enemy pawns are excluded from the mobility area.
         mobilityArea[us] = ~(blocked | pos.pieces(us, KING) | pos.pieces(us, QUEEN) 
                              | pos.blockers_for_king(us) | enemyPawnAttacks);
-
-        // Define the virtual King Ring (the king square plus adjacent squares)
-        if (ksq != SQ_NONE) {
-            kingRing[us] = kingAttacks | square_bb(ksq);
-
-            // Register initial pawn attackers to the King Ring
-            if (kingRing[us] & enemyPawnAttacks) {
-                kingAttackersCount[us] += popcount(kingRing[us] & enemyPawnAttacks);
-            }
-            if (kingRing[us] & pawnAttacks[e1]) {
-                attackedByColor[us][e1] = true;
-            }
-            if (kingRing[us] & pawnAttacks[e2]) {
-                attackedByColor[us][e2] = true;
-            }
-        } else {
-            kingRing[us] = Bitboard::zero();
-        }
     }
 
-    // Helper lambda to track attacks by minor and major pieces against enemy king rings
-    auto update_king_attacks = [&](Color us, const Bitboard& b, PieceType pt) {
-        Team enemies = ~team_of(us);
-        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
-        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-
-        int weight = KingAttackWeights[pt];
-
-        Bitboard att1 = b & kingRing[e1];
-        if (att1) {
-            kingAttackersCount[e1]++;
-            kingAttackWeight[e1] += weight;
-            kingAttacksCount[e1] += popcount(att1);
-            attackedByColor[e1][us] = true;
-        }
-
-        Bitboard att2 = b & kingRing[e2];
-        if (att2) {
-            kingAttackersCount[e2]++;
-            kingAttackWeight[e2] += weight;
-            kingAttacksCount[e2] += popcount(att2);
-            attackedByColor[e2][us] = true;
-        }
-    };
-
-    // Compute mobility and king danger for all pieces
+    // Compute mobility for all pieces
     for (int c = 0; c < COLOR_NB; ++c) {
         Color us = Color(c);
         Square ksq = (pos.count<KING>(us) == 1) ? pos.square<KING>(us) : SQ_NONE;
@@ -318,18 +242,11 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(KNIGHT, popcount(b & mobilityArea[us]));
-            update_king_attacks(us, b, KNIGHT);
 
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
             attackedByKnights[us] |= b;
-
-            // King Protector penalty
-            if (ksq != SQ_NONE) {
-                int dist = distance(s, ksq);
-                mobility[us] -= KingProtector * dist;
-            }
         }
 
         // Bishops
@@ -343,18 +260,11 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(BISHOP, popcount(b & mobilityArea[us]));
-            update_king_attacks(us, b, BISHOP);
 
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
             attackedBy[us] |= b;
             attackedByBishops[us] |= b;
-
-            // King Protector penalty
-            if (ksq != SQ_NONE) {
-                int dist = distance(s, ksq);
-                mobility[us] -= KingProtector * dist;
-            }
         }
 
         // Rooks
@@ -368,7 +278,6 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(ROOK, popcount(b & mobilityArea[us]));
-            update_king_attacks(us, b, ROOK);
 
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
@@ -400,7 +309,6 @@ namespace {
             if (ksq != SQ_NONE && blockers.test(s)) b &= line_bb(ksq, s);
             
             mobility[us] += mobility_bonus(QUEEN, popcount(b & mobilityArea[us]));
-            update_king_attacks(us, b, QUEEN);
 
             // Accumulate attack maps
             attackedBy2[us] |= attackedBy[us] & b;
@@ -469,140 +377,15 @@ namespace {
         threats[us] += Hanging * popcount(hangingEnemies);
     }
 
-    // Evaluate King Danger for each active player
-    for (int c = 0; c < COLOR_NB; ++c) {
-        Color us = Color(c);
-        if (pos.count<KING>(us) != 1) continue;
-
-        Square ksq = pos.square<KING>(us);
-
-        Team enemies = ~team_of(us);
-        Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
-        Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-
-        bool opponent_has_queen = pos.count<QUEEN>(e1) > 0 || pos.count<QUEEN>(e2) > 0;
-
-        int danger = kingAttackersCount[us] * kingAttackWeight[us] 
-                   + KingAttackCountWeight * kingAttacksCount[us];
-
-        // 1. Multiple Attacking Colors Penalty
-        if (attackedByColor[us][e1] && attackedByColor[us][e2]) {
-            danger += MultiColorAttackPenalty; // Extra flat penalty if coordinated by both enemies
-        }
-
-        // 2. Weak and Undefended Squares in King Ring
-        Bitboard attackedByEnemies = attackedBy[e1] | attackedBy[e2];
-        Bitboard attackedByEnemies2 = attackedBy2[e1] | attackedBy2[e2] | (attackedBy[e1] & attackedBy[e2]);
-
-        Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
-        Bitboard defendedByTeam = attackedBy[us] | attackedBy[partner];
-        Bitboard defendedByTeam2 = attackedBy2[us] | attackedBy2[partner] | (attackedBy[us] & attackedBy[partner]);
-
-        // Weak: Attacked by enemies, but not defended twice by our team
-        Bitboard weak = kingRing[us] & attackedByEnemies & ~defendedByTeam2;
-        // Undefended: Attacked by enemies, but completely undefended by our team
-        Bitboard undefended = kingRing[us] & attackedByEnemies & ~defendedByTeam;
-
-        danger += WeakKingRingPenalty * popcount(weak) 
-                + UndefendedKingRingPenalty * popcount(undefended);
-
-        // 3. Slider Ray Threats (Safe/Unsafe Checks Evaluation)
-        Bitboard unsafeChecks = Bitboard::zero();
-
-        // X-ray through our team's queens (both ours and partner's)
-        Bitboard b1 = attacks_bb<ROOK>(ksq, occ ^ pos.pieces(us, QUEEN) ^ pos.pieces(partner, QUEEN));
-        Bitboard b2 = attacks_bb<BISHOP>(ksq, occ ^ pos.pieces(us, QUEEN) ^ pos.pieces(partner, QUEEN));
-
-        // "Safe" squares: not occupied by enemy, and either undefended by our team or
-        // classified as a weak square doubly attacked by enemies
-        Bitboard safe = ~pos.pieces(e1) & ~pos.pieces(e2);
-        safe &= ~(attackedBy[us] | attackedBy[partner]) | (weak & attackedByEnemies2);
-
-        Bitboard enemyRookAttacks = attackedByRooks[e1] | attackedByRooks[e2];
-        Bitboard enemyBishopAttacks = attackedByBishops[e1] | attackedByBishops[e2];
-        Bitboard enemyQueenAttacks = attackedByQueens[e1] | attackedByQueens[e2];
-        Bitboard enemyKnightAttacks = attackedByKnights[e1] | attackedByKnights[e2];
-
-        // Rook checks
-        Bitboard rookChecks = b1 & safe & enemyRookAttacks;
-        if (rookChecks) {
-            danger += RookSafeCheck;
-        } else {
-            unsafeChecks |= b1 & enemyRookAttacks;
-        }
-
-        // Queen checks (safe, undefended by our team's queens, and no rook checks)
-        Bitboard queenChecks = (b1 | b2) & enemyQueenAttacks & safe 
-                             & ~attackedByQueens[us] & ~attackedByQueens[partner] 
-                             & ~rookChecks;
-        if (queenChecks) {
-            danger += QueenSafeCheck;
-        }
-
-        // Bishop checks
-        Bitboard bishopChecks = b2 & safe & enemyBishopAttacks & ~queenChecks;
-        if (bishopChecks) {
-            danger += BishopSafeCheck;
-        } else {
-            unsafeChecks |= b2 & enemyBishopAttacks;
-        }
-
-        // Knight checks
-        Bitboard knightChecks = PseudoAttacks[KNIGHT][ksq] & enemyKnightAttacks;
-        if (knightChecks & safe) {
-            danger += KnightSafeCheck;
-        } else {
-            unsafeChecks |= knightChecks;
-        }
-
-        danger += UnsafeCheckPenalty * popcount(unsafeChecks);
-
-        danger += mg_value(mobility[e1] + mobility[e2] - mobility[us] - mobility[partner]);
-
-        // 4. Lightweight Pawn Shield Evaluation
-        Direction Up = pawn_push(us);
-        Direction Left = (us == RED) ? NORTH_WEST : (us == BLUE) ? NORTH_EAST : (us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
-        Direction Right = (us == RED) ? NORTH_EAST : (us == BLUE) ? SOUTH_EAST : (us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
-
-        auto has_friendly_pawn = [&](Square sq) {
-            return is_ok(sq) && pos.pieces(us, PAWN).test(sq);
-        };
-
-        int shield_count = has_friendly_pawn(ksq + Up) 
-                         + has_friendly_pawn(ksq + (Up + Left)) 
-                         + has_friendly_pawn(ksq + (Up + Right));
-
-        if (opponent_has_queen) {
-            if (shield_count == 0)      danger += NoPawnShieldPenalty; // Complete lack of pawn shelter
-            else if (shield_count == 1) danger += WeakPawnShieldPenalty;  // Weak pawn shelter
-        }
-
-        // Scale down danger dynamically if no enemy queen is present on the board
-        danger -= NoQueenSafetyReduction * !opponent_has_queen;
-
-        if (danger > DangerThreshold) {
-            int penalty = danger * danger / std::max(1, DangerDivisor);
-            penalty = std::min(penalty, DangerMaxPenalty); // Cap extreme bounds
-
-            // Taper the safety penalty as the game state approaches an endgame
-            kingSafety[us] = make_score(-penalty, -penalty / std::max(1, SafetyEgDivisor));
-        }
-
-        // Apply a penalty if the king is currently in check
-        if (pos.attackers_to_exist(ksq, occ, enemies)) {
-            kingSafety[us] -= KingInCheckPenalty;
-        }
-    }
-
-    Value teamMg = VALUE_ZERO;
-    Value teamEg = VALUE_ZERO;
+    Value teamMg  = VALUE_ZERO;
+    Value teamEg  = VALUE_ZERO;
     Value enemyMg = VALUE_ZERO;
     Value enemyEg = VALUE_ZERO;
 
     Color stm = pos.side_to_move();
     Team usTeam = team_of(stm);
 
-    // 1. Calculate material, mobility, and safety for all colors
+    // 1. Calculate material, mobility, and threats for all colors
     for (int c = 0; c < COLOR_NB; ++c) {
         Color col = Color(c);
         
@@ -625,8 +408,6 @@ namespace {
         Value p_mobEg = eg_value(mobility[partner]);
 
         // Apply scaling to middle game and end game mobility scores.
-        // The comparison separates the teammates by relative strength, serving as a 
-        // framework for future asymmetric tuning.
         if (mobMg >= p_mobMg)
             mobMg = (mobMg * StrongerTeammateWeightMg) / 100;
         else
@@ -637,26 +418,21 @@ namespace {
         else
             mobEg = (mobEg * WeakerTeammateWeightEg) / 100;
 
-        Value safeMg = mg_value(kingSafety[col]);
-        Value safeEg = eg_value(kingSafety[col]);
-
         Value thrMg = mg_value(threats[col]);
         Value thrEg = eg_value(threats[col]);
 
-        Value colMg = matMg + psqMg + mobMg + safeMg + thrMg;
-        Value colEg = matEg + psqEg + mobEg + safeEg + thrEg;
+        Value colMg = matMg + psqMg + mobMg + thrMg;
+        Value colEg = matEg + psqEg + mobEg + thrEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
             Trace::add(PSQT_TERM, col, psqMg);
             Trace::add(MOBILITY, col, mobMg);
-            Trace::add(KING, col, safeMg);
+            Trace::add(KING, col, 0);
             Trace::add(THREAT, col, thrMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
-        // We use pure 32-bit Value additions instead of `Score` additions here to prevent 
-        // 4PC's massive team material sums from overflowing the packed 16-bit integers
         if (team_of(col) == usTeam) {
             teamMg += colMg;
             teamEg += colEg;
@@ -667,8 +443,6 @@ namespace {
     }
 
     // 2. Game Phase Interpolation
-    // Map total non-pawn material into [0, 128] phase range.
-    // 4PC: Limits are scaled by 2 to account for the additional players.
     const Value totalNonPawnMat = pos.non_pawn_material();
 
     int phase = totalNonPawnMat >= MidgameLimit ? 128
