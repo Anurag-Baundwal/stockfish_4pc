@@ -228,6 +228,8 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
             limits.infinite = 1;
         else if (token == "ponder")
             limits.ponderMode = true;
+        else if (token == "silent")
+            limits.silent = true;
     }
 
     return limits;
@@ -519,8 +521,8 @@ void UCIEngine::loop() {
         else if (token == "go")
         {
             // send info strings after the go command is sent for old GUIs and python-chess
-            print_info_string(engine.available_processors_information_as_string());
-            print_info_string(engine.thread_allocation_information_as_string());
+            // print_info_string(engine.available_processors_information_as_string());
+            // print_info_string(engine.thread_allocation_information_as_string());
             go(is);
         }
         else if (token == "bench")

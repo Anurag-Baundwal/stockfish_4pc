@@ -108,6 +108,7 @@ struct LimitsType {
         movestogo = depth = mate = perft = infinite = 0;
         nodes      = 0;
         ponderMode = false;
+        silent     = false;
     }
 
     bool use_time_management() const { return time[RED] || time[BLUE] || time[YELLOW] || time[GREEN]; }
@@ -117,6 +118,7 @@ struct LimitsType {
     int                      movestogo, depth, mate, perft, infinite;
     uint64_t                 nodes;
     bool                     ponderMode;
+    bool                     silent;
 };
 
 // The UCI stores the uci options, thread pool, and transposition table.

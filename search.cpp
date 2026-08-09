@@ -348,8 +348,10 @@ bool Search::Worker::iterative_deepening() {
             std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1);
 
             if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT)) {
-                main_manager()->pv(*this, threads, tt, rootDepth);
-                uciPvSent = (pvIdx + 1 == multiPV);
+                if (!limits.silent) {
+                    main_manager()->pv(*this, threads, tt, rootDepth);
+                    uciPvSent = (pvIdx + 1 == multiPV);
+                }
             }
 
             if (threads.stop) break;
