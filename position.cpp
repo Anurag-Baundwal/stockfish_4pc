@@ -1316,9 +1316,9 @@ bool Position::legal(Move m) const {
                break; 
             }
         }
-        Bitboard enemyPieces = pieces(~team_of(us));
-        return !(attacks_bb<ROOK>(ksq, occ) & enemyPieces & (pieces(ROOK) | pieces(QUEEN)))
-            && !(attacks_bb<BISHOP>(ksq, occ) & enemyPieces & (pieces(BISHOP) | pieces(QUEEN)));
+        Bitboard enemyPieces = pieces(~team_of(us)) & ~square_bb(to);
+        return !(attacks_bb<ROOK>(ksq, occ) & enemyPieces & ((pieces(ROOK) | pieces(QUEEN)) & ~square_bb(to)))
+            && !(attacks_bb<BISHOP>(ksq, occ) & enemyPieces & ((pieces(BISHOP) | pieces(QUEEN)) & ~square_bb(to)));
     }
 
     if (type_of(piece_on(from)) == KING) {
