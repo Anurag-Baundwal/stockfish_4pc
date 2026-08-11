@@ -195,7 +195,7 @@ void Search::Worker::start_searching() {
     if (bestThread->rootMoves[0].pv.size() > 1)
         ponder = UCIEngine::move(bestThread->rootMoves[0].pv[1]);
 
-    if (!uciPvSent || bestThread != this)
+    if (limits.silent || !uciPvSent || bestThread != this)
         main_manager()->pv(*bestThread, threads, tt, bestThread->completedDepth);
 
     auto bestmove = UCIEngine::move(bestThread->rootMoves[0].pv[0]);
@@ -308,7 +308,8 @@ bool Search::Worker::iterative_deepening() {
                 if (threads.stop) break;
 
                 // When failing high/low give some update before a re-search.
-                if (mainThread && multiPV == 1 && (bestValue <= alpha || bestValue >= beta)
+                if (mainThread && !limits.silent && multiPV == 1
+                    && (bestValue <= alpha || bestValue >= beta)
                     && nodes > NODES_LIMIT_OUTPUT)
                     main_manager()->pv(*this, threads, tt, rootDepth);
 
@@ -337,7 +338,8 @@ bool Search::Worker::iterative_deepening() {
             // Sort the PV lines searched so far so the GUI shows them in score order
             std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1);
 
-            if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT)) {
+            if (mainThread && !limits.silent && !threads.stop
+                && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT)) {
                 main_manager()->pv(*this, threads, tt, rootDepth);
                 uciPvSent = (pvIdx + 1 == multiPV);
             }
@@ -743,7 +745,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         ss->moveCount = ++moveCount;
         
-        if (rootNode && is_mainthread() && nodes > NODES_LIMIT_OUTPUT)
+        if (rootNode && is_mainthread() && !limits.silent && nodes > NODES_LIMIT_OUTPUT)
             main_manager()->updates.onIter({depth, UCIEngine::move(move), moveCount + pvIdx});
 
         if (PvNode) (ss + 1)->pv[0] = Move::none();
@@ -1335,7 +1337,9 @@ void SearchManager::pv(Search::Worker& worker, const ThreadPool& threads, const 
     
     (void)worker.pvIdx; 
 
-    size_t multiPV = std::min(size_t(worker.options["MultiPV"]), rootMoves.size());
+    size_t multiPV = worker.limits.silent
+                     ? 1
+                     : std::min(size_t(worker.options["MultiPV"]), rootMoves.size());
 
     for (size_t i = 0; i < multiPV; ++i) {
         bool updated = rootMoves[i].score != -VALUE_INFINITE;

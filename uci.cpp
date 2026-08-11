@@ -225,6 +225,8 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
             limits.infinite = 1;
         else if (token == "ponder")
             limits.ponderMode = true;
+        else if (token == "silent")
+            limits.silent = true;
     }
 
     return limits;
@@ -233,6 +235,13 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
 void UCIEngine::go(std::istringstream& is) {
     
     Search::LimitsType limits = parse_limits(is);
+
+    if (!limits.silent)
+    {
+        // Send info strings after the go command for old GUIs and python-chess.
+        print_info_string(engine.available_processors_information_as_string());
+        print_info_string(engine.thread_allocation_information_as_string());
+    }
 
     if (limits.perft)
         perft(limits);
@@ -514,12 +523,7 @@ void UCIEngine::loop() {
             sync_cout << "seelistok" << sync_endl;
         }
         else if (token == "go")
-        {
-            // send info strings after the go command is sent for old GUIs and python-chess
-            print_info_string(engine.available_processors_information_as_string());
-            print_info_string(engine.thread_allocation_information_as_string());
             go(is);
-        }
         else if (token == "bench")
             bench(is);
         else if (token == BenchmarkCommand)
