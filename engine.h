@@ -47,6 +47,7 @@ class Engine {
     void set_on_update_full(std::function<void(const Search::InfoFull&)>&& f);
     void set_on_iter(std::function<void(const Search::InfoIteration&)>&& f);
     void set_on_bestmove(std::function<void(std::string_view, std::string_view)>&& f);
+    void set_on_verify_network(std::function<void(std::string_view)>&& f);
 
     // set a new position, moves are in UCI format
     void set_position(const std::string& fen, const std::vector<std::string>& moves);
@@ -54,10 +55,10 @@ class Engine {
     // modifiers
     void resize_threads();
     void set_tt_size(size_t mb);
+    void set_ponderhit(bool);
     void search_clear();
     std::string load_nnue(const std::string& path);
-    std::string set_nnue_enabled(bool enabled);
-    std::string set_nnue_weight(int weight);
+    void verify_network(bool output = true) const;
 
     // utility functions
     const Position& position() const { return pos; }
@@ -85,13 +86,12 @@ class Engine {
     OptionsMap         options;
     TranspositionTable tt;
     Eval::NNUE::Network nnueNetwork;
-    bool                nnueEnabled = false;
-    int                 nnueWeight  = 50;
     std::string         binaryDirectory;
     ThreadPool         threads;
     SharedHistories    sharedHistory;
 
     Search::SearchManager::UpdateContext updateContext;
+    std::function<void(std::string_view)> onVerifyNetwork = [](std::string_view) {};
 };
 
 } // namespace Stockfish

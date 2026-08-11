@@ -17,8 +17,7 @@ namespace Stockfish::Eval::NNUE {
 
 using FeatureIndex = std::uint16_t;
 
-constexpr std::uint32_t FileVersion    = 1;
-constexpr std::uint32_t FileHeaderSize = 96;
+constexpr std::uint32_t FileHeaderSize = 108;
 
 constexpr std::array<std::uint8_t, 8> FileMagic = {
   {'4', 'P', 'C', 'N', 'N', 'U', 'E', '\0'}};
@@ -38,6 +37,9 @@ constexpr std::uint32_t L1Dimensions      = 16;
 constexpr std::uint32_t L1TrunkDimensions = L1Dimensions - 1;
 constexpr std::uint32_t L2InputDimensions = L1TrunkDimensions * 2;
 constexpr std::uint32_t L2Dimensions      = 32;
+constexpr std::uint32_t PsqtBucketCount   = 8;
+constexpr std::uint32_t LayerStackCount   = 8;
+constexpr std::uint32_t MaterialBucketDivisor = 8;
 
 // The small SF18 transformer is trained with 127 representing one. Stockfish
 // doubles those parameters while loading and divides paired products by 512.
@@ -49,15 +51,17 @@ constexpr std::uint32_t DenseWeightScale        = 64;
 constexpr std::uint32_t OutputScale             = 16;
 constexpr std::uint32_t NnueToValueScale        = 600;
 constexpr std::uint32_t LabelPawnValueEg        = PawnValueEg;
+constexpr std::uint32_t PsqtWeightScale         = OutputScale;
 
 constexpr std::size_t MaxDescriptionSize = 64 * 1024;
 
 constexpr std::string_view ArchitectureDescription =
-  "4pc-team-nnue-v1:3840x64->128x16->30x32->1;product=/128;"
-  "view-order=0,2,1,3;quant=127,127,64,16;bypass=600";
+  "4pc-team-nnue:3840x64+3840x8->8x(128x16->30x32->1);product=/128;"
+  "view-order=0,2,1,3;material=(pieces-1)/8;psqt=team-average/64;"
+  "quant=127,127,64,16;bypass=600";
 
 constexpr std::string_view FeatureSchemaDescription =
-  "4pc-relative-piece-square-v1:squares=160;order=red-rank-major;"
+  "4pc-relative-piece-square:squares=160;order=red-rank-major;"
   "roles=self,cw,partner,ccw;pieces=PNBRQK;orientation=relative-rank-file";
 
 constexpr std::uint64_t fnv1a_64(std::string_view bytes) {
@@ -77,6 +81,8 @@ constexpr std::size_t FeatureBiasBytes =
   AccumulatorDimensions * sizeof(std::int16_t);
 constexpr std::size_t FeatureWeightBytes =
   InputDimensions * AccumulatorDimensions * sizeof(std::int16_t);
+constexpr std::size_t PsqtWeightBytes =
+  InputDimensions * PsqtBucketCount * sizeof(std::int32_t);
 constexpr std::size_t L1BiasBytes = L1Dimensions * sizeof(std::int32_t);
 constexpr std::size_t L1WeightBytes =
   L1Dimensions * TransformedDimensions * sizeof(std::int8_t);
@@ -87,16 +93,17 @@ constexpr std::size_t OutputBiasBytes   = sizeof(std::int32_t);
 constexpr std::size_t OutputWeightBytes = L2Dimensions * sizeof(std::int8_t);
 
 constexpr std::size_t NetworkPayloadSize =
-  FeatureBiasBytes + FeatureWeightBytes + L1BiasBytes + L1WeightBytes + L2BiasBytes
-  + L2WeightBytes + OutputBiasBytes + OutputWeightBytes;
+  FeatureBiasBytes + FeatureWeightBytes + PsqtWeightBytes
+  + LayerStackCount * (L1BiasBytes + L1WeightBytes + L2BiasBytes + L2WeightBytes
+                       + OutputBiasBytes + OutputWeightBytes);
 
 static_assert(InputDimensions == 3840);
 static_assert(AccumulatorDimensions % 2 == 0);
 static_assert(TransformedDimensions == 128);
 static_assert(L2InputDimensions == 30);
-static_assert(NetworkPayloadSize == 494884);
-static_assert(ArchitectureHash == 0xA656C6B292E31721ULL);
-static_assert(FeatureSchemaHash == 0x371BCE4BFD0F23E9ULL);
+static_assert(NetworkPayloadSize == 640416);
+static_assert(ArchitectureHash == 0x0EA224BAB7B5D67AULL);
+static_assert(FeatureSchemaHash == 0x5A4E0C6EB13AD62FULL);
 
 }  // namespace Stockfish::Eval::NNUE
 

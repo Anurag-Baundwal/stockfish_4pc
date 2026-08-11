@@ -47,6 +47,8 @@ class Accumulator {
    public:
     using Lane  = std::array<std::int32_t, AccumulatorDimensions>;
     using Lanes = std::array<Lane, COLOR_NB>;
+    using PsqtLane = std::array<std::int32_t, PsqtBucketCount>;
+    using PsqtLanes = std::array<PsqtLane, COLOR_NB>;
 
     Accumulator() = default;
 
@@ -60,9 +62,11 @@ class Accumulator {
                      const Network&       network);
 
     const Lanes& lanes() const noexcept { return accumulation_; }
+    const PsqtLanes& psqt_lanes() const noexcept { return psqtAccumulation_; }
 
    private:
     Lanes         accumulation_{};
+    PsqtLanes     psqtAccumulation_{};
     std::uint64_t networkChecksum_ = 0;
     bool          computed_        = false;
 
