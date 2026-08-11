@@ -1,0 +1,38 @@
+# List of authors and contributors for Stockfish 4PC
+
+# Primary Developers
+Anurag Baundwal
+Original author and maintainer.
+
+Andrew Hinckley (luckalgorithm)
+NNUE architecture and training, general engine contributions (including macOS compatibility). Author of 4pc_arena, which is used alongside scm for engine strength testing and SPSA tuning.
+
+
+# Contributors & QA
+Moxile
+Match data generation (Datagen).
+
+Tony (tonyjh)
+Move generation debugging and QA assistance. Author of the TeamTerminator engine (used for strength testing baselines) and simplechessmatch (https://github.com/tonyjh/simplechessmatch).
+
+
+# -----------------------------------------------------------------------------
+# Acknowledgements and Upstream Projects
+# -----------------------------------------------------------------------------
+# While Stockfish 4PC was written from scratch for 4-player chess teams, its 
+# structural design deliberately mirrors the official Stockfish engine to 
+# facilitate the adaptation of advanced search ideas. 
+# 
+# The engine borrows several concepts and lines of code verbatim from:
+# - Stockfish 18 (General search and engine structure)
+# - Stockfish 11 (Hand-Crafted Evaluation - HCE)
+# - Fairy Stockfish (Logic for handling king captures)
+#
+# We are immensely grateful to the developers of these incredible open-source 
+# projects. You can find the full lists of their authors and contributors below:
+# 
+# Original Stockfish Authors:
+# https://github.com/official-stockfish/Stockfish/blob/master/AUTHORS
+# 
+# Fairy Stockfish Authors:
+# https://github.com/fairy-stockfish/Fairy-Stockfish/blob/master/AUTHORS
