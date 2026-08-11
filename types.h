@@ -58,7 +58,7 @@ using Bitboard = my_math::FastUint256;
 using Key = uint64_t; 
 using Depth = int;
 
-constexpr int MAX_MOVES = 256;
+constexpr int MAX_MOVES = 512;
 constexpr int MAX_PLY   = 246;
 
 // ------------------------------------

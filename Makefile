@@ -71,7 +71,7 @@ else ifeq ($(UNAME_S),Linux)
 else
     # Windows / MSYS2 / MinGW
     LDFLAGS += -static -static-libgcc -static-libstdc++ -lpthread
-    LDFLAGS += -Wl,--stack,4194304
+    LDFLAGS += -Wl,--stack,8388608
     EXE ?= stockfish_4pc.exe
 endif
 
