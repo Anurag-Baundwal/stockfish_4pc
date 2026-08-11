@@ -31,8 +31,8 @@ std::string engine_version_info() {
 
 std::string engine_info(bool to_uci) {
     std::string info = "Stockfish 4PC " + engine_version_info();
-    if (!to_uci)
-        info += " by Anurag";
+    if (to_uci)
+        info += "\nid author the Stockfish 4PC developers";
     return info;
 }
 
