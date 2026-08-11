@@ -16,6 +16,9 @@ class Position;
 
 namespace Eval {
 
+// The default net name is also used by the build to embed the network.
+#define EvalFileDefaultName "nn-42cfde7b8b166d79.nnue"
+
 // A standard small bonus given to the side to move
 constexpr Value Tempo = Value(28);
 

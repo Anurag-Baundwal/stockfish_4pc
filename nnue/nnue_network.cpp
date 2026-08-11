@@ -11,9 +11,15 @@
 #include <limits>
 #include <utility>
 
+#define INCBIN_SILENCE_BITCODE_WARNING
+#include "../incbin/incbin.h"
+#include "../evaluate.h"
 #include "nnue_accumulator.h"
 #include "nnue_features.h"
 #include "../position.h"
+
+// Embed the default efficiently updatable neural network in the engine binary.
+INCBIN(EmbeddedNNUE, "nnue/" EvalFileDefaultName);
 
 namespace Stockfish::Eval::NNUE {
 namespace {
@@ -223,7 +229,16 @@ bool Network::load(const std::string& fileName, std::string& error) {
     }
 
     Network candidate;
-    if (!candidate.load_bytes(bytes, fileName, error))
+    if (!candidate.load_bytes(bytes.data(), bytes.size(), fileName, error))
+        return false;
+
+    *this = std::move(candidate);
+    return true;
+}
+
+bool Network::load_internal(std::string& error) {
+    Network candidate;
+    if (!candidate.load_bytes(gEmbeddedNNUEData, gEmbeddedNNUESize, EvalFileDefaultName, error))
         return false;
 
     *this = std::move(candidate);
@@ -233,52 +248,50 @@ bool Network::load(const std::string& fileName, std::string& error) {
 void Network::clear() noexcept {
     featureBiases_.fill(0);
     featureWeights_.clear();
-    l1Biases_.fill(0);
-    l1Weights_.fill(0);
-    l2Biases_.fill(0);
-    l2Weights_.fill(0);
-    outputBias_ = 0;
-    outputWeights_.fill(0);
+    psqtWeights_.clear();
+    layerStacks_ = {};
     metadata_ = {};
     loaded_   = false;
 }
 
-bool Network::load_bytes(const std::vector<std::uint8_t>& bytes,
-                         const std::string&               source,
-                         std::string&                     error) {
+bool Network::load_bytes(const std::uint8_t* bytes,
+                         std::size_t         size,
+                         const std::string&  source,
+                         std::string&        error) {
     auto reject = [&](const std::string& reason) {
         error = "invalid NNUE network: " + reason;
         return false;
     };
 
-    ByteReader header(bytes.data(), bytes.size());
+    ByteReader header(bytes, size);
     std::array<std::uint8_t, FileMagic.size()> magic{};
     if (!header.read_bytes(magic.data(), magic.size()) || magic != FileMagic)
         return reject("bad magic");
 
-    std::uint32_t version, headerSize;
+    std::uint32_t headerSize;
     std::uint64_t architectureHash, featureHash;
     std::uint32_t inputDimensions, accumulatorDimensions, transformedDimensions;
     std::uint32_t l1Dimensions, l2InputDimensions, l2Dimensions;
     std::uint32_t featureScale, activationScale, denseScale, outputScale, pawnValueEg;
+    std::uint32_t psqtBucketCount, layerStackCount, materialBucketDivisor, psqtWeightScale;
     std::uint32_t descriptionSize;
     std::uint64_t payloadSize, expectedChecksum;
 
-    if (!header.read_u32(version) || !header.read_u32(headerSize)
+    if (!header.read_u32(headerSize)
         || !header.read_u64(architectureHash) || !header.read_u64(featureHash)
         || !header.read_u32(inputDimensions) || !header.read_u32(accumulatorDimensions)
         || !header.read_u32(transformedDimensions) || !header.read_u32(l1Dimensions)
         || !header.read_u32(l2InputDimensions) || !header.read_u32(l2Dimensions)
         || !header.read_u32(featureScale) || !header.read_u32(activationScale)
         || !header.read_u32(denseScale) || !header.read_u32(outputScale)
-        || !header.read_u32(pawnValueEg) || !header.read_u32(descriptionSize)
+        || !header.read_u32(pawnValueEg) || !header.read_u32(psqtBucketCount)
+        || !header.read_u32(layerStackCount) || !header.read_u32(materialBucketDivisor)
+        || !header.read_u32(psqtWeightScale) || !header.read_u32(descriptionSize)
         || !header.read_u64(payloadSize) || !header.read_u64(expectedChecksum))
         return reject("truncated header");
 
     if (header.position() != FileHeaderSize || headerSize != FileHeaderSize)
         return reject("unsupported header size");
-    if (version != FileVersion)
-        return reject("unsupported version");
     if (architectureHash != ArchitectureHash)
         return reject("architecture hash mismatch");
     if (featureHash != FeatureSchemaHash)
@@ -291,6 +304,9 @@ bool Network::load_bytes(const std::vector<std::uint8_t>& bytes,
         || denseScale != DenseWeightScale || outputScale != OutputScale
         || pawnValueEg != LabelPawnValueEg)
         return reject("quantization constants mismatch");
+    if (psqtBucketCount != PsqtBucketCount || layerStackCount != LayerStackCount
+        || materialBucketDivisor != MaterialBucketDivisor || psqtWeightScale != PsqtWeightScale)
+        return reject("PSQT constants mismatch");
     if (descriptionSize > MaxDescriptionSize)
         return reject("description is too large");
     if (payloadSize != NetworkPayloadSize)
@@ -298,10 +314,10 @@ bool Network::load_bytes(const std::vector<std::uint8_t>& bytes,
 
     const std::uint64_t expectedFileSize =
       std::uint64_t(FileHeaderSize) + descriptionSize + payloadSize;
-    if (bytes.size() != expectedFileSize)
-        return reject(bytes.size() < expectedFileSize ? "truncated file" : "trailing bytes");
+    if (size != expectedFileSize)
+        return reject(size < expectedFileSize ? "truncated file" : "trailing bytes");
 
-    const std::uint8_t* descriptionData = bytes.data() + FileHeaderSize;
+    const std::uint8_t* descriptionData = bytes + FileHeaderSize;
     if (!valid_utf8(descriptionData, descriptionSize))
         return reject("description is not valid UTF-8");
 
@@ -319,25 +335,25 @@ bool Network::load_bytes(const std::vector<std::uint8_t>& bytes,
         if (!tensors.read_i16(value))
             return reject("truncated feature weights");
 
-    for (std::int32_t& value : l1Biases_)
+    psqtWeights_.resize(std::size_t(InputDimensions) * PsqtBucketCount);
+    for (std::int32_t& value : psqtWeights_)
         if (!tensors.read_i32(value))
-            return reject("truncated first-layer biases");
-    for (std::int8_t& value : l1Weights_)
-        if (!tensors.read_i8(value))
-            return reject("truncated first-layer weights");
+            return reject("truncated PSQT weights");
 
-    for (std::int32_t& value : l2Biases_)
-        if (!tensors.read_i32(value))
-            return reject("truncated second-layer biases");
-    for (std::int8_t& value : l2Weights_)
-        if (!tensors.read_i8(value))
-            return reject("truncated second-layer weights");
-
-    if (!tensors.read_i32(outputBias_))
-        return reject("truncated output bias");
-    for (std::int8_t& value : outputWeights_)
-        if (!tensors.read_i8(value))
-            return reject("truncated output weights");
+    for (LayerStack& stack : layerStacks_)
+    {
+        for (std::int32_t& value : stack.l1Biases)
+            if (!tensors.read_i32(value)) return reject("truncated first-layer biases");
+        for (std::int8_t& value : stack.l1Weights)
+            if (!tensors.read_i8(value)) return reject("truncated first-layer weights");
+        for (std::int32_t& value : stack.l2Biases)
+            if (!tensors.read_i32(value)) return reject("truncated second-layer biases");
+        for (std::int8_t& value : stack.l2Weights)
+            if (!tensors.read_i8(value)) return reject("truncated second-layer weights");
+        if (!tensors.read_i32(stack.outputBias)) return reject("truncated output bias");
+        for (std::int8_t& value : stack.outputWeights)
+            if (!tensors.read_i8(value)) return reject("truncated output weights");
+    }
 
     if (tensors.remaining() != 0)
         return reject("unconsumed payload bytes");
@@ -357,10 +373,11 @@ Value Network::evaluate_full(const Position& pos) const {
 
     Accumulator accumulator;
     accumulator.refresh(pos, *this);
-    return evaluate(accumulator, pos.side_to_move());
+    return evaluate(accumulator, pos);
 }
 
-Value Network::evaluate(const Accumulator& accumulator, Color sideToMove) const {
+Value Network::evaluate(const Accumulator& accumulator, const Position& pos) const {
+    const Color sideToMove = pos.side_to_move();
     if (!loaded_ || !accumulator.valid_for(*this) || sideToMove < RED || sideToMove >= COLOR_NB)
         return VALUE_NONE;
 
@@ -383,13 +400,18 @@ Value Network::evaluate(const Accumulator& accumulator, Color sideToMove) const 
         }
     }
 
+    const std::size_t bucket = std::min<std::size_t>(
+      (std::max(pos.count<ALL_PIECES>(), 1) - 1) / MaterialBucketDivisor,
+      PsqtBucketCount - 1);
+    const LayerStack& stack = layerStacks_[bucket];
+
     std::array<std::int64_t, L1Dimensions> l1{};
     for (std::size_t output = 0; output < L1Dimensions; ++output)
     {
-        std::int64_t sum = l1Biases_[output];
+        std::int64_t sum = stack.l1Biases[output];
         const std::size_t weightOffset = output * TransformedDimensions;
         for (std::size_t input = 0; input < TransformedDimensions; ++input)
-            sum += std::int32_t(l1Weights_[weightOffset + input]) * transformed[input];
+            sum += std::int32_t(stack.l1Weights[weightOffset + input]) * transformed[input];
         l1[output] = sum;
     }
 
@@ -404,21 +426,25 @@ Value Network::evaluate(const Accumulator& accumulator, Color sideToMove) const 
     std::array<std::uint8_t, L2Dimensions> l2Activation{};
     for (std::size_t output = 0; output < L2Dimensions; ++output)
     {
-        std::int64_t sum = l2Biases_[output];
+        std::int64_t sum = stack.l2Biases[output];
         const std::size_t weightOffset = output * L2InputDimensions;
         for (std::size_t input = 0; input < L2InputDimensions; ++input)
-            sum += std::int32_t(l2Weights_[weightOffset + input]) * l2Input[input];
+            sum += std::int32_t(stack.l2Weights[weightOffset + input]) * l2Input[input];
         l2Activation[output] = clipped_activation(sum);
     }
 
-    std::int64_t output = outputBias_;
+    std::int64_t output = stack.outputBias;
     for (std::size_t input = 0; input < L2Dimensions; ++input)
-        output += std::int32_t(outputWeights_[input]) * l2Activation[input];
+        output += std::int32_t(stack.outputWeights[input]) * l2Activation[input];
 
     const std::int64_t bypass =
       l1[L1TrunkDimensions] * (NnueToValueScale * OutputScale)
       / (ActivationScale * DenseWeightScale);
-    const Value value = Value((output + bypass) / OutputScale);
+    const auto& psqt = accumulator.psqtAccumulation_;
+    const std::int64_t psqtRaw = psqt[order[0]][bucket] + psqt[order[1]][bucket]
+                               - psqt[order[2]][bucket] - psqt[order[3]][bucket];
+    const std::int64_t psqtValue = psqtRaw / (4 * PsqtWeightScale);
+    const Value value = Value((output + bypass) / OutputScale + psqtValue);
 
     return std::clamp(value, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
 }

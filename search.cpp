@@ -17,7 +17,6 @@
 #include <utility>
 
 #include "bitboard.h"
-#include "evaluate.h"
 #include "history.h"
 #include "misc.h"
 #include "movegen.h"
@@ -117,8 +116,7 @@ void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThr
 Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
     : sharedHistory(sharedState.sharedHistory), threadIdx(threadId), manager(std::move(sm)),
       options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt),
-      nnueNetwork(sharedState.nnueNetwork), nnueEnabled(sharedState.nnueEnabled),
-      nnueWeight(sharedState.nnueWeight) {
+      nnueNetwork(sharedState.nnueNetwork) {
     clear();
 }
 
@@ -154,10 +152,7 @@ void Search::Worker::clear() {
 void Search::Worker::start_searching() {
     lastIterationPV.clear();
 
-    if (nnueEnabled && nnueWeight > 0)
-        nnueAccumulator.reset(rootPos, nnueNetwork);
-    else
-        nnueAccumulator.reset();
+    nnueAccumulator.reset(rootPos, nnueNetwork);
 
     // Non-main threads go directly to iterative_deepening()
     if (!is_mainthread()) {
@@ -470,12 +465,9 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
     
     pos.do_move(move, st, &tt);
 
-    if (nnueEnabled && nnueWeight > 0)
-    {
-        const bool pushed = nnueAccumulator.push(st);
-        assert(pushed);
-        (void) pushed;
-    }
+    const bool pushed = nnueAccumulator.push(st);
+    assert(pushed);
+    (void) pushed;
 
     if (ss != nullptr) {
         ss->currentMove = move;
@@ -486,12 +478,9 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
 
 void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss) {
     pos.do_null_move(st);
-    if (nnueEnabled && nnueWeight > 0)
-    {
-        const bool pushed = nnueAccumulator.push_null();
-        assert(pushed);
-        (void) pushed;
-    }
+    const bool pushed = nnueAccumulator.push_null();
+    assert(pushed);
+    (void) pushed;
     if (ss != nullptr) {
         ss->currentMove = Move::null();
         ss->continuationHistory = &continuationHistory[0][0][0][0];
@@ -500,22 +489,16 @@ void Search::Worker::do_null_move(Position& pos, StateInfo& st, Stack* const ss)
 }
 
 void Search::Worker::undo_null_move(Position& pos) {
-    if (nnueEnabled && nnueWeight > 0)
-    {
-        const bool popped = nnueAccumulator.pop();
-        assert(popped);
-        (void) popped;
-    }
+    const bool popped = nnueAccumulator.pop();
+    assert(popped);
+    (void) popped;
     pos.undo_null_move();
 }
 
 void Search::Worker::undo_move(Position& pos, const Move move) {
-    if (nnueEnabled && nnueWeight > 0)
-    {
-        const bool popped = nnueAccumulator.pop();
-        assert(popped);
-        (void) popped;
-    }
+    const bool popped = nnueAccumulator.pop();
+    assert(popped);
+    (void) popped;
     pos.undo_move(move);
 }
 
@@ -1346,19 +1329,9 @@ TimePoint Search::Worker::elapsed_time() const {
 }
 
 Value Search::Worker::evaluate(const Position& pos) {
-    if (!nnueEnabled || nnueWeight == 0)
-        return Eval::evaluate(pos);
-
     const Value nnueValue = nnueAccumulator.evaluate(pos, nnueNetwork);
     assert(nnueValue != VALUE_NONE);
-    if (nnueValue == VALUE_NONE)
-        return VALUE_ZERO;
-
-    if (nnueWeight == 100)
-        return nnueValue;
-
-    const Value hceValue = Eval::evaluate(pos);
-    return Value((int(nnueValue) * nnueWeight + int(hceValue) * (100 - nnueWeight)) / 100);
+    return nnueValue == VALUE_NONE ? VALUE_ZERO : nnueValue;
 }
 
 // Used to detect when we are out of available time and thus stop the search.

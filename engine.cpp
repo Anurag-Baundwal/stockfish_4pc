@@ -5,6 +5,7 @@
 
 #include "engine.h"
 
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -34,9 +35,8 @@ constexpr auto StartFEN =
     "x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/"
     "x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
 
-constexpr int  MaxHashMB       = 33554432;
-constexpr int  MaxThreads      = 1024;
-constexpr auto EvalFileDefault = "nnue/nn-c3a96d282b23d2ef.nnue";
+constexpr int MaxHashMB  = 33554432;
+constexpr int MaxThreads = 1024;
 
 namespace {
 
@@ -96,27 +96,18 @@ Engine::Engine(const std::string& binaryPath) :
 
     options.add("nodestime", Option(0, 0, 10000));
 
-    options.add("EvalFile", Option(EvalFileDefault, [this](const Option& o) {
+    options.add("EvalFile", Option(EvalFileDefaultName, [this](const Option& o) {
         return load_nnue(std::string(o));
     }));
 
-    options.add("Use NNUE", Option(true, [this](const Option& o) {
-        return set_nnue_enabled(int(o) != 0);
-    }));
-
-    options.add("NNUE Weight", Option(50, 0, 100, [this](const Option& o) {
-        return set_nnue_weight(int(o));
-    }));
-
     // Initialize the ThreadPool with initial option values
-    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled,
-                                    nnueWeight);
+    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork);
     threads.set(sharedState, updateContext);
 
     set_tt_size(options["Hash"]);
 
     std::string error;
-    nnueEnabled = nnueNetwork.load(resolve_nnue_path(EvalFileDefault), error);
+    nnueNetwork.load_internal(error);
 }
 
 std::uint64_t Engine::perft(int depth) {
@@ -124,12 +115,7 @@ std::uint64_t Engine::perft(int depth) {
 }
 
 void Engine::go(Search::LimitsType& limits) {
-    if (int(options["Use NNUE"]) && nnueWeight > 0 && !nnueEnabled)
-    {
-        sync_cout << "info string NNUE search refused: load a valid EvalFile or disable Use NNUE"
-                  << sync_endl;
-        return;
-    }
+    verify_network(!limits.silent);
     threads.start_thinking(options, pos, states, limits);
 }
 
@@ -177,8 +163,7 @@ std::string Engine::resolve_nnue_path(const std::string& path) const {
 
 void Engine::resize_threads() {
     threads.wait_for_search_finished();
-    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork, nnueEnabled,
-                                    nnueWeight);
+    Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork);
     threads.set(sharedState, updateContext);
     
     // Re-clear TT with new thread count to optimize parallel memory alignment
@@ -190,6 +175,8 @@ void Engine::set_tt_size(size_t mb) {
     tt.resize(mb, threads); // Parallel Memory Clearing
 }
 
+void Engine::set_ponderhit(bool b) { threads.main_manager()->ponder = b; }
+
 void Engine::search_clear() {
     wait_for_search_finished();
     tt.clear(threads);
@@ -199,76 +186,48 @@ void Engine::search_clear() {
 std::string Engine::load_nnue(const std::string& path) {
     wait_for_search_finished();
 
-    if (path.empty())
-    {
-        nnueEnabled = false;
-        nnueNetwork.clear();
-        search_clear();
-        return "EvalFile cleared; NNUE disabled";
-    }
-
-    const std::string resolvedPath = resolve_nnue_path(path);
-    std::string       error;
-    if (!nnueNetwork.load(resolvedPath, error))
+    const bool        useDefault = path.empty() || path == EvalFileDefaultName;
+    const std::string source = useDefault ? EvalFileDefaultName : resolve_nnue_path(path);
+    std::string error;
+    if (!(useDefault ? nnueNetwork.load_internal(error) : nnueNetwork.load(source, error)))
     {
         // Network::load() is transactional, but a failed requested EvalFile
         // must never leave search silently using an older network.
-        nnueEnabled = false;
         search_clear();
         return "NNUE load failed: " + error;
     }
 
-    nnueEnabled = int(options["Use NNUE"]) != 0;
     search_clear();
 
     std::ostringstream message;
-    message << "Loaded NNUE " << resolvedPath << " (payload 0x" << std::hex
+    message << "Loaded NNUE " << source << " (payload 0x" << std::hex
             << nnueNetwork.checksum() << std::dec << ')';
-    if (!nnueEnabled)
-        message << "; set Use NNUE to true to enable it";
     return message.str();
 }
 
-std::string Engine::set_nnue_enabled(bool enabled) {
-    wait_for_search_finished();
-
-    if (!enabled)
-    {
-        nnueEnabled = false;
-        search_clear();
-        return "NNUE disabled; using classical evaluation";
-    }
-
+void Engine::verify_network(bool output) const {
     const std::string path = options.count("EvalFile") ? std::string(options["EvalFile"]) : "";
-    if (path.empty())
+    const bool useDefault = path.empty() || path == EvalFileDefaultName;
+    const std::string source = useDefault ? EvalFileDefaultName : resolve_nnue_path(path);
+    const std::string displayName = useDefault ? EvalFileDefaultName : path;
+
+    if (!nnueNetwork.loaded() || nnueNetwork.metadata().sourceFile != source)
     {
-        nnueEnabled = false;
-        return "NNUE remains disabled: EvalFile is empty";
+        onVerifyNetwork("Network evaluation parameters compatible with the engine must be available.\n"
+                        "The network file " + displayName + " was not loaded successfully.\n"
+                        "The engine will be terminated now.");
+        std::exit(EXIT_FAILURE);
     }
 
-    const std::string resolvedPath = resolve_nnue_path(path);
-    if (!nnueNetwork.loaded() || nnueNetwork.metadata().sourceFile != resolvedPath)
+    if (output)
     {
-        std::string error;
-        if (!nnueNetwork.load(resolvedPath, error))
-        {
-            nnueEnabled = false;
-            return "NNUE remains disabled: " + error;
-        }
+        std::ostringstream message;
+        message << "NNUE evaluation using " << displayName << " ("
+                << Eval::NNUE::NetworkPayloadSize / (1024 * 1024) << "MiB, ("
+                << Eval::NNUE::InputDimensions << ", " << Eval::NNUE::TransformedDimensions << ", "
+                << Eval::NNUE::L1TrunkDimensions << ", " << Eval::NNUE::L2Dimensions << ", 1))";
+        onVerifyNetwork(message.str());
     }
-
-    nnueEnabled = true;
-    search_clear();
-    return "NNUE enabled using " + nnueNetwork.metadata().sourceFile;
-}
-
-std::string Engine::set_nnue_weight(int weight) {
-    wait_for_search_finished();
-
-    nnueWeight = weight;
-    search_clear();
-
-    return "NNUE weight set to " + std::to_string(weight) + "%";
 }
 
 // Callbacks
@@ -285,6 +244,9 @@ void Engine::set_on_iter(std::function<void(const Search::InfoIteration&)>&& f) 
 void Engine::set_on_bestmove(std::function<void(std::string_view, std::string_view)>&& f) { 
     updateContext.onBestmove = std::move(f); 
 }
+void Engine::set_on_verify_network(std::function<void(std::string_view)>&& f) {
+    onVerifyNetwork = std::move(f);
+}
 
 // utility functions
 
@@ -293,32 +255,16 @@ void Engine::trace_eval() const {
     Position     p;
     p.set(pos.fen(), &trace_states->back());
     
-    if (nnueEnabled)
-    {
-        const Value nnueValue = nnueNetwork.evaluate_full(p);
-        std::ostringstream trace;
-        trace << "\nNNUE evaluation\n"
-              << "Network: " << nnueNetwork.metadata().sourceFile << '\n'
-              << "Payload: 0x" << std::hex << nnueNetwork.checksum() << std::dec << '\n'
-              << "NNUE weight: " << nnueWeight << "%\n"
-              << "Raw Value: " << nnueValue << '\n'
-              << "UCI centipawns: " << nnueValue * 100 / PawnValueEg << '\n';
+    verify_network();
 
-        if (nnueWeight < 100 && !p.checkers())
-        {
-            const Value hceValue = Eval::evaluate(p);
-            const Value blendedValue =
-              Value((int(nnueValue) * nnueWeight + int(hceValue) * (100 - nnueWeight)) / 100);
-            trace << "HCE Value: " << hceValue << '\n'
-                  << "Blended Value: " << blendedValue << '\n'
-                  << "Blended UCI centipawns: " << blendedValue * 100 / PawnValueEg << '\n';
-        }
-
-        trace << "\nClassical comparison\n" << Eval::trace(p);
-        sync_cout << trace.str() << sync_endl;
-    }
-    else
-        sync_cout << "\nClassical evaluation (NNUE disabled)\n" << Eval::trace(p) << sync_endl;
+    const Value nnueValue = nnueNetwork.evaluate_full(p);
+    std::ostringstream trace;
+    trace << "\nNNUE evaluation\n"
+          << "Network: " << nnueNetwork.metadata().sourceFile << '\n'
+          << "Payload: 0x" << std::hex << nnueNetwork.checksum() << std::dec << '\n'
+          << "Raw Value: " << nnueValue << '\n'
+          << "UCI centipawns: " << nnueValue * 100 / PawnValueEg << '\n';
+    sync_cout << trace.str() << sync_endl;
 }
 
 const OptionsMap& Engine::get_options() const { return options; }

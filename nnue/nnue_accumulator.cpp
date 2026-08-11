@@ -39,6 +39,8 @@ void Accumulator::refresh(const Position& pos, const Network& network) {
 
     for (auto& lane : accumulation_)
         std::copy(network.feature_biases().begin(), network.feature_biases().end(), lane.begin());
+    for (auto& lane : psqtAccumulation_)
+        lane.fill(0);
 
     Bitboard occupied = pos.pieces();
     while (occupied)
@@ -56,6 +58,9 @@ void Accumulator::refresh(const Position& pos, const Network& network) {
             const std::int16_t* weights = network.feature_weights(feature);
             for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
                 accumulation_[viewpoint][i] += weights[i];
+            const std::int32_t* psqt = network.psqt_weights(feature);
+            for (std::size_t i = 0; i < PsqtBucketCount; ++i)
+                psqtAccumulation_[viewpoint][i] += psqt[i];
         }
     }
 
@@ -71,6 +76,7 @@ bool Accumulator::update_from(const Accumulator& previous,
         return false;
 
     accumulation_ = previous.accumulation_;
+    psqtAccumulation_ = previous.psqtAccumulation_;
 
     for (std::size_t changeIndex = 0; changeIndex < dirty.count; ++changeIndex)
     {
@@ -89,6 +95,9 @@ bool Accumulator::update_from(const Accumulator& previous,
             const std::int16_t* weights = network.feature_weights(feature);
             for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
                 accumulation_[viewpoint][i] += int(change.delta) * weights[i];
+            const std::int32_t* psqt = network.psqt_weights(feature);
+            for (std::size_t i = 0; i < PsqtBucketCount; ++i)
+                psqtAccumulation_[viewpoint][i] += int(change.delta) * psqt[i];
         }
     }
 
@@ -173,7 +182,7 @@ Value AccumulatorStack::evaluate(const Position& pos, const Network& network) {
             entries_[depth_].accumulator.refresh(pos, network);
     }
 
-    return network.evaluate(entries_[depth_].accumulator, pos.side_to_move());
+    return network.evaluate(entries_[depth_].accumulator, pos);
 }
 
 }  // namespace Stockfish::Eval::NNUE

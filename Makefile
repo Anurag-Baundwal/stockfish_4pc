@@ -10,10 +10,9 @@ LDFLAGS  = -O3 -march=native -flto=auto
 # Git/build info for versioning
 GIT_SHA       := $(shell git rev-parse HEAD 2>/dev/null | cut -c 1-8 || true)
 GIT_DATE      := $(shell git show -s --date=format:%Y%m%d --format=%cd HEAD 2>/dev/null || true)
-COMPILER_DATE := $(shell date +%Y%m%d 2>/dev/null || echo "unknown")
-BUILD_DATE    := $(if $(GIT_DATE),$(GIT_DATE),$(COMPILER_DATE))
+GIT_DIFFINDEX := $(shell git update-index --refresh >/dev/null 2>&1; git -c core.filemode=false -c core.autocrlf=false diff-index --quiet HEAD -- 2>/dev/null; [ $$? -eq 1 ] && echo 1 || true)
 
-CXXFLAGS += $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) -DBUILD_DATE=$(BUILD_DATE)
+CXXFLAGS += $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-DGIT_DATE=$(GIT_DATE)) $(if $(GIT_DIFFINDEX),-DGIT_DIFFINDEX=$(GIT_DIFFINDEX))
 
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
