@@ -79,8 +79,7 @@ Engine::Engine(const std::string& binaryPath) :
 
     options.add("Hash", Option(16, 1, MaxHashMB, [this](const Option& o) {
         set_tt_size(o);
-        int mb = o; // Triggers the implicit cast to int
-        return "Using " + std::to_string(mb) + " MB for hash table";
+        return std::nullopt;
     }));
 
     options.add("Clear Hash", Option([this](const Option&) {
