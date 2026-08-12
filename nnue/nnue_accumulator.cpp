@@ -93,11 +93,22 @@ bool Accumulator::update_from(const Accumulator& previous,
                 return false;
 
             const std::int16_t* weights = network.feature_weights(feature);
-            for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
-                accumulation_[viewpoint][i] += int(change.delta) * weights[i];
-            const std::int32_t* psqt = network.psqt_weights(feature);
-            for (std::size_t i = 0; i < PsqtBucketCount; ++i)
-                psqtAccumulation_[viewpoint][i] += int(change.delta) * psqt[i];
+            const std::int32_t* psqt    = network.psqt_weights(feature);
+
+            if (change.delta > 0)
+            {
+                for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
+                    accumulation_[viewpoint][i] += weights[i];
+                for (std::size_t i = 0; i < PsqtBucketCount; ++i)
+                    psqtAccumulation_[viewpoint][i] += psqt[i];
+            }
+            else
+            {
+                for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
+                    accumulation_[viewpoint][i] -= weights[i];
+                for (std::size_t i = 0; i < PsqtBucketCount; ++i)
+                    psqtAccumulation_[viewpoint][i] -= psqt[i];
+            }
         }
     }
 

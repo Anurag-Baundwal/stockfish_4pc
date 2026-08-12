@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
-#include <limits>
 #include <utility>
 
 #define INCBIN_SILENCE_BITCODE_WARNING
@@ -177,13 +176,8 @@ bool valid_utf8(const std::uint8_t* data, std::size_t size) noexcept {
     return true;
 }
 
-std::int64_t arithmetic_shift_right(std::int64_t value, unsigned bits) noexcept {
-    const std::int64_t divisor = std::int64_t(1) << bits;
-    return value >= 0 ? value / divisor : -((-value + divisor - 1) / divisor);
-}
-
-std::uint8_t clipped_activation(std::int64_t value) noexcept {
-    return std::uint8_t(std::clamp<std::int64_t>(arithmetic_shift_right(value, 6), 0, 127));
+std::uint8_t clipped_activation(std::int32_t value) noexcept {
+    return std::uint8_t(std::clamp(value >> WeightScaleBits, 0, 127));
 }
 
 }  // namespace
@@ -405,10 +399,10 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
       PsqtBucketCount - 1);
     const LayerStack& stack = layerStacks_[bucket];
 
-    std::array<std::int64_t, L1Dimensions> l1{};
+    std::array<std::int32_t, L1Dimensions> l1{};
     for (std::size_t output = 0; output < L1Dimensions; ++output)
     {
-        std::int64_t sum = stack.l1Biases[output];
+        std::int32_t sum = stack.l1Biases[output];
         const std::size_t weightOffset = output * TransformedDimensions;
         for (std::size_t input = 0; input < TransformedDimensions; ++input)
             sum += std::int32_t(stack.l1Weights[weightOffset + input]) * transformed[input];
@@ -418,27 +412,30 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
     std::array<std::uint8_t, L2InputDimensions> l2Input{};
     for (std::size_t i = 0; i < L1TrunkDimensions; ++i)
     {
-        const std::int64_t square = l1[i] * l1[i];
-        l2Input[i] = std::uint8_t(std::min<std::int64_t>(127, square >> 19));
+        const std::int64_t square = std::int64_t(l1[i]) * l1[i];
+        l2Input[i] =
+          // Really should be /127 but we need to make it fast so we right-shift
+          // by an extra 7 bits instead. Needs to be accounted for in the trainer.
+          std::uint8_t(std::min<std::int64_t>(127, square >> (2 * WeightScaleBits + 7)));
         l2Input[L1TrunkDimensions + i] = clipped_activation(l1[i]);
     }
 
     std::array<std::uint8_t, L2Dimensions> l2Activation{};
     for (std::size_t output = 0; output < L2Dimensions; ++output)
     {
-        std::int64_t sum = stack.l2Biases[output];
+        std::int32_t sum = stack.l2Biases[output];
         const std::size_t weightOffset = output * L2InputDimensions;
         for (std::size_t input = 0; input < L2InputDimensions; ++input)
             sum += std::int32_t(stack.l2Weights[weightOffset + input]) * l2Input[input];
         l2Activation[output] = clipped_activation(sum);
     }
 
-    std::int64_t output = stack.outputBias;
+    std::int32_t output = stack.outputBias;
     for (std::size_t input = 0; input < L2Dimensions; ++input)
         output += std::int32_t(stack.outputWeights[input]) * l2Activation[input];
 
     const std::int64_t bypass =
-      l1[L1TrunkDimensions] * (NnueToValueScale * OutputScale)
+      std::int64_t(l1[L1TrunkDimensions]) * (NnueToValueScale * OutputScale)
       / (ActivationScale * DenseWeightScale);
     const auto& psqt = accumulator.psqtAccumulation_;
     const std::int64_t psqtRaw = psqt[order[0]][bucket] + psqt[order[1]][bucket]

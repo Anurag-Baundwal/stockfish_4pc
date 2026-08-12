@@ -48,6 +48,7 @@ constexpr std::uint32_t MaterialBucketDivisor = 8;
 constexpr std::uint32_t FeatureTransformerScale = 127;
 constexpr std::uint32_t ActivationScale         = 127;
 constexpr std::uint32_t DenseWeightScale        = 64;
+constexpr int           WeightScaleBits         = 6;
 constexpr std::uint32_t OutputScale             = 16;
 constexpr std::uint32_t NnueToValueScale        = 600;
 constexpr std::uint32_t LabelPawnValueEg        = PawnValueEg;
@@ -102,6 +103,7 @@ static_assert(AccumulatorDimensions % 2 == 0);
 static_assert(TransformedDimensions == 128);
 static_assert(L2InputDimensions == 30);
 static_assert(NetworkPayloadSize == 640416);
+static_assert(DenseWeightScale == (1u << WeightScaleBits));
 static_assert(ArchitectureHash == 0x0EA224BAB7B5D67AULL);
 static_assert(FeatureSchemaHash == 0x5A4E0C6EB13AD62FULL);
 

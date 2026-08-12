@@ -45,7 +45,7 @@ struct DirtyFeatures {
 
 class Accumulator {
    public:
-    using Lane  = std::array<std::int32_t, AccumulatorDimensions>;
+    using Lane  = std::array<std::int16_t, AccumulatorDimensions>;
     using Lanes = std::array<Lane, COLOR_NB>;
     using PsqtLane = std::array<std::int32_t, PsqtBucketCount>;
     using PsqtLanes = std::array<PsqtLane, COLOR_NB>;
