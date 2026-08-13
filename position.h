@@ -14,7 +14,6 @@
 
 #include "types.h"
 #include "bitboard.h"
-#include "psqt.h"
 
 namespace Stockfish {
 
@@ -147,7 +146,6 @@ class Position {
     Key pawn_key() const;
     Key minor_piece_key() const;
     Key non_pawn_key(Color c) const;
-    Score psq_score(Color c) const;
 
     // Other properties
     Color side_to_move() const;
@@ -203,7 +201,6 @@ class Position {
     StateInfo* st;
     Color sideToMove;
     int gamePly;
-    Score psq[COLOR_NB];
 };
 
 // Inline implementations for speed
@@ -274,7 +271,6 @@ inline int Position::game_ply() const { return gamePly; }
 inline int Position::rule50_count() const { return st->rule50; }
 inline Key Position::minor_piece_key() const { return st->minorPieceKey; }
 inline Key Position::non_pawn_key(Color c) const { return st->nonPawnKey[c]; }
-inline Score Position::psq_score(Color c) const { return psq[c]; }
 inline Value Position::non_pawn_material(Color c) const { return st->nonPawnMaterial[c]; }
 inline Value Position::non_pawn_material() const {
     return st->nonPawnMaterial[RED] + st->nonPawnMaterial[BLUE] + 
@@ -340,8 +336,6 @@ inline void Position::put_piece(Piece pc, Square s) {
     
     pieceCount[pc]++;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
-
-    psq[color_of(pc)] += PSQT::psq[pc][s];
 }
 
 inline void Position::remove_piece(Square s) {
@@ -353,8 +347,6 @@ inline void Position::remove_piece(Square s) {
     
     pieceCount[pc]--;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
-
-    psq[color_of(pc)] -= PSQT::psq[pc][s];
 }
 
 inline void Position::move_piece(Square from, Square to) {
@@ -368,8 +360,6 @@ inline void Position::move_piece(Square from, Square to) {
     
     board[from] = NO_PIECE;
     board[to] = pc;
-
-    psq[color_of(pc)] += PSQT::psq[pc][to] - PSQT::psq[pc][from];
 }
 
 inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {

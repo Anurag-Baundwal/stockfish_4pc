@@ -16,7 +16,6 @@
 #include "misc.h"
 #include "movegen.h"
 #include "tt.h"
-#include "psqt.h"
 
 namespace Stockfish {
 
@@ -555,17 +554,6 @@ bool Position::pos_is_ok() const {
     for (int c = 0; c < COLOR_NB; ++c) {
         if (tempSt.nonPawnMaterial[c] != backup->nonPawnMaterial[c])
             assert(0 && "pos_is_ok: nonPawnMaterial Mismatch");
-    }
-
-    // Verify tracked PSQT
-    Score calculatedPsq[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
-    for (int s = 0; s < SQUARE_NB; ++s) {
-        Piece pc = board[s];
-        if (pc != NO_PIECE) calculatedPsq[color_of(pc)] += PSQT::psq[pc][s];
-    }
-    for (int c = 0; c < COLOR_NB; ++c) {
-        if (psq[c] != calculatedPsq[c]) 
-            assert(0 && "pos_is_ok: PSQT Mismatch");
     }
 
     return true;
@@ -1715,14 +1703,12 @@ bool Position::check_hash() const {
     Key mk_minor = 0;
     Key npk[COLOR_NB] = {0};
     Value npMat[COLOR_NB] = {VALUE_ZERO};
-    Score calc_psq[COLOR_NB] = { SCORE_ZERO, SCORE_ZERO, SCORE_ZERO, SCORE_ZERO };
 
     // 1. Piece locations
     for (int s = 0; s < SQUARE_NB; ++s) {
         Piece pc = board[s];
         if (pc != NO_PIECE) {
             k ^= Zobrist::psq[pc][s];
-            calc_psq[color_of(pc)] += PSQT::psq[pc][s];
 
             if (type_of(pc) == PAWN) {
                 pk ^= Zobrist::psq[pc][s];
@@ -1761,9 +1747,6 @@ bool Position::check_hash() const {
         }
         if (npMat[c] != st->nonPawnMaterial[c]) { 
             std::cerr << "Non-Pawn Material mismatch for color " << c << "!\n"; ok = false; 
-        }
-        if (calc_psq[c] != psq[c]) { 
-            std::cerr << "PSQT mismatch for color " << c << "!\n"; ok = false; 
         }
     }
 
