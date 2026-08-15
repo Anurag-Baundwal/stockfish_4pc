@@ -1237,8 +1237,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         // Step 7. Pruning
         if (!is_loss(bestValue)) {
-            // Futility pruning and moveCount pruning
-            if (!givesCheck 
+            // Futility pruning and moveCount pruning (checks are only exempt at shallow QS depths)
+            if ((!givesCheck || ss->ply > rootDepth + 2)
                 && move.to_sq() != prevSq 
                 && !is_loss(futilityBase)
                 && !move.is_promotion()
