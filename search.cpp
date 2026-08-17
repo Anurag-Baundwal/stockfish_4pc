@@ -1337,9 +1337,7 @@ void SearchManager::pv(Search::Worker& worker, const ThreadPool& threads, const 
     
     (void)worker.pvIdx; 
 
-    size_t multiPV = worker.limits.silent
-                     ? 1
-                     : std::min(size_t(worker.options["MultiPV"]), rootMoves.size());
+    size_t multiPV = std::min(size_t(worker.options["MultiPV"]), rootMoves.size());
 
     for (size_t i = 0; i < multiPV; ++i) {
         bool updated = rootMoves[i].score != -VALUE_INFINITE;
