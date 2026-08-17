@@ -67,6 +67,8 @@ struct Stack {
     bool                        followPV;
     int                         cutoffCnt;
     int                         reduction;
+    int                         checksDepth;
+    uint64_t                    qsearchStartNodes;
 };
 
 // RootMove struct is used for moves at the root of the tree.

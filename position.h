@@ -125,8 +125,9 @@ class Position {
     bool legal(Move m) const;
     bool pseudo_legal(const Move m) const;
     bool gives_check(Move m) const;
-    bool  capture(Move m) const;
-    bool  capture_stage(Move m) const;
+    bool gives_check_to(Move m, Color them) const;
+    bool capture(Move m) const;
+    bool capture_stage(Move m) const;
     Piece moved_piece(Move m) const;
     Piece captured_piece() const;
 
