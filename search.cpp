@@ -865,7 +865,16 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
             if (value < singularBeta)
             {
-                extension = 1;
+                int corrValAdj   = std::abs(correctionValue) / 198368;
+                int doubleMargin = -2 + 204 * PvNode - 152 * !ttCapture - corrValAdj
+                                 - 1175 * ttMoveHistory / 114178 - (ss->ply > rootDepth) * 38;
+                // int tripleMargin = 70 + 279 * PvNode - 188 * !ttCapture + 81 * ss->ttPv - corrValAdj
+                //                  - (ss->ply > rootDepth) * 43;
+
+                extension =
+                  // 1 + (value < singularBeta - doubleMargin) + (value < singularBeta - tripleMargin);
+                  1 + (value < singularBeta - doubleMargin);
+
                 depth++;
             }
             else if (value >= beta && !is_decisive(value))
