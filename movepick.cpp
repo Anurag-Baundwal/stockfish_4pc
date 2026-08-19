@@ -61,14 +61,18 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 // MovePicker constructor for the main search and for the quiescence search
 MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
                        const ButterflyHistory* mh,
+                       const LowPlyHistory* lph,
                        const CapturePieceToHistory* cph,
-                       const PieceToHistory** ch) :
+                       const PieceToHistory** ch,
+                       int pl) :
     pos(p),
     mainHistory(mh),
+    lowPlyHistory(lph),
     captureHistory(cph),
     continuationHistory(ch),
     ttMove(ttm),
-    depth(d) {
+    depth(d),
+    ply(pl) {
 
     if (pos.checkers())
         stage = EVASION_TT + !(ttm && pos.pseudo_legal(ttm));
@@ -116,6 +120,10 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             m.value += (*continuationHistory[2])[dp][to];
             m.value += (*continuationHistory[3])[dp][to];
             m.value += (*continuationHistory[5])[dp][to];
+
+            if (lowPlyHistory && ply < LOW_PLY_HISTORY_SIZE) {
+                m.value += 8 * (*lowPlyHistory)[ply][m.raw() & 0xFFFF] / (1 + ply);
+            }
 
             // Ensure quiet promotions are still evaluated favorably.
             if (m.is_promotion())
