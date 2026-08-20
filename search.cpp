@@ -1517,11 +1517,17 @@ void update_quiet_histories(
   const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
 
     Color us = pos.side_to_move();
+    
+    // mainHistory benefits from the 2x bonus due to the 160-square board sparsity
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
     
+    // lowPlyHistory is a bottleneck table at the root. We divide by 2 to strip out 
+    // the 2x board-sparsity multiplier so it doesn't saturate instantly and override 
+    // tactical move ordering.
     if (ss->ply < LOW_PLY_HISTORY_SIZE)
-        workerThread.lowPlyHistory[ss->ply][move.raw() & 0xFFFF] << bonus * 682 / 1024;
+        workerThread.lowPlyHistory[ss->ply][move.raw() & 0xFFFF] << (bonus / 2) * 682 / 1024;
 
+    // continuationHistory also benefits from the standard 2x bonus
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
 }
 
