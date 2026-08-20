@@ -122,7 +122,7 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             m.value += (*continuationHistory[5])[dp][to];
 
             if (lowPlyHistory && ply < LOW_PLY_HISTORY_SIZE) {
-                m.value += 8 * (*lowPlyHistory)[ply][m.raw() & 0xFFFF] / (1 + ply);
+                m.value += 4 * (*lowPlyHistory)[ply][m.raw() & 0xFFFF] / (1 + ply);
             }
 
             // Ensure quiet promotions are still evaluated favorably.
