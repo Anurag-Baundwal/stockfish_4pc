@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <iterator>
 #include <sstream>
@@ -42,6 +43,42 @@ constexpr auto StartFEN =
     "x,x,x,8,x,x,x/"
     "x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/"
     "x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x";
+
+namespace {
+
+struct WinRateParams {
+    double b;
+};
+
+// Calculates the logistic scale parameter 'b' based on remaining material.
+// In 4-Player Chess, draw rate is near zero, so 'a' = 0 (symmetric at 0.0 eval).
+WinRateParams win_rate_params(const Position& pos) {
+    int material = pos.count<PAWN>()   * 1 +
+                   pos.count<KNIGHT>() * 3 +
+                   pos.count<BISHOP>() * 3 +
+                   pos.count<ROOK>()   * 5 +
+                   pos.count<QUEEN>()  * 9;
+
+    // The fitted model uses data for material counts in [30, 156], anchored at count 156.
+    double m = std::clamp(double(material), 30.0, 156.0) / 156.0;
+
+    // Return b = p_b(material) fitted via binary logistic regression on self-play data
+    constexpr double bs[] = {200.34734564, -550.11786140, 460.86445964, 131.79822763};
+
+    double b = (((bs[0] * m + bs[1]) * m + bs[2]) * m) + bs[3];
+
+    return {b};
+}
+
+// The 4PC win rate model is 1 / (1 + exp(-eval / b)), where b = p_b(material).
+int win_rate_model(Value v, const Position& pos) {
+    auto [b] = win_rate_params(pos);
+
+    // Return the win rate in per mille units, rounded to the nearest integer.
+    return int(0.5 + 1000.0 / (1.0 + std::exp(-double(v) / b)));
+}
+
+} // namespace
 
 void UCIEngine::print_info_string(std::string_view str) {
     std::istringstream ss{std::string(str)};
@@ -81,7 +118,7 @@ void UCIEngine::init_search_update_listeners() {
 
 void UCIEngine::on_update_no_moves(const Search::InfoShort& info) {
     sync_cout << "info depth " << info.depth 
-              << " score " << format_score(mg_value(info.score)) << sync_endl;
+              << " score " << format_score(mg_value(info.score), engine.position()) << sync_endl;
 }
 
 void UCIEngine::on_update_full(const Search::InfoFull& info) {
@@ -89,9 +126,14 @@ void UCIEngine::on_update_full(const Search::InfoFull& info) {
     ss << "info depth " << info.depth
        << " seldepth " << info.selDepth
        << " multipv " << info.multiPV
-       << " score " << format_score(mg_value(info.score));
+       << " score " << format_score(mg_value(info.score), engine.position());
+
     if (!info.bound.empty())
         ss << " " << info.bound;
+
+    if (engine.get_options().count("UCI_ShowWDL") && engine.get_options()["UCI_ShowWDL"])
+        ss << " wdl " << wdl(mg_value(info.score), engine.position());
+
     ss << " nodes " << info.nodes
        << " nps " << info.nps
        << " hashfull " << info.hashfull
@@ -118,7 +160,32 @@ void UCIEngine::on_bestmove(std::string_view bestmove, std::string_view ponder) 
     std::cout << sync_endl;
 }
 
-std::string UCIEngine::format_score(Value v) {
+// Converts an internal Value to an integer centipawn number.
+// In 4PC (drawless), +100 cp is calibrated to a 75% win probability (1-pawn advantage),
+// and +200 cp corresponds to a 90% win probability, matching Stockfish expected-score semantics.
+int UCIEngine::to_cp(Value v, const Position& pos) {
+    auto [b] = win_rate_params(pos);
+
+    // In a binary logistic model: P(Win) = 0.75 corresponds to v / b = ln(3) ≈ 1.09861228867.
+    // Thus, a 100 cp advantage equals b * ln(3) in internal units.
+    constexpr double LN3 = 1.0986122886681098;
+    double scale = b * LN3;
+
+    return int(std::round(100.0 * double(v) / scale));
+}
+
+int UCIEngine::to_cp(Value v) {
+    return to_cp(v, engine.position());
+}
+
+std::string UCIEngine::wdl(Value v, const Position& pos) {
+    int wdl_w = win_rate_model(v, pos);
+    int wdl_l = 1000 - wdl_w;
+    int wdl_d = 0; // 4PC has virtually no draws
+    return std::to_string(wdl_w) + " " + std::to_string(wdl_d) + " " + std::to_string(wdl_l);
+}
+
+std::string UCIEngine::format_score(Value v, const Position& pos) {
     std::stringstream ss;
     if (std::abs(v) >= VALUE_MATE_IN_MAX_PLY)
     {
@@ -129,10 +196,13 @@ std::string UCIEngine::format_score(Value v) {
     }
     else
     {
-        // Convert internal value to standard centipawns (1 Pawn = PawnValueEg)
-        ss << "cp " << (v * 100 / PawnValueEg);
+        ss << "cp " << to_cp(v, pos);
     }
     return ss.str();
+}
+
+std::string UCIEngine::format_score(Value v) {
+    return format_score(v, engine.position());
 }
 
 std::string UCIEngine::move(Move m) {
@@ -328,7 +398,7 @@ void UCIEngine::bench(std::istream& args) {
         else if (token == "position")
             position(is);
         else if (token == "ucinewgame")
-        {
+            {
             engine.search_clear();
             elapsed = now();
         }
