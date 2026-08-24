@@ -6,6 +6,7 @@
 #ifndef UCI_H_INCLUDED
 #define UCI_H_INCLUDED
 
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -23,9 +24,11 @@ class UCIEngine {
 
     void loop();
 
+    static int         to_cp(Value v, const Position& pos);
+    static std::string format_score(Value v, const Position& pos);
+    static std::string wdl(Value v, const Position& pos);
     static std::string move(Move m);
     static Move        to_move(const Position& pos, std::string str);
-    static std::string format_score(Value v);
     static std::string to_lower(std::string str);
 
     static Search::LimitsType parse_limits(std::istream& is);
@@ -47,8 +50,8 @@ class UCIEngine {
 
     std::uint64_t perft(const Search::LimitsType& limits);
 
-    static void on_update_no_moves(const Search::InfoShort& info);
-    static void on_update_full(const Search::InfoFull& info);
+    void on_update_no_moves(const Search::InfoShort& info);
+    void on_update_full(const Search::InfoFull& info, bool showWDL = false);
     static void on_iter(const Search::InfoIteration& info);
     static void on_bestmove(std::string_view bestmove, std::string_view ponder);
 

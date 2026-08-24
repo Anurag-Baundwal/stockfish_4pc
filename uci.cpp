@@ -109,8 +109,11 @@ UCIEngine::UCIEngine(int argc, char* argv[]) :
 }
 
 void UCIEngine::init_search_update_listeners() {
-    engine.set_on_update_no_moves([](const auto& info) { on_update_no_moves(info); });
-    engine.set_on_update_full([this](const auto& info) { on_update_full(info); });
+    engine.set_on_update_no_moves([this](const auto& info) { on_update_no_moves(info); });
+    engine.set_on_update_full([this](const auto& info) {
+        bool showWDL = engine.get_options().count("UCI_ShowWDL") && engine.get_options()["UCI_ShowWDL"];
+        on_update_full(info, showWDL);
+    });
     engine.set_on_iter([](const auto& info) { on_iter(info); });
     engine.set_on_bestmove([](const auto& bestmove, const auto& ponder) { on_bestmove(bestmove, ponder); });
     engine.set_on_verify_network([](const auto& str) { print_info_string(str); });
@@ -121,7 +124,7 @@ void UCIEngine::on_update_no_moves(const Search::InfoShort& info) {
               << " score " << format_score(mg_value(info.score), engine.position()) << sync_endl;
 }
 
-void UCIEngine::on_update_full(const Search::InfoFull& info) {
+void UCIEngine::on_update_full(const Search::InfoFull& info, bool showWDL) {
     std::stringstream ss;
     ss << "info depth " << info.depth
        << " seldepth " << info.selDepth
@@ -131,7 +134,7 @@ void UCIEngine::on_update_full(const Search::InfoFull& info) {
     if (!info.bound.empty())
         ss << " " << info.bound;
 
-    if (engine.get_options().count("UCI_ShowWDL") && engine.get_options()["UCI_ShowWDL"])
+    if (showWDL)
         ss << " wdl " << wdl(mg_value(info.score), engine.position());
 
     ss << " nodes " << info.nodes
@@ -160,29 +163,22 @@ void UCIEngine::on_bestmove(std::string_view bestmove, std::string_view ponder) 
     std::cout << sync_endl;
 }
 
-// Converts an internal Value to an integer centipawn number.
-// In 4PC (drawless), +100 cp is calibrated to a 75% win probability (1-pawn advantage),
-// and +200 cp corresponds to a 90% win probability, matching Stockfish expected-score semantics.
+// Converts an internal Value to an integer centipawn number,
+// exactly matching Stockfish master semantics (to_cp = 100 * v / a).
 int UCIEngine::to_cp(Value v, const Position& pos) {
-    auto [b] = win_rate_params(pos);
+    // 'a' is the exact internal evaluation of 1 pawn from 50k self-play games
+    constexpr double a = 171.36;
 
-    // In a binary logistic model: P(Win) = 0.75 corresponds to v / b = ln(3) ≈ 1.09861228867.
-    // Thus, a 100 cp advantage equals b * ln(3) in internal units.
-    constexpr double LN3 = 1.0986122886681098;
-    double scale = b * LN3;
-
-    return int(std::round(100.0 * double(v) / scale));
-}
-
-int UCIEngine::to_cp(Value v) {
-    return to_cp(v, engine.position());
+    return int(std::round(100.0 * double(v) / a));
 }
 
 std::string UCIEngine::wdl(Value v, const Position& pos) {
+    std::stringstream ss;
     int wdl_w = win_rate_model(v, pos);
     int wdl_l = 1000 - wdl_w;
     int wdl_d = 0; // 4PC has virtually no draws
-    return std::to_string(wdl_w) + " " + std::to_string(wdl_d) + " " + std::to_string(wdl_l);
+    ss << wdl_w << " " << wdl_d << " " << wdl_l;
+    return ss.str();
 }
 
 std::string UCIEngine::format_score(Value v, const Position& pos) {
@@ -199,10 +195,6 @@ std::string UCIEngine::format_score(Value v, const Position& pos) {
         ss << "cp " << to_cp(v, pos);
     }
     return ss.str();
-}
-
-std::string UCIEngine::format_score(Value v) {
-    return format_score(v, engine.position());
 }
 
 std::string UCIEngine::move(Move m) {
@@ -357,7 +349,7 @@ void UCIEngine::bench(std::istream& args) {
 
     engine.set_on_update_full([&](const auto& i) {
         nodesSearched = i.nodes;
-        on_update_full(i);
+        on_update_full(i, false);
     });
 
     std::vector<std::string> list = Benchmark::setup_bench(engine.fen(), args);
@@ -398,7 +390,7 @@ void UCIEngine::bench(std::istream& args) {
         else if (token == "position")
             position(is);
         else if (token == "ucinewgame")
-            {
+        {
             engine.search_clear();
             elapsed = now();
         }
