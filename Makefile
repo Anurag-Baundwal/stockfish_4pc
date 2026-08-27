@@ -3,9 +3,38 @@
 # Makefile
 #
 
-CXX      = g++
-CXXFLAGS = -std=c++17 -O3 -march=native -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra
-LDFLAGS  = -O3 -march=native -flto=auto
+UNAME_S := $(shell uname -s)
+ARCH    := $(shell uname -m)
+
+# 1. Select Compiler per platform
+ifeq ($(UNAME_S),Darwin)
+    # macOS defaults to clang++
+    CXX ?= clang++
+else ifneq ($(TERMUX_VERSION),)
+    # Android (Termux) defaults to clang++
+    CXX ?= clang++
+else
+    # Windows (MSYS2 / MinGW) and regular Linux default to g++
+    CXX ?= g++
+endif
+
+# 2. Select Architecture flags
+ifeq ($(ARCH),aarch64)
+    ARCH_FLAGS = -march=armv8-a
+else ifeq ($(ARCH),arm64)
+    # Apple Silicon (M1/M2/M3/M4) or ARM64 Linux
+    ifeq ($(UNAME_S),Darwin)
+        ARCH_FLAGS = -march=native
+    else
+        ARCH_FLAGS = -march=armv8-a
+    endif
+else
+    # x86_64 (Windows / Intel Linux)
+    ARCH_FLAGS = -march=native
+endif
+
+CXXFLAGS = -std=c++17 -O3 $(ARCH_FLAGS) -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra
+LDFLAGS  = -O3 $(ARCH_FLAGS) -flto=auto
 
 # Git/build info for versioning
 GIT_SHA       := $(shell git rev-parse HEAD 2>/dev/null | cut -c 1-8 || true)
@@ -14,14 +43,13 @@ GIT_DIFFINDEX := $(shell git update-index --refresh >/dev/null 2>&1; git -c core
 
 CXXFLAGS += $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-DGIT_DATE=$(GIT_DATE)) $(if $(GIT_DIFFINDEX),-DGIT_DIFFINDEX=$(GIT_DIFFINDEX))
 
-UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     # macOS
     LDFLAGS += -pthread
     EXE ?= stockfish_4pc
 else ifeq ($(UNAME_S),Linux)
-    # Linux / WSL
-    LDFLAGS += -lpthread
+    # Linux / WSL / Android (Termux)
+    LDFLAGS += -pthread
     EXE ?= stockfish_4pc
 else
     # Windows / MSYS2 / MinGW
