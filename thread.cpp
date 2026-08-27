@@ -20,7 +20,7 @@ namespace Stockfish {
 
 namespace {
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 
 constexpr size_t SearchThreadStackSize = 8 * 1024 * 1024;
 
@@ -66,7 +66,7 @@ Thread::Thread(Search::SharedState&                    sharedState,
                std::unique_ptr<Search::ISearchManager> sm,
                size_t                                  n) :
     idx(n),
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     nativeThread(start_search_thread(this)) {
 #else
     stdThread(&Thread::idle_loop, this) {
@@ -92,7 +92,7 @@ Thread::~Thread() {
 
     exit = true;
     start_searching();
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     const int error = pthread_join(nativeThread, nullptr);
     assert(error == 0);
     (void) error;

@@ -13,7 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
 #include <pthread.h>
 #else
 #include <thread>
@@ -51,7 +51,7 @@ class Thread {
     std::condition_variable cv;
     size_t                  idx;
     bool                    exit = false, searching = true;  // Set before starting the native thread
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     pthread_t               nativeThread;
 #else
     std::thread             stdThread;
