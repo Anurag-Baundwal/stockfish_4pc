@@ -129,8 +129,8 @@ std::string UCIEngine::format_score(Value v) {
     }
     else
     {
-        // Output raw internal score directly as centipawns
-        ss << "cp " << int(v);
+        // Convert internal value to standard centipawns (1 Pawn = PawnValueEg)
+        ss << "cp " << (v * 100 / PawnValueEg);
     }
     return ss.str();
 }
