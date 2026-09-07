@@ -11,7 +11,7 @@ namespace Stockfish {
 namespace Eval {
 
 // The default net name is also used by the build to embed the network.
-#define EvalFileDefaultName "nn-ca67400731c5f559.nnue"
+#define EvalFileDefaultName "nn-d2913be73b333783.nnue"
 
 } // namespace Eval
 } // namespace Stockfish
