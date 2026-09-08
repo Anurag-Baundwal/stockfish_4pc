@@ -16,11 +16,15 @@
 #include "nnue_accumulator.h"
 #include "nnue_features.h"
 #include "../position.h"
+#include "../tune.h"
 
 // Embed the default efficiently updatable neural network in the engine binary.
 INCBIN(EmbeddedNNUE, "nnue/" EvalFileDefaultName);
 
 namespace Stockfish::Eval::NNUE {
+
+TUNE(SetRange(10, 300), EvalScale);
+
 namespace {
 
 class ByteReader {
@@ -442,6 +446,8 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
                                - psqt[order[2]][bucket] - psqt[order[3]][bucket];
     const std::int64_t psqtValue = psqtRaw / (4 * PsqtWeightScale);
     const Value value = Value((output + bypass) / OutputScale + psqtValue);
+    const std::int64_t rawValue = (output + bypass) / OutputScale + psqtValue;
+    const Value value = Value(rawValue * EvalScale / 100);
 
     return std::clamp(value, VALUE_MATED_IN_MAX_PLY + 1, VALUE_MATE_IN_MAX_PLY - 1);
 }

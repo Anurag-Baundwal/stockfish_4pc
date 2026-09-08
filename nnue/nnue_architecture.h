@@ -51,6 +51,7 @@ constexpr std::uint32_t DenseWeightScale        = 64;
 constexpr int           WeightScaleBits         = 6;
 constexpr std::uint32_t OutputScale             = 16;
 constexpr std::uint32_t NnueToValueScale        = 600;
+inline int              EvalScale               = 100;
 constexpr std::uint32_t LabelPawnValueEg        = PawnValueEg;
 constexpr std::uint32_t PsqtWeightScale         = OutputScale;
 
