@@ -33,15 +33,30 @@ else
     ARCH_FLAGS = -march=native
 endif
 
-CXXFLAGS = -std=c++17 -O3 $(ARCH_FLAGS) -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra
+CXXFLAGS = -std=c++17 -O3 $(ARCH_FLAGS) -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra -MMD -MP
 LDFLAGS  = -O3 $(ARCH_FLAGS) -flto=auto
 
 # Git/build info for versioning
+BUILD_SHA_FILE       := .build_sha.txt
+BUILD_DATE_FILE      := .build_date.txt
+BUILD_DIFFINDEX_FILE := .build_diffindex.txt
+
 GIT_SHA       := $(shell git rev-parse HEAD 2>/dev/null | cut -c 1-8 || true)
 GIT_DATE      := $(shell git show -s --date=format:%Y%m%d --format=%cd HEAD 2>/dev/null || true)
 GIT_DIFFINDEX := $(shell git update-index --refresh >/dev/null 2>&1; git -c core.filemode=false -c core.autocrlf=false diff-index --quiet HEAD -- 2>/dev/null; [ $$? -eq 1 ] && echo 1 || true)
 
-CXXFLAGS += $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-DGIT_DATE=$(GIT_DATE)) $(if $(GIT_DIFFINDEX),-DGIT_DIFFINDEX=$(GIT_DIFFINDEX))
+define cache_file_contents
+$(shell \
+	if [ ! -f "$(1)" ] || [ "$$(cat "$(1)" 2>/dev/null)" != "$(2)" ]; then \
+		printf '%s\n' "$(2)" > "$(1)"; \
+	fi)
+endef
+
+ifeq ($(filter clean,$(MAKECMDGOALS)),)
+_ := $(call cache_file_contents,$(BUILD_SHA_FILE),$(GIT_SHA))
+_ := $(call cache_file_contents,$(BUILD_DATE_FILE),$(GIT_DATE))
+_ := $(call cache_file_contents,$(BUILD_DIFFINDEX_FILE),$(GIT_DIFFINDEX))
+endif
 
 ifeq ($(UNAME_S),Darwin)
     # macOS
@@ -59,11 +74,23 @@ else
 endif
 
 SRCS = benchmark.cpp bitboard.cpp engine.cpp main.cpp misc.cpp movegen.cpp movepick.cpp nnue/nnue_accumulator.cpp nnue/nnue_network.cpp position.cpp search.cpp thread.cpp timeman.cpp tt.cpp tune.cpp uci.cpp ucioption.cpp
+OBJS = $(SRCS:.cpp=.o)
+DEPS = $(OBJS:.o=.d)
 
 .PHONY: all clean
 
-all:
-	$(CXX) $(CXXFLAGS) $(SRCS) $(LDFLAGS) -o $(EXE)
+all: $(EXE)
+
+$(EXE): $(OBJS)
+	+$(CXX) -o $@ $(OBJS) $(LDFLAGS)
+
+misc.o: misc.cpp $(BUILD_SHA_FILE) $(BUILD_DATE_FILE) $(BUILD_DIFFINDEX_FILE)
+	$(CXX) $(CXXFLAGS) $(if $(GIT_SHA),-DGIT_SHA=$(GIT_SHA)) $(if $(GIT_DATE),-DGIT_DATE=$(GIT_DATE)) $(if $(GIT_DIFFINDEX),-DGIT_DIFFINDEX=$(GIT_DIFFINDEX)) -c $< -o $@
+
+%.o: %.cpp
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+-include $(DEPS)
 
 clean:
-	rm -f $(EXE)
+	rm -f $(EXE) $(OBJS) $(DEPS) $(BUILD_SHA_FILE) $(BUILD_DATE_FILE) $(BUILD_DIFFINDEX_FILE)
