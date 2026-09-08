@@ -24,6 +24,7 @@ class UCIEngine {
     void loop();
 
     static std::string move(Move m);
+    static std::string move_to_lan(const Position& pos, Move m);
     static Move        to_move(const Position& pos, std::string str);
     static std::string format_score(Value v);
     static std::string to_lower(std::string str);

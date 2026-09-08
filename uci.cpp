@@ -148,6 +148,79 @@ std::string UCIEngine::move(Move m) {
     return ss.str();
 }
 
+std::string UCIEngine::move_to_lan(const Position& pos, Move m) {
+    if (m == Move::none()) return "(none)";
+    if (m == Move::null()) return "0000";
+
+    Square from = m.from_sq();
+    Square to   = m.to_sq();
+    Color  us   = pos.side_to_move();
+
+    if (m.type_of() == CASTLING) {
+        Square r1, r2;
+        if (us == RED) {
+            r1 = make_square(FILE_D, RANK_1);
+            r2 = make_square(FILE_K, RANK_1);
+        } else if (us == BLUE) {
+            r1 = make_square(FILE_A, RANK_4);
+            r2 = make_square(FILE_A, RANK_11);
+        } else if (us == YELLOW) {
+            r1 = make_square(FILE_D, RANK_14);
+            r2 = make_square(FILE_K, RANK_14);
+        } else { // GREEN
+            r1 = make_square(FILE_N, RANK_4);
+            r2 = make_square(FILE_N, RANK_11);
+        }
+
+        auto dist_sq = [](Square a, Square b) {
+            return std::max(std::abs(file_of(a) - file_of(b)), std::abs(rank_of(a) - rank_of(b)));
+        };
+
+        // In 4PC across all setups (Modern, Classic, BY, etc.), the Kingside rook
+        // is always at distance 3 from the King's starting square, and Queenside rook is at distance 4.
+        Square ks_rook = (dist_sq(from, r1) == 3) ? r1 : r2;
+
+        bool is_ks = dist_sq(to, ks_rook) < dist_sq(from, ks_rook);
+        return is_ks ? "O-O" : "O-O-O";
+    }
+
+    std::string lan;
+    Piece pc = pos.piece_on(from);
+    PieceType pt = type_of(pc);
+    constexpr const char pieceChars[] = {' ', ' ', 'N', 'B', 'R', 'Q', 'K'};
+
+    if (pt != PAWN && pt <= KING) {
+        lan += pieceChars[pt];
+    }
+
+    lan += char('a' + file_of(from) - 1);
+    lan += std::to_string(rank_of(from));
+
+    bool is_capture = pos.capture(m);
+    if (is_capture) {
+        lan += 'x';
+        Piece victim = (m.type_of() == EN_PASSANT) ? NO_PIECE : pos.piece_on(to);
+        PieceType victim_pt = (m.type_of() == EN_PASSANT) ? PAWN : type_of(victim);
+        if (victim_pt != PAWN && victim_pt != NO_PIECE_TYPE && victim_pt <= KING) {
+            lan += pieceChars[victim_pt];
+        }
+    } else {
+        lan += '-';
+    }
+
+    lan += char('a' + file_of(to) - 1);
+    lan += std::to_string(rank_of(to));
+
+    if (m.is_promotion()) {
+        lan += '=';
+        PieceType promo = m.promotion_type();
+        if (promo >= KNIGHT && promo <= KING)
+            lan += pieceChars[promo];
+    }
+
+    return lan;
+}
+
 std::string UCIEngine::to_lower(std::string str) {
     std::transform(str.begin(), str.end(), str.begin(), [](unsigned char c) { return std::tolower(c); });
     return str;
@@ -532,6 +605,66 @@ void UCIEngine::loop() {
                 sync_cout << move_str << " see " << see_val << sync_endl;
             }
             sync_cout << "seelistok" << sync_endl;
+        }
+        else if (token == "format_pv")
+        {
+            // Translates a sequence of UCI moves into Long Algebraic Notation (LAN).
+            // Uses a temporary clone of the current position so engine state is unaffected.
+            Position tempPos;
+            StateInfo st;
+            tempPos.set(engine.fen(), &st);
+
+            std::string move_str;
+            std::vector<StateInfo> states(MAX_PLY);
+            int ply = 0;
+            std::string out;
+
+            while (is >> move_str && ply < MAX_PLY) {
+                // If a hash was passed explicitly in the move sequence, consume it and stop
+                if (move_str == "#") {
+                    out += "# ";
+                    break;
+                }
+
+                Move m = to_move(tempPos, move_str);
+                if (m == Move::none())
+                    break;
+
+                // 1. Check if this move delivers check BEFORE executing it
+                bool gives_check = tempPos.gives_check(m);
+
+                // 2. Format LAN notation
+                std::string lan = move_to_lan(tempPos, m);
+                if (gives_check)
+                    lan += '+';
+
+                // 3. Execute the move on the temporary board
+                tempPos.do_move(m, states[ply++]);
+
+                out += lan + " ";
+
+                // In 4PC Teams, capturing a king ends the game immediately
+                Value dummy;
+                if (tempPos.is_immediate_game_end(dummy))
+                    break;
+            }
+
+            // 4. Check if the resulting position is checkmate (#)
+            // In 4PC Teams, checkmate occurs when:
+            // a) The player to move has no legal moves and is in check, OR
+            // b) A player's king is missing (king capture / immediate game end)
+            Value dummy;
+            if (move_str != "#" && (
+                (tempPos.checkers() && MoveList<LEGAL>(tempPos).size() == 0) ||
+                tempPos.is_immediate_game_end(dummy)
+            )) {
+                out += "# ";
+            }
+
+            if (!out.empty())
+                out.pop_back();
+
+            sync_cout << "pv_formatted " << out << sync_endl;
         }
         else if (token == "go")
             go(is);
