@@ -1,8 +1,10 @@
 # Files from build
 *.o
+*.d
 .depend
 .build_sha.txt
 .build_date.txt
+.build_diffindex.txt
 
 # Compiled binaries
 stockfish_4pc*
