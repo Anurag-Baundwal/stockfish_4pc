@@ -1,0 +1,1399 @@
+# v27.0
+# New in v27.0:
+# - Formats PV sequences & move feedback in Long Algebraic Notation (LAN) via engine's format_pv command.
+# - Dynamically scales search threads (physical cores - 1) and hash (2048 MB) against engine opponents.
+
+"""Server for playing on chess.com."""
+
+import api
+import argparse
+import json
+import os
+import re
+import subprocess
+import tablebase
+import time
+import math
+import uci_wrapper
+import threading
+
+# --- GUI ARROWS IMPORTS ---
+import pyautogui
+# Prevent crash if the mouse touches the edge of the screen during an arrow draw.
+pyautogui.FAILSAFE = False 
+
+try:
+    import pygetwindow as gw
+    import win32gui
+    import win32con
+    import win32process
+    import win32api
+except ImportError:
+    print("Error: The 'pywin32' or 'pygetwindow' library is not installed.")
+
+from board_locator import BoardLocator
+# --------------------------------------
+
+# --- HARDWARE DETECTION HELPER ---
+_CACHED_PHYSICAL_CORES = None
+
+def _get_physical_cores() -> int:
+    """Detects and returns the number of physical CPU cores (ignoring hyperthreading/SMT)."""
+    global _CACHED_PHYSICAL_CORES
+    if _CACHED_PHYSICAL_CORES is not None:
+        return _CACHED_PHYSICAL_CORES
+
+    # 1. Try psutil if installed
+    try:
+        import psutil
+        cores = psutil.cpu_count(logical=False)
+        if cores and cores > 0:
+            _CACHED_PHYSICAL_CORES = cores
+            return _CACHED_PHYSICAL_CORES
+    except Exception:
+        pass
+
+    # 2. Windows fallback via PowerShell or WMIC
+    if os.name == 'nt':
+        try:
+            cmd = 'powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).NumberOfCores"'
+            output = subprocess.check_output(cmd, shell=True, text=True, stderr=subprocess.DEVNULL).strip()
+            cores = [int(s) for s in output.split() if s.isdigit()]
+            if cores:
+                _CACHED_PHYSICAL_CORES = sum(cores)
+                return _CACHED_PHYSICAL_CORES
+        except Exception:
+            pass
+
+        try:
+            output = subprocess.check_output(['wmic', 'cpu', 'get', 'NumberOfCores'], text=True, stderr=subprocess.DEVNULL)
+            cores = [int(s) for s in output.split() if s.isdigit()]
+            if cores:
+                _CACHED_PHYSICAL_CORES = sum(cores)
+                return _CACHED_PHYSICAL_CORES
+        except Exception:
+            pass
+
+    # 3. Last-resort fallback to logical count
+    logical = os.cpu_count() or 4
+    _CACHED_PHYSICAL_CORES = max(1, logical)
+    return _CACHED_PHYSICAL_CORES
+# ---------------------------------
+
+parser = argparse.ArgumentParser(
+    prog='Server',
+    description='Interacts with chess.com')
+def parse_bool(x):
+  return x.lower() in ['true', 't', '1']
+parser.add_argument('-prod', '--prod', type=parse_bool, required=False,
+    default=True)
+parser.add_argument('-num_threads', '--num_threads', type=int, required=False,
+    default=8)
+parser.add_argument('-hash_mb', '--hash_mb', type=int, required=False,
+    default=1024)
+parser.add_argument('-max_depth', '--max_depth', type=int, required=False,
+    default=245)
+
+# --- ARROW ARGS ---
+parser.add_argument('-arrows', '--arrows', action='store_true',
+    help="Enable drawing PV arrows on the board during search.")
+parser.add_argument('-window_title', '--window_title', type=str, required=False,
+    default="Bot-1")
+parser.add_argument('-king_path', '--king_path', type=str, required=False,
+    default="assets/kings")
+parser.add_argument('-setup', '--setup', type=str, required=False,
+    default="modern")
+parser.add_argument('-flip_perspective', '--flip_perspective', action='store_true',
+    help="Flip the board perspective 180 degrees for coordinate mapping.")
+# --------------------------------------
+
+parser.add_argument(
+    '-asymmetric_eval', '--asymmetric_eval', type=parse_bool, required=False,
+    default=False)
+parser.add_argument(
+    '-chat_eval', '--chat_eval', type=parse_bool, required=False,
+    default=False)
+parser.add_argument(
+    '-enable_tablebase', '--enable_tablebase', type=parse_bool, required=False,
+    default=True)
+parser.add_argument(
+    '-ponder', '--ponder', type=parse_bool, required=False,
+    default=False)
+parser.add_argument(
+    '-play_fast', '--play_fast', type=parse_bool, required=False,
+    default=False)
+parser.add_argument(
+    '-exe', '--exe', '-exe_path', '--exe_path', type=str, required=False,
+    default=None, help="Path to engine executable.")
+parser.add_argument(
+    '-odds', '--odds', type=parse_bool, nargs='?', const=True, default=False,
+    help="Give odds to humans by intelligently blundering pieces until the target eval is reached.")
+parser.add_argument(
+    '-fixed_movetime', '--fixed_movetime', type=int, required=False,
+    default=0, help="Fixed time per move in milliseconds (0 = disabled). Overrides dynamic time management.")
+parser.add_argument(
+    '-fixed_nodes', '--fixed_nodes', type=int, required=False,
+    default=0, help="Fixed nodes per move (0 = disabled). Overrides dynamic time management.")
+args = parser.parse_args()
+
+_USE_PROD_SERVER = args.prod
+_BOT_NAME = 'TeamEnigma'
+_BOT_VERSION = 'v0.0.0'
+if _USE_PROD_SERVER:
+  _API_KEY_FILENAME = 'api_key_prod.txt'
+  _SERVER_URL = api.MAIN_SERVER_URL
+else:
+  _API_KEY_FILENAME = 'api_key_test.txt'
+  _SERVER_URL = api.TEST_SERVER_URL
+
+# --- WINDOW SWITCHING UTILITIES ---
+class WindowFinder:
+    def __init__(self, partial_title: str):
+        self._hwnd = 0
+        self.partial_title = partial_title.lower()
+
+    def callback(self, hwnd, extra):
+        if win32gui.IsWindowVisible(hwnd):
+            window_title = win32gui.GetWindowText(hwnd).lower()
+            if self.partial_title in window_title:
+                self._hwnd = hwnd
+    @property
+    def hwnd(self):
+        return self._hwnd
+
+def switch_to_window_robust(partial_title: str) -> bool:
+    try:
+        finder = WindowFinder(partial_title)
+        win32gui.EnumWindows(finder.callback, None)
+        hwnd = finder.hwnd
+        if hwnd == 0: return False
+
+        fg_hwnd = win32gui.GetForegroundWindow()
+        if fg_hwnd == hwnd: return True
+
+        fg_tid, _ = win32process.GetWindowThreadProcessId(fg_hwnd)
+        current_tid = win32api.GetCurrentThreadId()
+        win32process.AttachThreadInput(current_tid, fg_tid, True)
+
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        win32gui.BringWindowToTop(hwnd)
+        win32gui.SetForegroundWindow(hwnd)
+
+        win32process.AttachThreadInput(current_tid, fg_tid, False)
+        time.sleep(0.05)
+        return win32gui.GetForegroundWindow() == hwnd
+    except Exception:
+        return False
+# -----------------------------------------
+
+def _read_api_token(filepath: str) -> str:
+  with open(filepath) as f:
+    return f.read().strip()
+
+def _standardize_move(pgn_move: str, color: str = 'r', is_classic: bool = False) -> str:
+    """
+    Converts PGN4 moves like 'b6xBc7', 'h2-h3', 'h10-h11=Q', or 'O-O'
+    into standard UCI strings like 'b6c7', 'h2h3', 'h10h11q', 'h1j1'
+    to match Stockfish 4PC's internal move format.
+    """
+    move = pgn_move.replace('+', '').replace('#', '').strip()
+    
+    if move == 'O-O':
+        if color == 'r': return 'h1j1'
+        if color == 'y': return 'g14e14'
+        if color == 'b': return 'a8a10' if is_classic else 'a7a5'
+        if color == 'g': return 'n7n5' if is_classic else 'n8n10'
+    elif move == 'O-O-O':
+        if color == 'r': return 'h1f1'
+        if color == 'y': return 'g14i14'
+        if color == 'b': return 'a8a6' if is_classic else 'a7a9'
+        if color == 'g': return 'n7n9' if is_classic else 'n8n6'
+
+    # Extract coordinates
+    squares = re.findall(r'[a-n]\d+', move.lower())
+    if len(squares) >= 2:
+        uci = squares[0] + squares[1]
+        
+        # Parse promotions
+        if '=' in move:
+            promo = move.split('=')[1][0].lower()
+            uci += promo
+        elif len(move) > 0 and move[-1] in 'QRBNqrbn':
+            uci += move[-1].lower()
+            
+        return uci
+    return pgn_move
+
+def _format_move_for_api(move: str) -> str:
+    """
+    Converts engine UCI promotion strings (e.g., 'f10f11q')
+    into Chess.com 4PC API format (e.g., 'f10-f11=Q').
+    """
+    if not move:
+        return move
+
+    squares = re.findall(r'[a-n]\d+', move.lower())
+    if len(squares) >= 2:
+        from_sq, to_sq = squares[0], squares[1]
+        
+        # Check if there is a promotion character at the end (q, r, b, n)
+        if len(move) > len(from_sq) + len(to_sq):
+            promo_char = move[-1].upper()
+            return f"{from_sq}-{to_sq}={promo_char}"
+
+    return move
+
+class Pgn4Info:
+  def __init__(self, base_time_ms: int, incr_time_ms: int, delay_time_ms: int,
+      last_move: str | None, team: str, played_n_moves: int,
+      game_number: str, my_colors: list, is_self_partner: bool,
+      time_control_str: str, players: dict, start_color: str = 'r',
+      last_raw_move: str | None = None):
+    self.base_time_ms = base_time_ms
+    self.incr_time_ms = incr_time_ms
+    self.delay_time_ms = delay_time_ms
+    self.last_move = last_move
+    self.team = team
+    self.played_n_moves = played_n_moves
+    self.game_number = game_number
+    self.my_colors = my_colors
+    self.is_self_partner = is_self_partner
+    self.time_control_str = time_control_str
+    self.players = players
+    self.start_color = start_color
+    self.last_raw_move = last_raw_move or last_move
+
+  @classmethod
+  def FromString(cls, pgn4: str):
+    m = re.search('TimeControl "(.*?)\\+(.*?)"', pgn4)
+    if not m:
+      return None
+    time_control_str = f"{m.group(1)}+{m.group(2)}"
+    
+    base_time_mins = float(m.group(1))
+    extra_time_secs = m.group(2)
+    delay_time_secs = 0
+    incr_time_secs = 0
+    if extra_time_secs.endswith('D'):
+      delay_time_secs = float(extra_time_secs[:-1])
+    else:
+      incr_time_secs = float(extra_time_secs)
+
+    base_time_ms = int(base_time_mins * 60 * 1000)
+    incr_time_ms = int(incr_time_secs * 1000)
+    delay_time_ms = int(delay_time_secs * 1000)
+
+    # --- Parse starting turn color from StartFen4 header ---
+    start_color = 'r'
+    start_fen_match = re.search(r'\[StartFen4 "([RGBYrgby])-', pgn4)
+    if start_fen_match:
+      start_color = start_fen_match.group(1).lower()
+
+    pattern = r'\[GameNr "([^"]+)"\]'
+    game_number = None
+    m = re.search(pattern, pgn4)
+    if m:
+      game_number = m.group(1)
+      
+    players = {}
+    for color_full, color_char in [('Red', 'r'), ('Blue', 'b'), ('Yellow', 'y'), ('Green', 'g')]:
+      pm = re.search(f'\\[{color_full} "([^"]+)"\\]', pgn4, re.IGNORECASE)
+      if pm:
+        players[color_char] = pm.group(1)
+
+    last_move = None
+    last_raw_move = None
+    lines = pgn4.split('\n')
+    last_line = lines[-1]
+    pattern = r'^(\d+)\.'
+    m = re.match(pattern, last_line, re.DOTALL)
+    move_number = 0
+    if m is not None:
+      game_move = int(m.group(1))
+
+      # Captures full move sequences including optional equal-sign promotion formats
+      pattern = r'([+\w=-]+)\s*(?:{.*?})?\s*(?:\.\.\s*|$)'
+      matches = re.findall(pattern, last_line, re.DOTALL)
+      if matches is not None and len(matches) > 0:
+        move_number = 4 * (game_move - 1) + len(matches)
+        last_raw_move = matches[-1]
+        colors = ['r', 'b', 'y', 'g']
+        start_offset = colors.index(start_color) if start_color in colors else 0
+        moved_color = colors[(start_offset + move_number - 1) % 4]
+        is_classic = ('StartFen4 "4PCo"' in pgn4) or (hasattr(args, 'setup') and args.setup == 'classic')
+        last_move = _standardize_move(matches[-1], color=moved_color, is_classic=is_classic)
+
+    is_self_partner = False
+    if 'SelfPartner' in pgn4:
+      is_self_partner = True
+
+    my_colors = set()
+    def check_header(color_name):
+      pattern = f'\\[{color_name} "TeamEnigma'
+      return bool(re.search(pattern, pgn4, re.IGNORECASE))
+
+    if check_header('Red'):
+      my_colors.add('r')
+      if is_self_partner: my_colors.add('y')
+    if check_header('Blue'):
+      my_colors.add('b')
+      if is_self_partner: my_colors.add('g')
+    if not is_self_partner:
+      if check_header('Yellow'): my_colors.add('y')
+      if check_header('Green'): my_colors.add('g')
+    
+    my_colors_list = list(my_colors)
+
+    team = 'no_team'
+    if 'r' in my_colors or 'y' in my_colors:
+      team = 'red_yellow'
+    elif 'b' in my_colors or 'g' in my_colors:
+      team = 'blue_green'
+
+    return Pgn4Info(base_time_ms, incr_time_ms, delay_time_ms, last_move, team,
+        move_number, game_number, my_colors_list, is_self_partner,
+        time_control_str, players, start_color, last_raw_move)
+
+
+class Server:
+
+  def __init__(self):
+    self._token = _read_api_token(_API_KEY_FILENAME)
+    if args.odds:
+      exe_path = 'stockfish_4pc_hce.exe' if os.name == 'nt' else './stockfish_4pc_hce'
+      if args.exe and args.exe != exe_path:
+        print(f"[ODDS] Overriding specified engine '{args.exe}' with HCE engine ('{exe_path}') for odds mode.")
+    else:
+      exe_path = args.exe or ('stockfish_4pc.exe' if os.name == 'nt' else './stockfish_4pc')
+
+    self._uci = uci_wrapper.UciWrapper(
+        args.num_threads, args.max_depth, args.ponder, args.hash_mb, exe_path=exe_path
+    )
+    self._api = api.Api(_SERVER_URL, self._token, _BOT_NAME, _BOT_VERSION)
+    self._pgn4_info = None
+    self._gameoverchat = False
+    self._game_number = None
+
+    # Track recent poll latencies
+    self.recent_latencies = []
+
+    # State for odds mode
+    self._odds_mode_active = False
+    self._odds_achieved = False
+    self._has_engine_opponent = False
+    self._target_cp = -1000  # Target eval drop
+
+    # --- GUI ARROW STATE & PV TRACKING ---
+    self.arrow_lock = threading.Lock()
+    self.last_arrowed_move = None
+    self._queued_arrow_move = None
+    self.board_config = None
+    self.last_calibration_time = 0
+
+    self._current_search_pvs = []  # Stack of PVs received during the active search
+    self._pv_callback = self._on_pv_update
+    
+    # --- FEEDBACK TRACKING STATE ---
+    self._evals = {}
+    self._feedback_given = {}
+    self._played_moves_history = {}
+    self._played_raw_moves_history = {}
+
+  def _apply_engine_resources(self, threads: int, hash_mb: int):
+    """Dynamically updates the engine's Threads and Hash options."""
+    # 1. Try dedicated helper methods on uci_wrapper if available
+    if hasattr(self._uci, 'set_threads') and callable(getattr(self._uci, 'set_threads')):
+      self._uci.set_threads(threads)
+    elif hasattr(self._uci, 'update_threads') and callable(getattr(self._uci, 'update_threads')):
+      self._uci.update_threads(threads)
+
+    if hasattr(self._uci, 'set_hash') and callable(getattr(self._uci, 'set_hash')):
+      self._uci.set_hash(hash_mb)
+    elif hasattr(self._uci, 'update_hash') and callable(getattr(self._uci, 'update_hash')):
+      self._uci.update_hash(hash_mb)
+
+    # 2. Try generic set_option
+    if hasattr(self._uci, 'set_option') and callable(getattr(self._uci, 'set_option')):
+      self._uci.set_option('Threads', threads)
+      self._uci.set_option('Hash', hash_mb)
+    else:
+      # 3. Fall back to sending raw UCI commands through wrapper send methods
+      sent = False
+      for send_name in ['send_command', '_send_command', 'send', '_send', '_put', 'put', 'write', '_write']:
+        if hasattr(self._uci, send_name) and callable(getattr(self._uci, send_name)):
+          send_fn = getattr(self._uci, send_name)
+          try:
+            send_fn(f'setoption name Threads value {threads}')
+            send_fn(f'setoption name Hash value {hash_mb}')
+            sent = True
+            break
+          except Exception:
+            pass
+
+      # 4. Fall back to communicating with the underlying subprocess directly
+      if not sent:
+        for proc_attr in ['_process', 'process', '_proc', 'proc', '_engine', 'engine', '_p', 'p']:
+          proc = getattr(self._uci, proc_attr, None)
+          if proc and hasattr(proc, 'stdin') and proc.stdin:
+            try:
+              proc.stdin.write(f'setoption name Threads value {threads}\n')
+              proc.stdin.write(f'setoption name Hash value {hash_mb}\n')
+              proc.stdin.flush()
+              sent = True
+              break
+            except Exception:
+              pass
+
+    # Update wrapper attributes if present to keep internal state consistent
+    for attr, val in [('num_threads', threads), ('threads', threads), ('hash_mb', hash_mb), ('hash', hash_mb)]:
+      if hasattr(self._uci, attr):
+        try:
+          setattr(self._uci, attr, val)
+        except Exception:
+          pass
+
+  def _on_pv_update(self, pv: list):
+    """Callback wrapper that saves PV history for fallback logic and draws GUI arrows."""
+    if pv and isinstance(pv, list):
+      self._current_search_pvs.append(pv)
+    if args.arrows:
+      self.display_arrows(pv)
+
+  def _calibrate_board(self):
+    print(f"Calibrating board for arrow drawing in window '{args.window_title}'...")
+    if not switch_to_window_robust(args.window_title):
+      print(f"[ARROWS] Warning: Could not activate window '{args.window_title}'.")
+      return
+
+    locator = BoardLocator(king_png_path=args.king_path, window_title=args.window_title)
+    self.board_config = locator.calibrate(setup=args.setup)
+    
+    if not self.board_config:
+      print("[ARROWS] Warning: Board calibration failed. Ensure the board is fully visible.")
+    else:
+      print("[ARROWS] Board calibrated successfully for GUI arrow drawing.")
+
+  def algebraic_to_pixels(self, algebraic_pos: str) -> tuple:
+    if not self.board_config:
+      return (0, 0)
+    col = ord(algebraic_pos[0]) - ord('a')
+    row = int(algebraic_pos[1:]) - 1
+
+    # Adjust coordinates if the board perspective is inverted.
+    if args.flip_perspective:
+        col = 13 - col
+        row = 13 - row
+
+    px = (self.board_config['origin_a1_center_px'] + 
+          col * self.board_config['unit_vec_col'] + 
+          row * self.board_config['unit_vec_row'])
+    return tuple(px.astype(int))
+
+  def clear_arrows(self):
+    if not args.arrows or not self.board_config:
+      return
+    with self.arrow_lock:
+      if switch_to_window_robust(args.window_title):
+        try:
+          clear_px = self.algebraic_to_pixels("h8")
+          pyautogui.click(clear_px)
+          time.sleep(0.01)
+          self.last_arrowed_move = None
+          self._queued_arrow_move = None
+        except Exception:
+          pass
+
+  def display_arrows(self, pv: list):
+    if not args.arrows or not self.board_config or not pv:
+      return
+
+    best_move = pv[0]
+    
+    if best_move == self._queued_arrow_move:
+      return
+    self._queued_arrow_move = best_move
+    
+    threading.Thread(target=self._draw_pv_arrows_thread, args=(best_move,), daemon=True).start()
+
+  def _draw_pv_arrows_thread(self, move_str: str):
+    with self.arrow_lock:
+      # If a newer move got queued while waiting for lock, skip this older one
+      if move_str != self._queued_arrow_move:
+        return
+      # Check if already drawn
+      if move_str == self.last_arrowed_move:
+        return
+      
+      if not switch_to_window_robust(args.window_title):
+        return
+      
+      try:
+        clear_px = self.algebraic_to_pixels("h8")
+        pyautogui.click(clear_px)
+        time.sleep(0.01)
+      except Exception:
+        pass
+
+      try:
+        # Extracts coordinates and handles missing hyphens (e.g. h10h11q)
+        m = re.match(r'^([a-n]\d+)([a-n]\d+)', move_str.lower())
+        if m:
+          from_sq, to_sq = m.group(1), m.group(2)
+          from_px = self.algebraic_to_pixels(from_sq)
+          to_px = self.algebraic_to_pixels(to_sq)
+
+          pyautogui.moveTo(from_px)
+          time.sleep(0.002)
+          pyautogui.dragTo(to_px[0], to_px[1], duration=0.001, button='right')
+
+          # Right click the destination to circle it
+          time.sleep(0.003)
+          pyautogui.click(to_px[0], to_px[1], button='right')
+          time.sleep(0.002)
+      except Exception as e:
+        print(f"[ARROWS] Failed to draw arrow for move '{move_str}': {e}")
+      
+      self.last_arrowed_move = move_str
+
+  def _handle_gameover(self):
+    if not self._gameoverchat:
+      self._gameoverchat = True
+      self._api.chat('gg')
+      self._uci.maybe_stop_ponder_thread()
+
+  def _get_clock_from_pgn(self, pgn: str, active_color: str, base_time_ms: int, start_color: str = 'r') -> float:
+      colors = ['r', 'b', 'y', 'g']
+      if active_color not in colors:
+          return float(base_time_ms)
+      
+      start_offset = colors.index(start_color.lower()) if start_color.lower() in colors else 0
+      matches = re.findall(r'clock=(\d+)', pgn)
+      
+      for i in range(len(matches) - 1, -1, -1):
+          ply_color = colors[(start_offset + i) % 4]
+          if ply_color == active_color:
+              return float(matches[i])
+              
+      return float(base_time_ms)
+
+  def _calculate_live_clock(self, pgn: str, active_color: str, base_time_ms: int, start_color: str = 'r', delay_time_ms: int = 0) -> float:
+      """Calculates the true live remaining clock time accounting for elapsed thinking time."""
+      start_turn_clock = self._get_clock_from_pgn(pgn, active_color, base_time_ms, start_color)
+      
+      # Extract the timestamp of the last played move
+      date_matches = re.findall(r'date=([^\s}]+)', pgn)
+      if not date_matches:
+          return start_turn_clock
+
+      try:
+          from datetime import datetime, timezone
+          last_move_iso = date_matches[-1].replace('Z', '+00:00')
+          last_move_time = datetime.fromisoformat(last_move_iso)
+          now_utc = datetime.now(timezone.utc)
+          
+          elapsed_sec = (now_utc - last_move_time).total_seconds()
+          elapsed_ms = max(0.0, elapsed_sec * 1000.0)
+          
+          # Deduct elapsed time (accounting for delay if applicable)
+          deduct_ms = max(0.0, elapsed_ms - delay_time_ms)
+          live_clock_ms = max(100.0, start_turn_clock - deduct_ms)
+          
+          if elapsed_ms > 1000:
+              print(f"[TIME] Turn in progress ({elapsed_ms/1000:.1f}s elapsed). Live Clock: {live_clock_ms/1000:.2f}s remaining.")
+              
+          return live_clock_ms
+      except Exception:
+          # If anything fails to parse, safely fall back to the unadjusted PGN clock
+          return start_turn_clock
+
+  def _verify_move_safely(self, cand_move: str, movetime_ms: int):
+      """Robustly handles multipv=1 candidate verifications bypassing UCI formatting TypeErrors."""
+      try:
+          return self._uci.get_best_move(
+              movetime_ms=movetime_ms,
+              gameover_callback=self._handle_gameover,
+              pv_callback=None,
+              last_move=self._pgn4_info.last_move,
+              multipv=1,
+              searchmoves=[cand_move]
+          )
+      except TypeError:
+          try:
+              return self._uci.get_best_move(
+                  movetime_ms=movetime_ms,
+                  gameover_callback=self._handle_gameover,
+                  pv_callback=None,
+                  last_move=self._pgn4_info.last_move,
+                  multipv=1,
+                  searchmoves=cand_move
+              )
+          except Exception:
+              return None
+      except Exception:
+          return None
+
+  def _check_feedback(self, curr_ply):
+      if not args.chat_eval: return
+      if self._has_engine_opponent: return  # Suppress feedback when playing against bots
+      
+      # Suppress move feedback while actively trying to blunder/give odds
+      if self._odds_mode_active and not self._odds_achieved:
+          return
+      
+      # Determine whether we are judging a gap of 1 (continuous searches) or gap of 2 (alternating plies)
+      prev_ply = None
+      gap = 0
+      if (curr_ply - 1) in self._evals:
+          prev_ply = curr_ply - 1
+          gap = 1
+      elif (curr_ply - 2) in self._evals:
+          prev_ply = curr_ply - 2
+          gap = 2
+      else:
+          return
+          
+      judged_ply = curr_ply - 1
+      if self._feedback_given.get(judged_ply):
+          return
+          
+      self._feedback_given[judged_ply] = True
+      
+      move_str = self._played_moves_history.get(judged_ply)
+      if not move_str: return
+      
+      prev_eval = self._evals[prev_ply]
+      curr_eval = self._evals[curr_ply]
+      
+      pv_list = prev_eval.get('pv', [])
+      expected_move = 'unknown'
+      if len(pv_list) > (gap - 1):
+          expected_move = pv_list[gap - 1]
+          
+      # Never criticize the move if they actually played exactly what the engine expected
+      if move_str == expected_move:
+          return
+      
+      # If the PV is still unknown after fallback logic, skip feedback to avoid blank messages
+      if expected_move == 'unknown':
+          return
+
+      team_colors = self._pgn4_info.my_colors
+      colors = ['r', 'b', 'y', 'g']
+      start_offset = colors.index(self._pgn4_info.start_color) if (self._pgn4_info and hasattr(self._pgn4_info, 'start_color')) else 0
+      moved_color = colors[(start_offset + judged_ply) % 4]
+      
+      def to_pov(kind, val, active_color):
+          # Is the active_color evaluating from the same team's perspective as the moved_color?
+          same_team = (active_color in team_colors) == (moved_color in team_colors)
+          pov_val = val if same_team else -val
+          
+          if kind == 'mate':
+              return 10000 - abs(pov_val) if pov_val > 0 else -10000 + abs(pov_val)
+          return pov_val
+          
+      cp_prev = to_pov(prev_eval['score_kind'], prev_eval['score_val'], prev_eval['active_color'])
+      cp_curr = to_pov(curr_eval['score_kind'], curr_eval['score_val'], curr_eval['active_color'])
+      
+      loss = cp_prev - cp_curr
+      judgment = None
+      
+      prev_kind_pov = 'mate' if prev_eval['score_kind'] == 'mate' else 'cp'
+      curr_kind_pov = 'mate' if curr_eval['score_kind'] == 'mate' else 'cp'
+      
+      prev_is_mate_for = (prev_kind_pov == 'mate' and cp_prev > 0)
+      prev_is_mate_against = (prev_kind_pov == 'mate' and cp_prev < 0)
+      curr_is_mate_for = (curr_kind_pov == 'mate' and cp_curr > 0)
+      curr_is_mate_against = (curr_kind_pov == 'mate' and cp_curr < 0)
+
+      # Mates transitions mapped cleanly from Lichess Advice model
+      if prev_kind_pov == 'mate' and curr_kind_pov == 'mate':
+          if prev_is_mate_for and curr_is_mate_against:
+              judgment = "Blunder"
+      elif prev_is_mate_for and curr_kind_pov == 'cp':
+          # Mate lost
+          if cp_curr > 500: judgment = "Inaccuracy"
+          elif cp_curr > 300: judgment = "Mistake"
+          else: judgment = "Blunder"
+      elif prev_kind_pov == 'cp' and curr_is_mate_against:
+          # Mate created (they blundered into a mate)
+          if cp_prev < -500: judgment = "Inaccuracy"
+          elif cp_prev < -300: judgment = "Mistake"
+          else: judgment = "Blunder"
+      else:
+          # Standard Centipawn Eval Loss with a dynamic scaling factor 
+          # so dropping 2 pawns at +12 eval doesn't trigger aggressively
+          abs_prev = abs(cp_prev)
+          t_inaccuracy = 30 + (abs_prev * 0.075)
+          t_mistake = 70 + (abs_prev * 0.1)
+          t_blunder = 240 + (abs_prev * 0.1)
+          
+          if loss >= t_blunder: judgment = "Blunder"
+          elif loss >= t_mistake: judgment = "Mistake"
+          elif loss >= t_inaccuracy: judgment = "Inaccuracy"
+          
+      if judgment:
+          pv_str = " ".join(pv_list[(gap - 1) : (gap - 1) + 5])
+          
+          # Format PV and expected move in Long Algebraic Notation (LAN)
+          prev_fen = prev_eval.get('fen')
+          if prev_fen and pv_list:
+              formatted_lan = self._uci.format_pv(prev_fen, pv_list[: (gap - 1) + 5])
+              if formatted_lan:
+                  formatted_moves = formatted_lan.split()
+                  if len(formatted_moves) > (gap - 1):
+                      expected_move = formatted_moves[gap - 1]
+                      pv_str = " ".join(formatted_moves[(gap - 1) : (gap - 1) + 5])
+
+          # Use natural LAN move from PGN4 if available
+          played_raw = self._played_raw_moves_history.get(judged_ply)
+          if played_raw:
+              move_str = played_raw
+          
+          best_val = prev_eval['score_val']
+          # Convert evaluation to Red/Yellow relative perspective
+          if self._pgn4_info and self._pgn4_info.team == 'blue_green':
+              best_val = -best_val
+          
+          if prev_eval['score_kind'] == 'cp':
+              val = best_val / 100.0
+              if val > 0:
+                  # Use standard '+' (or Unicode '＋' / '﹢' if chess.com strips ASCII '+')
+                  eval_str = f"+{val:.2f}"
+              else:
+                  eval_str = f"{val:.2f}"
+          else:
+              # Checkmates remain M3 or -M3 (no '+' sign)
+              eval_str = f"M{best_val}" if best_val > 0 else f"-M{abs(best_val)}"
+
+          full_move = (judged_ply // 4) + 1
+          prefix = f"{full_move}.{moved_color}"
+          
+          # Use "an" for inaccuracy, "a" for mistake and blunder
+          article = "an" if judgment.lower() == "inaccuracy" else "a"
+          
+          msg = f"{prefix}: {move_str} is {article} {judgment.lower()}. {expected_move} was best (eval {eval_str}). pv: {pv_str}"
+
+          print(f"[FEEDBACK] {msg}")
+          self._api.chat(msg)
+
+  def _handle_stream_json(self, json_response):
+    if 'pgn4' in json_response:
+      pgn4_info = Pgn4Info.FromString(json_response['pgn4'])
+      if pgn4_info is not None:
+        self._pgn4_info = pgn4_info
+        if (pgn4_info.game_number is not None
+            and self._game_number != pgn4_info.game_number):
+          self._gameoverchat = False
+          
+          # Reset latency polling history so startup/calibration spikes don't inflate move overhead
+          self.recent_latencies.clear()
+          
+          print(f"\n[INFO] New game detected (Game {pgn4_info.game_number}).")
+          print(f"[INFO] Time Control: {pgn4_info.time_control_str}")
+          
+          self._uci.new_game()
+          
+          opponents = set()
+          for c, name in pgn4_info.players.items():
+            if c not in pgn4_info.my_colors and name:
+              opponents.add(name)
+              
+          opp_list = list(opponents)
+          if len(opp_list) == 1:
+            print(f"[INFO] Opponent: {opp_list[0]}")
+          elif len(opp_list) > 1:
+            print(f"[INFO] Opponents: {', '.join(opp_list)}")
+          
+          if self._game_number is not None:
+            print("[INFO] Forcing arrow recalibration...")
+            
+          self.board_config = None
+          self.last_arrowed_move = None
+          self._queued_arrow_move = None
+          self._game_number = pgn4_info.game_number
+          
+          self._evals.clear()
+          self._feedback_given.clear()
+          self._played_moves_history.clear()
+          self._played_raw_moves_history.clear()
+
+          # Detect if opponents are engines
+          engine_keywords = [
+              "team", "nexus", "titan", "terminator", "zenith", "phoenix", "maswabe", "lelouch", "blackknight",
+              "bot", "engine", "stockfish", "leela", "sf", "computer", "cpu"
+          ]
+          self._has_engine_opponent = any(any(kw in opp.lower() for kw in engine_keywords) for opp in opp_list)
+
+          # Adjust Engine Resources (Threads & Hash)
+          if self._has_engine_opponent:
+              physical_cores = _get_physical_cores()
+              target_threads = max(1, physical_cores - 1)
+              target_hash = 2048
+              print(f"[RESOURCES] Engine opponent detected! Adjusting engine resources -> Threads: {target_threads} ({physical_cores}-1 physical cores) | Hash: {target_hash} MB")
+              self._apply_engine_resources(target_threads, target_hash)
+          else:
+              print(f"[RESOURCES] Human opponent(s). Using configured resources -> Threads: {args.num_threads} | Hash: {args.hash_mb} MB")
+              self._apply_engine_resources(args.num_threads, args.hash_mb)
+
+          # Odds Mode Logic
+          self._odds_mode_active = False
+          self._odds_achieved = False
+          if args.odds and not self._has_engine_opponent:
+              self._odds_mode_active = True
+              print("[INFO] Human opponents detected. Odds mode activated.")
+              
+              x = abs(self._target_cp)
+              # greeting = f"Hello! Odds mode is enabled for this game. The engine will aim to sac pieces till the evaluation is about {x} cp ({x/100:.2f}) in favor of the opponent. Good luck!"
+              greeting = f"Odds mode is enabled for this game. Good luck!"
+              # self._api.chat(greeting)
+
+        if args.asymmetric_eval:
+          self._uci.set_team(pgn4_info.team)
+
+    info = json_response.get('info')
+    if info:
+      info = info.lower()
+      if 'game starting' in info or 'no game found' in info:
+        return False
+
+    fen = None
+    if 'fen4' in json_response:
+      fen = json_response['fen4']
+    elif 'move' in json_response and 'fen' in json_response['move']:
+      fen = json_response['move']['fen']
+
+    if fen:
+        fen = fen.replace('\n', '')
+
+        # Lazily calibrate once a valid board FEN is detected
+        if args.arrows and not self.board_config:
+            if time.time() - self.last_calibration_time > 5.0:
+                self._calibrate_board()
+                self.last_calibration_time = time.time()
+
+        if 'gameOver' in fen:
+          if args.arrows:
+            self.clear_arrows()
+          self._handle_gameover()
+          return True
+        
+        if fen == '4PCo': fen = uci_wrapper.START_FEN_OLD
+        elif fen == '4PC': fen = uci_wrapper.START_FEN_NEW
+        elif fen == '4PCb': fen = uci_wrapper.START_FEN_BY
+        elif fen == '4PCn': fen = uci_wrapper.START_FEN_BYG
+
+        is_my_turn = False
+        active_color = fen.split('-')[0].lower()
+        
+        if self._pgn4_info and self._pgn4_info.my_colors:
+             if active_color in self._pgn4_info.my_colors:
+                 is_my_turn = True
+                 
+        current_ply = self._pgn4_info.played_n_moves
+        if current_ply > 0 and self._pgn4_info.last_move:
+            self._played_moves_history[current_ply - 1] = self._pgn4_info.last_move
+            self._played_raw_moves_history[current_ply - 1] = getattr(self._pgn4_info, 'last_raw_move', self._pgn4_info.last_move)
+        
+        if not is_my_turn:
+            return False
+
+
+        move = None
+        is_playing_seriously = True # default for tablebase/instant moves; overwritten below when we actually search
+        if args.enable_tablebase:
+          raw_move = tablebase.FEN_TO_BEST_MOVE.get(fen)
+          if raw_move is not None:
+            # Standardize 'h2-h3' to 'h2h3' for safety
+            move = _standardize_move(raw_move)
+            print(f"[TABLEBASE] Found move: {move}")
+          
+        if move is None:
+          self._uci.set_position(fen)
+
+          assert self._pgn4_info is not None
+          base_time_ms = self._pgn4_info.base_time_ms
+          incr_ms = self._pgn4_info.incr_time_ms
+          delay_ms = self._pgn4_info.delay_time_ms
+          
+          clock_ms = None
+          if 'clock' in json_response:
+              clock_ms = float(json_response['clock'])
+          elif 'move' in json_response and 'clock' in json_response['move']:
+              clock_ms = float(json_response['move']['clock'])
+          elif 'pgn4' in json_response:
+              start_col = self._pgn4_info.start_color if self._pgn4_info else 'r'
+              clock_ms = self._calculate_live_clock(
+                  json_response['pgn4'], active_color, base_time_ms, start_col, delay_ms
+              )
+
+          if clock_ms is None:
+              clock_ms = float(base_time_ms)
+              print("[TIME] (Clock missing, using base time). ", end='')
+          
+          # Adjust Move Overhead dynamically based on recent RTTs
+          if self.recent_latencies:
+              max_recent_lag = max(self.recent_latencies)
+              # Prevent overhead from exceeding 10% of total game time in fast blitz/bullet
+              overhead_cap = min(1500, max(200, int(base_time_ms * 0.10))) if base_time_ms > 0 else 1500
+              dynamic_overhead = max(200, min(overhead_cap, max_recent_lag + 100))
+              self._uci.update_move_overhead(dynamic_overhead)
+          
+          # Reset search PV history stack before starting engine calculation
+          self._current_search_pvs = []
+
+          # --- ANTI-ABORT LOGIC ---
+          is_first_round = self._pgn4_info.played_n_moves < 4
+          apply_anti_abort = False
+          was_odds_blunder_turn = False
+
+          if is_first_round:
+              if self._pgn4_info.is_self_partner:
+                  # In self-partner, only the 1st mover of each team (Ply 0 and Ply 1) needs anti-abort
+                  colors_cycle = ['r', 'b', 'y', 'g']
+                  start_col = self._pgn4_info.start_color.lower() if self._pgn4_info else 'r'
+                  start_idx = colors_cycle.index(start_col) if start_col in colors_cycle else 0
+                  
+                  team_first_movers = [colors_cycle[start_idx], colors_cycle[(start_idx + 1) % 4]]
+                  
+                  if active_color in team_first_movers:
+                      apply_anti_abort = True
+              else:
+                  # 2v2 teams: all 4 separate players must move quickly on round 1
+                  apply_anti_abort = True
+          
+          if apply_anti_abort:
+              abort_safe_movetime_ms = max(250, min(15000, int(base_time_ms * 0.05)))
+              
+              if args.fixed_movetime > 0:
+                  abort_safe_movetime_ms = min(abort_safe_movetime_ms, args.fixed_movetime)
+                  
+              print(f"Anti-Abort Triggered (Move 1). Forcing strict movetime: {abort_safe_movetime_ms}ms")
+              
+              res = self._uci.get_best_move(
+                  movetime_ms=abort_safe_movetime_ms,
+                  gameover_callback=self._handle_gameover,
+                  pv_callback=self._pv_callback,
+                  last_move=self._pgn4_info.last_move)
+          elif self._odds_mode_active and not self._odds_achieved:
+              was_odds_blunder_turn = True
+              multipv_req = 100
+              odds_movetime_ms = max(500, min(3500, int(base_time_ms / 15)))
+              
+              if args.fixed_movetime > 0:
+                  odds_movetime_ms = args.fixed_movetime
+                  
+              print(f"[ODDS] Searching for blunder... (Fast movetime: {odds_movetime_ms/1000:.2f}s)")
+              res = self._uci.get_best_move(
+                  movetime_ms=odds_movetime_ms,
+                  gameover_callback=self._handle_gameover,
+                  pv_callback=self._pv_callback,
+                  last_move=self._pgn4_info.last_move,
+                  multipv=multipv_req)
+          else:
+              if args.fixed_movetime > 0:
+                  print(f"Passing to Engine -> Fixed Movetime: {args.fixed_movetime}ms")
+                  res = self._uci.get_best_move(
+                      movetime_ms=args.fixed_movetime,
+                      gameover_callback=self._handle_gameover,
+                      pv_callback=self._pv_callback,
+                      last_move=self._pgn4_info.last_move,
+                      multipv=1)
+              elif args.fixed_nodes > 0:
+                  print(f"Passing to Engine -> Fixed Nodes: {args.fixed_nodes}")
+                  res = self._uci.get_best_move(
+                      nodes=args.fixed_nodes,
+                      gameover_callback=self._handle_gameover,
+                      pv_callback=self._pv_callback,
+                      last_move=self._pgn4_info.last_move,
+                      multipv=1)
+              else:
+                  if not self._has_engine_opponent:
+                      if args.odds:
+                          multiplier = 0.75
+                      else:
+                          multiplier = 0.85 # Can be set to 0.50 for faster play
+                  else:
+                      time_ratio = clock_ms / float(base_time_ms) if base_time_ms > 0 else 1.0
+                      multiplier = 0.45 if time_ratio < 0.10 else (0.65 if time_ratio < 0.20 else 0.90)
+                          
+                  scaled_clock_ms = clock_ms * multiplier
+                  scaled_incr_ms = incr_ms * multiplier
+                  
+                  print(f"Passing to Engine (Scaled {multiplier}) -> Clock: {scaled_clock_ms/1000:.2f}s | Inc: {scaled_incr_ms/1000:.2f}s")
+                  
+                  res = self._uci.get_best_move(
+                      time_left_ms=int(scaled_clock_ms),
+                      inc_ms=int(scaled_incr_ms),
+                      gameover_callback=self._handle_gameover,
+                      pv_callback=self._pv_callback,
+                      last_move=self._pgn4_info.last_move,
+                      multipv=1)
+              
+          if res.get('gameover'):
+            self._handle_gameover()
+            return True
+            
+          move = res['best_move']
+
+          # --- PV FALLBACK LOGIC ---
+          if 'pv' in res and isinstance(res['pv'], list) and res['pv']:
+              final_pv = res['pv']
+              if len(final_pv) < 2 and self._current_search_pvs:
+                  root_move = final_pv[0]
+                  for past_pv in reversed(self._current_search_pvs):
+                      if len(past_pv) > len(final_pv) and past_pv[0] == root_move:
+                          res['pv'] = past_pv
+                          if len(past_pv) >= 2:
+                              break
+
+          # Override move selection if odds logic is active and target not reached
+          if self._odds_mode_active and not self._odds_achieved and not apply_anti_abort:
+              best_eval = res.get('score_val', 0)
+              best_kind = res.get('score_kind', 'cp')
+              target_cp = self._target_cp  # Target eval drop (approx -13.0 pawns)
+              
+              def to_num_eval(kind, val):
+                  if kind == 'mate':
+                      return 10000 - val if val > 0 else -10000 - val
+                  return val
+                  
+              num_best_eval = to_num_eval(best_kind, best_eval)
+              
+              if (best_kind == 'cp' and best_eval <= target_cp) or (best_kind == 'mate' and best_eval <= 0):
+                  self._odds_achieved = True
+                  self._evals.clear()  # Clear evals so feedback isn't triggered on the transition turn
+                  print(f"[INFO] Target odds ({self._target_cp/100:.2f}) achieved! Verifying move and resuming optimal play.")
+                  
+                  # Re-search the transition move cleanly with standard multipv=1 time limits
+                  if not self._has_engine_opponent:
+                      reverify_mult = 0.85 # Can be set to 0.50 for faster play
+                  else:
+                      time_ratio = clock_ms / float(base_time_ms) if base_time_ms > 0 else 1.0
+                      reverify_mult = 0.45 if time_ratio < 0.10 else (0.65 if time_ratio < 0.20 else 0.90)
+                  
+                  reverify_res = self._uci.get_best_move(
+                      time_left_ms=int(clock_ms * reverify_mult),
+                      inc_ms=int(incr_ms * reverify_mult),
+                      gameover_callback=self._handle_gameover,
+                      pv_callback=self._pv_callback,
+                      last_move=self._pgn4_info.last_move,
+                      multipv=1
+                  )
+                  if reverify_res and 'best_move' in reverify_res:
+                      move = reverify_res['best_move']
+                      res = reverify_res
+              else:
+                  global_verifications = 0
+                  MAX_GLOBAL_VERIFICATIONS = 5
+                  
+                  effective_min_drop = 250
+                  danger_buffer = 100
+                  
+                  # Allow overshooting up to 250 cp past target.
+                  # If we are already low, dynamically lower the min bound so a 250cp drop is always mathematically allowed.
+                  min_allowed_eval = min(target_cp - 250, num_best_eval - effective_min_drop - 50)
+                  max_allowed_eval = num_best_eval - effective_min_drop
+                  
+                  def is_safe_from_danger_zone(ev):
+                      # A move must either cross the target, or stay safely above the danger zone
+                      return (ev <= target_cp) or (ev >= target_cp + danger_buffer)
+                  
+                  valid_blunders_pre_see = []
+                  if 'multipv_list' in res:
+                      for idx, data in res['multipv_list'].items():
+                          if data['score_kind'] == 'cp':
+                              ev = data['score_val']
+                              if min_allowed_eval <= ev <= max_allowed_eval:
+                                  if is_safe_from_danger_zone(ev):
+                                      valid_blunders_pre_see.append(data)
+                  
+                  valid_blunders = []
+                  if valid_blunders_pre_see:
+                      cand_moves = [c['move'] for c in valid_blunders_pre_see]
+                      see_dict = self._uci.get_seelist(fen, cand_moves)
+                      
+                      for c in valid_blunders_pre_see:
+                          if see_dict.get(c['move'], 0) < -200:
+                              valid_blunders.append(c)
+                  
+                  verified_chosen = None
+                  
+                  if valid_blunders:
+                      # PRIORITY SORT for Piece Sacs:
+                      # Group 0: Crosses target. Group 1: Doesn't cross.
+                      # Tie-breaker: Closeness to target_cp
+                      valid_blunders.sort(key=lambda x: (0 if x['score_val'] <= target_cp else 1, abs(x['score_val'] - target_cp)))
+                      
+                      base_verif_ms = max(100, int(clock_ms * 0.02))
+                      multipliers = [1.25, 1.1, 1.0, 0.9, 0.8]
+                      tested_blunders = set()
+                      
+                      for candidate in valid_blunders:
+                          if global_verifications >= MAX_GLOBAL_VERIFICATIONS: break
+                          
+                          cand_move = candidate['move']
+                          if cand_move in tested_blunders: continue
+                          tested_blunders.add(cand_move)
+                          
+                          approx_eval = candidate['score_val']
+                          mult = multipliers[global_verifications] if global_verifications < len(multipliers) else 0.75
+                          verif_movetime_ms = int(base_verif_ms * mult)
+                          
+                          print(f"[ODDS] Verifying candidate blunder {cand_move} with single-PV search ({verif_movetime_ms}ms)...")
+                          
+                          verif_res = self._verify_move_safely(cand_move, verif_movetime_ms)
+                          global_verifications += 1
+
+                          if verif_res and 'score_val' in verif_res:
+                              v_kind = verif_res.get('score_kind', 'cp')
+                              v_eval = verif_res.get('score_val', 0)
+                              
+                              if v_kind == 'mate' and v_eval <= 0:
+                                  print(f"[ODDS] Candidate {cand_move} rejected: leads to forced mate ({v_eval}).")
+                                  continue
+                              
+                              if v_kind == 'cp' and (min_allowed_eval <= v_eval <= max_allowed_eval) and is_safe_from_danger_zone(v_eval):
+                                  verified_chosen = (cand_move, verif_res, approx_eval, v_eval)
+                                  break
+                              else:
+                                  eval_str = f"{v_eval/100.0:.2f}" if v_kind == 'cp' else f"{v_kind}{v_eval}"
+                                  print(f"[ODDS] Candidate {cand_move} rejected: eval ({eval_str}) outside range or in danger zone.")
+                          else:
+                              print(f"[ODDS] Single-PV verification unavailable for {cand_move}; trying next.")
+                              continue
+
+                  if verified_chosen:
+                      cand_move, verif_res, approx_eval, v_eval = verified_chosen
+                      move = cand_move
+                      res = verif_res
+                      print(f"[INFO] Tactical piece blunder verified & selected: {move} (Shallow: {approx_eval/100.0:.2f} -> Single-PV Verified: {v_eval/100.0:.2f})")
+                      
+                      if v_eval <= target_cp:
+                          self._odds_achieved = True
+                          self._evals.clear()
+                          print(f"[INFO] Verified blunder {move} crossed target eval ({v_eval/100.0:.2f} <= {target_cp/100.0:.2f}). Odds target has been achieved!")
+                  else:
+                      if best_kind == 'cp':
+                          # --- STALLING MOVE LOGIC ---
+                          print("[INFO] No safe piece-blunder found/verified. Seeking stalling move to avoid progressing...")
+                          stalling_candidates = []
+                          
+                          if 'multipv_list' in res:
+                              for idx, data in res['multipv_list'].items():
+                                  if str(idx) == '1' and len(res['multipv_list']) > 1:
+                                      continue
+                                  if data['score_kind'] == 'cp':
+                                      ev = data['score_val']
+                                      # Stalling moves target the current eval bounds
+                                      if (num_best_eval - 200) <= ev <= (num_best_eval + 200):
+                                          if is_safe_from_danger_zone(ev):
+                                              stalling_candidates.append(data)
+                          
+                          # PRIORITY SORT for Stalls: Pick the move that best maintains the current evaluation
+                          stalling_candidates.sort(key=lambda x: abs(x['score_val'] - num_best_eval))
+                          
+                          verified_stall = None
+                          stall_verif_ms = max(100, int(clock_ms * 0.015))
+                          tested_stalls = set()
+                          
+                          for candidate in stalling_candidates:
+                              if verified_stall or global_verifications >= MAX_GLOBAL_VERIFICATIONS: break
+                              
+                              cand_move = candidate['move']
+                              if cand_move in tested_stalls: continue
+                              
+                              tested_stalls.add(cand_move)
+                              approx_eval = candidate['score_val']
+                              
+                              print(f"[ODDS] Verifying stall candidate {cand_move} (Shallow: {approx_eval/100.0:.2f}) with {stall_verif_ms}ms...")
+                              verif_res = self._verify_move_safely(cand_move, stall_verif_ms)
+                              global_verifications += 1
+                              
+                              if verif_res and 'score_val' in verif_res:
+                                  v_kind = verif_res.get('score_kind', 'cp')
+                                  v_eval = verif_res.get('score_val', 0)
+                                  
+                                  if v_kind == 'mate' and v_eval <= 0:
+                                      print(f"[ODDS] Stall candidate {cand_move} rejected: leads to forced mate against us.")
+                                      continue
+                                  
+                                  if v_kind == 'cp' and (num_best_eval - 200) <= v_eval <= (num_best_eval + 200) and is_safe_from_danger_zone(v_eval):
+                                      verified_stall = (cand_move, verif_res, approx_eval, v_eval)
+                                      break
+                                  else:
+                                      eval_str = f"{v_eval/100.0:.2f}" if v_kind == 'cp' else f"{v_kind}{v_eval}"
+                                      print(f"[ODDS] Stall candidate {cand_move} rejected: verified eval ({eval_str}) outside range or in danger zone.")
+                              else:
+                                  print(f"[ODDS] Verification unavailable for {cand_move}; trying next.")
+                          
+                          if verified_stall:
+                              cand_move, verif_res, approx_eval, v_eval = verified_stall
+                              move = cand_move
+                              res = verif_res
+                              print(f"[INFO] Stalling move verified & selected: {move} (Shallow: {approx_eval/100.0:.2f} -> Single-PV Verified: {v_eval/100.0:.2f})")
+                              
+                              if v_eval <= target_cp:
+                                  self._odds_achieved = True
+                                  self._evals.clear()
+                                  print(f"[INFO] Verified stall move {move} crossed target eval ({v_eval/100.0:.2f} <= {target_cp/100.0:.2f}). Odds target has been achieved!")
+                          else:
+                              print(f"[INFO] All stall candidates failed verification or unavailable. Playing standard best move: {move}")
+                      else:
+                          # --- SAFE MATE AVOIDANCE LOGIC ---
+                          print(f"[INFO] Current eval is a mate score ({best_eval}). Seeking safe non-mating move...")
+                          
+                          safe_non_mating_move = None
+                          if 'multipv_list' in res:
+                              candidates = []
+                              for idx, data in res['multipv_list'].items():
+                                  kind = data.get('score_kind')
+                                  val = data.get('score_val', 0)
+                                  
+                                  if kind == 'mate': continue
+                                  if kind == 'cp' and val < min_allowed_eval: continue
+                                  if kind == 'cp' and not is_safe_from_danger_zone(val): continue
+                                      
+                                  candidates.append(data)
+                              
+                              # Sort by highest eval to avoid mate safely
+                              candidates.sort(key=lambda x: (0 if x['score_val'] <= target_cp else 1, abs(x['score_val'] - target_cp)))
+                              
+                              verif_ms = max(100, int(clock_ms * 0.015))
+                              for candidate in candidates:
+                                  if global_verifications >= MAX_GLOBAL_VERIFICATIONS: break
+
+                                  cand_move = candidate['move']
+                                  verif_res = self._verify_move_safely(cand_move, verif_ms)
+                                  global_verifications += 1
+                                  
+                                  if verif_res and 'score_val' in verif_res:
+                                      v_kind = verif_res.get('score_kind', 'cp')
+                                      v_val = verif_res.get('score_val', 0)
+                                      
+                                      if v_kind == 'cp' and v_val >= min_allowed_eval and is_safe_from_danger_zone(v_val):
+                                          safe_non_mating_move = (cand_move, verif_res, v_val)
+                                          break
+                          
+                          if safe_non_mating_move:
+                              cand_move, verif_res, v_val = safe_non_mating_move
+                              move = cand_move
+                              res = verif_res 
+                              print(f"[INFO] Safe non-mating move verified & selected: {move} (Verified eval: {v_val/100.0:.2f})")
+                              if v_val <= target_cp:
+                                  self._odds_achieved = True
+                                  self._evals.clear()
+                          else:
+                              print(f"[INFO] No safe non-mating move available (all other moves lead to loss or mate). Playing standard move: {move}")
+
+          # Draw the final PV arrow locked in right before we play the move
+          if args.arrows and 'pv' in res:
+              self.display_arrows(res['pv'])
+
+          # Update True evaluation AFTER any possible reverification searches
+          is_playing_seriously = not self._odds_mode_active or (self._odds_achieved and not was_odds_blunder_turn)
+
+          if 'score_val' in res:
+              self._evals[current_ply] = {
+                  'score_kind': res.get('score_kind'),
+                  'score_val': res.get('score_val'),
+                  'best_move': move,
+                  'pv': res.get('pv', []),
+                  'active_color': active_color,
+                  'fen': fen
+              }
+              self._check_feedback(current_ply)
+
+          # Guarded evaluation chat relative to Red/Yellow's perspective
+          if args.chat_eval and 'score_val' in res and is_playing_seriously:
+            team = self._pgn4_info.team
+            kind = res['score_kind']
+            val = res['score_val']
+            depth = res.get('depth', 0)
+            
+            # Check if evaluation is positive from bot's perspective
+            bot_perspective_val = res['score_val']
+            if res.get('ponder_hit', False):
+                bot_perspective_val = -bot_perspective_val
+            is_bot_mating = (bot_perspective_val > 0)
+
+            # Flip relative to our playing perspective
+            if team == 'blue_green':
+                val = -val
+            # Flip active color's perspective on ponder calculations
+            if res.get('ponder_hit', False):
+                val = -val
+                
+            if kind == 'cp':
+                score_str = f"{val / 100.0:.2f}"
+                # score_str = f"{val / 100.0:+.2f}" # Show + sign
+                self._api.chat(f'eval: {score_str}, depth: {depth}')
+            else:
+                score_str = f"M{val}" if val > 0 else f"-M{abs(val)}"
+                chat_msg = f'eval: {score_str}, depth: {depth}'
+                
+                # If a mate is found, append the PV to the chat message, but only if the bot is the one delivering the mate.
+                if is_bot_mating and 'pv' in res and isinstance(res['pv'], list):
+                    formatted_pv = self._uci.format_pv(fen, res['pv'])
+                    pv_str = formatted_pv if formatted_pv else " ".join(res['pv'])
+                    chat_msg += f', pv: {pv_str}'
+                    
+                self._api.chat(chat_msg)
+
+        # self._api.play(move)
+        
+        # Fix for promotion moves:
+        api_move = _format_move_for_api(move)
+        self._api.play(api_move)
+
+        time.sleep(0.001)
+        self.clear_arrows()
+
+        # Skip pondering if actively searching for bad moves to avoid TT pollution
+        if args.ponder and is_playing_seriously:
+          self._uci.ponder(fen, move, self._handle_gameover)
+
+    return False
+
+  def run(self):
+    print(f"Connecting to {_SERVER_URL} via polling...")
+    log_file = "server_dump.txt"
+    last_logged_str = None
+
+    while True:
+      try:
+        # Measure polling round-trip time (RTT)
+        start_poll = time.time()
+        response = self._api.get_state()
+        poll_duration_ms = int((time.time() - start_poll) * 1000)
+
+        # Keep a rolling window of the last 15 polls
+        self.recent_latencies.append(poll_duration_ms)
+        if len(self.recent_latencies) > 15:
+            self.recent_latencies.pop(0)
+
+        if response:
+            try:
+                current_str = json.dumps(response)
+                with open(log_file, "a", encoding="utf-8") as f:
+                    if current_str == last_logged_str:
+                        f.write('.')
+                    else:
+                        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                        if last_logged_str is not None: f.write("\n")
+                        f.write(f"[{timestamp}] {current_str}")
+                        last_logged_str = current_str
+            except Exception as log_error:
+                pass
+            self._handle_stream_json(response)
+      except Exception as e:
+        print(f"Error in poll loop: {e}")
+      time.sleep(0.025)
+
+if __name__ == '__main__':
+  Server().run()
+
+# python server.py --enable_tablebase false --ponder true --chat_eval true --exe_path "stockfish_4pc_1.exe" --odds --num_threads 4 --hash_mb 256
+# python server.py --enable_tablebase false --ponder true --chat_eval true --num_threads 4 --hash_mb 256
+
+# todo: make feedback controlled separately from chat_eval. disabled by default unless --enable_move_feedback is passed.
