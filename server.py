@@ -1,5 +1,9 @@
-# v27.0
-# New in v27.0:
+# v27.1
+# New in v27.1:
+# - Bypasses fixed movetime & fixed nodes against engine opponents to use full dynamic clock.
+# - Dynamically scales max depth (up to 245) against engine opponents.
+#
+# Previous in v27.0:
 # - Formats PV sequences & move feedback in Long Algebraic Notation (LAN) via engine's format_pv command.
 # - Dynamically scales search threads (physical cores - 1) and hash (2048 MB) against engine opponents.
 
@@ -400,58 +404,24 @@ class Server:
     self._played_moves_history = {}
     self._played_raw_moves_history = {}
 
-  def _apply_engine_resources(self, threads: int, hash_mb: int):
-    """Dynamically updates the engine's Threads and Hash options."""
-    # 1. Try dedicated helper methods on uci_wrapper if available
-    if hasattr(self._uci, 'set_threads') and callable(getattr(self._uci, 'set_threads')):
-      self._uci.set_threads(threads)
-    elif hasattr(self._uci, 'update_threads') and callable(getattr(self._uci, 'update_threads')):
-      self._uci.update_threads(threads)
+  def _apply_engine_resources(self, threads: int, hash_mb: int, max_depth: int):
+    """Dynamically updates the engine's Threads, Hash options, and search Max Depth."""
+    self._uci.maybe_recreate_process()
+    self._uci.maybe_stop_ponder_thread()
 
-    if hasattr(self._uci, 'set_hash') and callable(getattr(self._uci, 'set_hash')):
-      self._uci.set_hash(hash_mb)
-    elif hasattr(self._uci, 'update_hash') and callable(getattr(self._uci, 'update_hash')):
-      self._uci.update_hash(hash_mb)
+    # Send UCI options directly to the active process
+    if self._uci._process and self._uci._process.stdin:
+      try:
+        self._uci._process.stdin.write(f'setoption name Threads value {threads}\n')
+        self._uci._process.stdin.write(f'setoption name Hash value {hash_mb}\n')
+        self._uci._process.stdin.flush()
+      except Exception as e:
+        print(f"[RESOURCES] Warning: Failed to send options to engine: {e}")
 
-    # 2. Try generic set_option
-    if hasattr(self._uci, 'set_option') and callable(getattr(self._uci, 'set_option')):
-      self._uci.set_option('Threads', threads)
-      self._uci.set_option('Hash', hash_mb)
-    else:
-      # 3. Fall back to sending raw UCI commands through wrapper send methods
-      sent = False
-      for send_name in ['send_command', '_send_command', 'send', '_send', '_put', 'put', 'write', '_write']:
-        if hasattr(self._uci, send_name) and callable(getattr(self._uci, send_name)):
-          send_fn = getattr(self._uci, send_name)
-          try:
-            send_fn(f'setoption name Threads value {threads}')
-            send_fn(f'setoption name Hash value {hash_mb}')
-            sent = True
-            break
-          except Exception:
-            pass
-
-      # 4. Fall back to communicating with the underlying subprocess directly
-      if not sent:
-        for proc_attr in ['_process', 'process', '_proc', 'proc', '_engine', 'engine', '_p', 'p']:
-          proc = getattr(self._uci, proc_attr, None)
-          if proc and hasattr(proc, 'stdin') and proc.stdin:
-            try:
-              proc.stdin.write(f'setoption name Threads value {threads}\n')
-              proc.stdin.write(f'setoption name Hash value {hash_mb}\n')
-              proc.stdin.flush()
-              sent = True
-              break
-            except Exception:
-              pass
-
-    # Update wrapper attributes if present to keep internal state consistent
-    for attr, val in [('num_threads', threads), ('threads', threads), ('hash_mb', hash_mb), ('hash', hash_mb)]:
-      if hasattr(self._uci, attr):
-        try:
-          setattr(self._uci, attr, val)
-        except Exception:
-          pass
+    # Synchronize internal wrapper state
+    self._uci._num_threads = threads
+    self._uci._hash_mb = hash_mb
+    self._uci._max_depth = max_depth
 
   def _on_pv_update(self, pv: list):
     """Callback wrapper that saves PV history for fallback logic and draws GUI arrows."""
@@ -825,16 +795,17 @@ class Server:
           ]
           self._has_engine_opponent = any(any(kw in opp.lower() for kw in engine_keywords) for opp in opp_list)
 
-          # Adjust Engine Resources (Threads & Hash)
+          # Adjust Engine Resources (Threads, Hash, & Max Depth)
           if self._has_engine_opponent:
               physical_cores = _get_physical_cores()
               target_threads = max(1, physical_cores - 1)
               target_hash = 2048
-              print(f"[RESOURCES] Engine opponent detected! Adjusting engine resources -> Threads: {target_threads} ({physical_cores}-1 physical cores) | Hash: {target_hash} MB")
-              self._apply_engine_resources(target_threads, target_hash)
+              target_depth = 245
+              print(f"[RESOURCES] Engine opponent detected! Adjusting engine resources -> Threads: {target_threads} ({physical_cores}-1 cores) | Hash: {target_hash} MB | Depth: {target_depth}")
+              self._apply_engine_resources(target_threads, target_hash, target_depth)
           else:
-              print(f"[RESOURCES] Human opponent(s). Using configured resources -> Threads: {args.num_threads} | Hash: {args.hash_mb} MB")
-              self._apply_engine_resources(args.num_threads, args.hash_mb)
+              print(f"[RESOURCES] Human opponent(s). Using configured resources -> Threads: {args.num_threads} | Hash: {args.hash_mb} MB | Depth: {args.max_depth}")
+              self._apply_engine_resources(args.num_threads, args.hash_mb, args.max_depth)
 
           # Odds Mode Logic
           self._odds_mode_active = False
@@ -991,16 +962,17 @@ class Server:
                   last_move=self._pgn4_info.last_move,
                   multipv=multipv_req)
           else:
-              if args.fixed_movetime > 0:
-                  print(f"Passing to Engine -> Fixed Movetime: {args.fixed_movetime}ms")
+              # Only apply fixed time/nodes if we are NOT playing against an engine
+              if args.fixed_movetime > 0 and not self._has_engine_opponent:
+                  print(f"Passing to Engine -> Fixed Movetime: {args.fixed_movetime}ms (Human Opponent)")
                   res = self._uci.get_best_move(
                       movetime_ms=args.fixed_movetime,
                       gameover_callback=self._handle_gameover,
                       pv_callback=self._pv_callback,
                       last_move=self._pgn4_info.last_move,
                       multipv=1)
-              elif args.fixed_nodes > 0:
-                  print(f"Passing to Engine -> Fixed Nodes: {args.fixed_nodes}")
+              elif args.fixed_nodes > 0 and not self._has_engine_opponent:
+                  print(f"Passing to Engine -> Fixed Nodes: {args.fixed_nodes} (Human Opponent)")
                   res = self._uci.get_best_move(
                       nodes=args.fixed_nodes,
                       gameover_callback=self._handle_gameover,
@@ -1014,6 +986,8 @@ class Server:
                       else:
                           multiplier = 0.85 # Can be set to 0.50 for faster play
                   else:
+                      if args.fixed_movetime > 0 or args.fixed_nodes > 0:
+                          print(f"[RESOURCES] Engine opponent detected: Bypassing fixed movetime/nodes limits to utilize full clock.")
                       time_ratio = clock_ms / float(base_time_ms) if base_time_ms > 0 else 1.0
                       multiplier = 0.45 if time_ratio < 0.10 else (0.65 if time_ratio < 0.20 else 0.90)
                           
