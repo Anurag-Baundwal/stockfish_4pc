@@ -1,11 +1,12 @@
-# v27.1
-# New in v27.1:
+# v27.2
+# New in v27.2:
+# - Defers GUI arrow and Windows OS dependencies to load conditionally only when arrow flags are set.
+# - Gracefully disables arrow drawing if required dependencies are missing (enables headless/Android support).
+#
+# Previous in v27.1:
 # - Bypasses fixed movetime & fixed nodes against engine opponents to use full dynamic clock.
 # - Dynamically scales max depth (up to 245) against engine opponents.
 #
-# Previous in v27.0:
-# - Formats PV sequences & move feedback in Long Algebraic Notation (LAN) via engine's format_pv command.
-# - Dynamically scales search threads (physical cores - 1) and hash (2048 MB) against engine opponents.
 
 """Server for playing on chess.com."""
 
@@ -20,23 +21,6 @@ import time
 import math
 import uci_wrapper
 import threading
-
-# --- GUI ARROWS IMPORTS ---
-import pyautogui
-# Prevent crash if the mouse touches the edge of the screen during an arrow draw.
-pyautogui.FAILSAFE = False 
-
-try:
-    import pygetwindow as gw
-    import win32gui
-    import win32con
-    import win32process
-    import win32api
-except ImportError:
-    print("Error: The 'pywin32' or 'pygetwindow' library is not installed.")
-
-from board_locator import BoardLocator
-# --------------------------------------
 
 # --- HARDWARE DETECTION HELPER ---
 _CACHED_PHYSICAL_CORES = None
@@ -140,6 +124,26 @@ parser.add_argument(
     default=0, help="Fixed nodes per move (0 = disabled). Overrides dynamic time management.")
 args = parser.parse_args()
 
+# If perspective is flipped, treat arrows as enabled
+if args.flip_perspective:
+    args.arrows = True
+
+# --- CONDITIONAL GUI ARROWS IMPORTS ---
+if args.arrows:
+    try:
+        import pyautogui
+        # Prevent crash if the mouse touches the edge of the screen during an arrow draw.
+        pyautogui.FAILSAFE = False 
+        import win32gui
+        import win32con
+        import win32process
+        import win32api
+        from board_locator import BoardLocator
+    except Exception as e:
+        print(f"[ARROWS] Warning: Missing GUI dependencies ({e}). Disabling arrows.")
+        args.arrows = False
+# --------------------------------------
+
 _USE_PROD_SERVER = args.prod
 _BOT_NAME = 'TeamEnigma'
 _BOT_VERSION = 'v0.0.0'
@@ -166,6 +170,8 @@ class WindowFinder:
         return self._hwnd
 
 def switch_to_window_robust(partial_title: str) -> bool:
+    if not args.arrows:
+        return False
     try:
         finder = WindowFinder(partial_title)
         win32gui.EnumWindows(finder.callback, None)
