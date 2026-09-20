@@ -1,12 +1,2 @@
-opencv-python
-pyautogui
-numpy
-Pillow
-pygetwindow
-cairosvg
-Flask 
-pygetwindow
-selenium 
-webdriver-manager
-pywin32
-pytesseract
+numpy>=1.26
+torch>=2.2
