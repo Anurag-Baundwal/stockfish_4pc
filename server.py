@@ -1373,7 +1373,10 @@ class Server:
 if __name__ == '__main__':
   Server().run()
 
-# python server.py --enable_tablebase false --ponder true --chat_eval true --exe_path "stockfish_4pc_1.exe" --odds --num_threads 4 --hash_mb 256
-# python server.py --enable_tablebase false --ponder true --chat_eval true --num_threads 4 --hash_mb 256
+# Usage:
+# python server.py --enable_tablebase false --ponder true --chat_eval true  # normal
+# python server.py --enable_tablebase false --ponder true --chat_eval true --fixed_movetime 650  # fast play
+# python server.py --enable_tablebase false --ponder true --chat_eval true --odds --exe_path "stockfish_4pc_hce.exe"  # odds
+# python server.py --enable_tablebase false --ponder true --chat_eval true --num_threads 4 --hash_mb 256  # for low resource usage
 
 # todo: make feedback controlled separately from chat_eval. disabled by default unless --enable_move_feedback is passed.
