@@ -832,11 +832,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
                     
                     // Extra safety margins based on bestMove absence and failing high eval
-                    // (Commented out for now since it's unclear whether this adds elo)
-                    /*
                     futilityValue += 151 * (bestMove == Move::none())
                                    + 86 * (ss->staticEval > alpha);
-                    */
 
                     // Futility pruning: parent node
                     if (lmrDepth < 13 && futilityValue <= alpha) {
