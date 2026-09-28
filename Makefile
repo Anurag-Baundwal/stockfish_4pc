@@ -33,8 +33,8 @@ else
     ARCH_FLAGS = -march=native
 endif
 
-CXXFLAGS = -std=c++17 -O3 $(ARCH_FLAGS) -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra -MMD -MP
-LDFLAGS  = -O3 $(ARCH_FLAGS) -flto=auto
+CXXFLAGS = -std=c++17 -O3 $(ARCH_FLAGS) -flto=auto -DUSE_PEXT -DNDEBUG -Wall -Wextra -MMD -MP $(EXTRACXXFLAGS)
+LDFLAGS  = -O3 $(ARCH_FLAGS) -flto=auto $(EXTRALDFLAGS)
 
 # Git/build info for versioning
 BUILD_SHA_FILE       := .build_sha.txt
@@ -54,7 +54,7 @@ $(shell \
 	fi)
 endef
 
-ifeq ($(filter clean,$(MAKECMDGOALS)),)
+ifeq ($(filter clean objclean profileclean,$(MAKECMDGOALS)),)
 _ := $(call cache_file_contents,$(BUILD_SHA_FILE),$(GIT_SHA))
 _ := $(call cache_file_contents,$(BUILD_DATE_FILE),$(BUILD_DATE))
 _ := $(call cache_file_contents,$(BUILD_DIFFINDEX_FILE),$(GIT_DIFFINDEX))
@@ -94,5 +94,63 @@ misc.o: misc.cpp $(BUILD_SHA_FILE) $(BUILD_DATE_FILE) $(BUILD_DIFFINDEX_FILE)
 
 -include $(DEPS)
 
-clean:
-	rm -f $(EXE) $(OBJS) $(DEPS) $(BUILD_SHA_FILE) $(BUILD_DATE_FILE) $(BUILD_DIFFINDEX_FILE)
+# Profile-guided optimization (PGO)
+.PHONY: profile-build objclean profileclean
+
+# Detect whether the compiler is clang or gcc
+IS_CLANG := $(shell $(CXX) -v 2>&1 | grep -q "clang" && echo 1 || echo 0)
+
+ifeq ($(IS_CLANG),1)
+    LLVM_PROFDATA ?= llvm-profdata
+    PROFILE_MAKE  = clang-profile-make
+    PROFILE_USE   = clang-profile-use
+else
+    PROFILE_MAKE  = gcc-profile-make
+    PROFILE_USE   = gcc-profile-use
+endif
+
+profile-build: objclean profileclean
+	@echo ""
+	@echo "Step 1/4. Building instrumented executable ..."
+	$(MAKE) $(PROFILE_MAKE)
+	@echo ""
+	@echo "Step 2/4. Running benchmark for pgo-build ..."
+ifeq ($(IS_CLANG),1)
+	LLVM_PROFILE_FILE="profdir/pgo_%m.profraw" ./$(EXE) bench > PGOBENCH.out 2>&1
+	$(LLVM_PROFDATA) merge -output=profdir/stockfish.profdata profdir/*.profraw
+else
+	./$(EXE) bench > PGOBENCH.out 2>&1
+endif
+	tail -n 4 PGOBENCH.out
+	@echo ""
+	@echo "Step 3/4. Building optimized executable ..."
+	$(MAKE) objclean
+	$(MAKE) $(PROFILE_USE)
+	@echo ""
+	@echo "Step 4/4. Deleting profile data ..."
+	$(MAKE) profileclean
+
+# GCC PGO
+gcc-profile-make:
+	@mkdir -p profdir
+	$(MAKE) EXTRACXXFLAGS='-fprofile-generate=profdir' EXTRALDFLAGS='-fprofile-generate=profdir -lgcov' all
+
+gcc-profile-use:
+	$(MAKE) EXTRACXXFLAGS='-fprofile-use=profdir -fno-peel-loops -fno-tracer' EXTRALDFLAGS='-fprofile-use=profdir -lgcov' all
+
+# Clang PGO
+clang-profile-make:
+	@mkdir -p profdir
+	$(MAKE) EXTRACXXFLAGS='-fprofile-instr-generate' EXTRALDFLAGS='-fprofile-instr-generate' all
+
+clang-profile-use:
+	$(MAKE) EXTRACXXFLAGS='-fprofile-instr-use=profdir/stockfish.profdata' EXTRALDFLAGS='-fprofile-instr-use=profdir/stockfish.profdata' all
+
+objclean:
+	rm -f $(EXE) $(OBJS) $(DEPS)
+
+profileclean:
+	rm -rf profdir PGOBENCH.out *.gcda *.gcno nnue/*.gcda nnue/*.gcno *.profraw *.profdata
+
+clean: objclean profileclean
+	rm -f $(BUILD_SHA_FILE) $(BUILD_DATE_FILE) $(BUILD_DIFFINDEX_FILE)
