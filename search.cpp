@@ -691,6 +691,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && ss->staticEval >= beta - 32 * depth + 350 - 30 * improving 
         && !excludedMove
         && (ss - 1)->currentMove != Move::null()
+        && (ss - 2)->currentMove != Move::null()  // Block partner null-move
         && pos.non_pawn_material(us) > VALUE_ZERO
         && ss->ply >= nmpMinPly 
         && !is_loss(beta))
