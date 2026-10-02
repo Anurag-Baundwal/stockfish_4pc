@@ -928,7 +928,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         } else {
             ss->statScore = 2 * mainHistory[us][move.raw() & 0xFFFF]
                           + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
-                          + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+                          + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()]
+                          + (*contHist[3])[dense_piece(movedPiece)][move.to_sq()] / 2;
         }
 
         r -= ss->statScore * 428 / 4096;
