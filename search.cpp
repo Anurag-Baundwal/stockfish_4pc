@@ -737,6 +737,92 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
+    // Step 7.75. ProbCut
+    //
+    // At sufficiently deep non-PV nodes, try forcing captures / queen promotions
+    // against a beta raised by roughly three pawns. If one of those moves still
+    // fails high after a reduced search, the full node is very likely to fail high
+    // as well and can be cut immediately.
+    //
+    // 4PC is tactically more volatile than ordinary chess, so keep this version
+    // deliberately conservative:
+    //   * no PV nodes
+    //   * no excluded-move / singular searches
+    //   * no positions where our king, our partner king, or the next opponent king
+    //     is already in check
+    //   * only capture-stage moves (captures and queen promotions)
+    //   * reject clearly losing captures with SEE, except enemy-king captures
+    //   * stay well outside the mate-score band
+    constexpr Value probCutMargin = 3 * PawnValueMg;
+    constexpr Depth probCutReduction = 4;
+
+    if (!PvNode
+        && !ss->inCheck
+        && !partnerInCheck
+        && !enemy1InCheck
+        && !excludedMove
+        && depth >= 6
+        && beta > VALUE_MATED_IN_MAX_PLY + probCutMargin
+        && beta < VALUE_MATE_IN_MAX_PLY - probCutMargin
+        && ss->staticEval >= beta - 3 * PawnValueMg)
+    {
+        const Value probCutBeta = beta + probCutMargin;
+        const Depth probCutDepth = depth - probCutReduction;
+
+        MovePicker probCutMp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist);
+        probCutMp.skip_quiet_moves();
+
+        Move probCutMove;
+        while ((probCutMove = probCutMp.next_move()) != Move::none())
+        {
+            // A quiet TT move can still be emitted before capture generation.
+            // ProbCut only considers captures and queen promotions.
+            if (!pos.capture_stage(probCutMove) || !pos.legal(probCutMove))
+                continue;
+
+            const Piece target = pos.piece_on(probCutMove.to_sq());
+            const bool kingCapture = target != NO_PIECE && type_of(target) == KING;
+
+            // SEE is only an approximation in 4PC because other players can
+            // interfere with an exchange. Use a forgiving one-pawn threshold.
+            // Never SEE-prune an enemy-king capture: that move is immediately winning.
+            if (!kingCapture && !pos.see_ge(probCutMove, -PawnValueMg))
+                continue;
+
+            const bool probCutGivesCheck = pos.gives_check(probCutMove);
+
+            // Make the child look like the first searched move at this node for
+            // heuristics that inspect the previous ply's move count.
+            ss->moveCount = 1;
+            do_move(pos, probCutMove, st, probCutGivesCheck, ss);
+
+            // Cheap tactical verification first. Only pay for the reduced-depth
+            // search when qsearch already reaches the raised ProbCut beta.
+            Value probCutValue = -qsearch<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
+
+            if (probCutValue >= probCutBeta)
+                probCutValue = -search<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1,
+                                               probCutDepth, !cutNode);
+
+            undo_move(pos, probCutMove);
+            ss->moveCount = 0;
+
+            if (threads.stop.load(std::memory_order_relaxed))
+                return VALUE_ZERO;
+
+            if (probCutValue >= probCutBeta)
+            {
+                // Store the reduced result as a lower bound. The stored depth
+                // reflects the amount of search actually performed by ProbCut.
+                ttWriter.write(posKey, value_to_tt(probCutValue, ss->ply), ss->ttPv,
+                               BOUND_LOWER, probCutDepth + 1, probCutMove,
+                               unadjustedStaticEval, tt.generation());
+
+                return probCutValue;
+            }
+        }
+    }
+
     // Prepare to search the moves
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist);
 
