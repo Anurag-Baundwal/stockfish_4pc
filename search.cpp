@@ -737,6 +737,63 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
+    // Step 7.75. ProbCut
+    // If we have a sufficiently winning capture and a reduced search verifies that
+    // the score stays well above beta, we can safely prune the subtree.
+    // In 4PC, we require depth >= 7 so the reduced verification search (depth - 4)
+    // covers at least 3 plies (almost a full cycle of turns).
+    Value probCutBeta = beta + 256 - 64 * improving;
+
+    if (!PvNode
+        && !ss->inCheck
+        && !partnerInCheck
+        && !enemy1InCheck
+        && !excludedMove
+        && depth >= 7
+        && !is_decisive(beta)
+        && !(is_valid(ttData.value) && ttData.value < probCutBeta))
+    {
+        assert(probCutBeta < VALUE_INFINITE && probCutBeta > beta);
+
+        const int threshold = probCutBeta - ss->staticEval;
+        const Depth probCutDepth = depth - 4;
+        assert(probCutDepth >= 3);
+
+        MovePicker probCutMp(pos, ttData.move, threshold, &captureHistory);
+
+        while ((move = probCutMp.next_move()) != Move::none())
+        {
+            assert(move.is_ok());
+
+            if (move == excludedMove || !pos.legal(move))
+                continue;
+
+            assert(pos.capture_stage(move));
+
+            do_move(pos, move, st, ss);
+
+            // 1. Cheap tactical check: verify move holds in qsearch
+            value = -qsearch<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
+
+            // 2. Full verification: if qsearch held, run reduced non-PV search
+            if (value >= probCutBeta)
+                value = -search<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1, probCutDepth, !cutNode);
+
+            undo_move(pos, move);
+
+            if (threads.stop.load(std::memory_order_relaxed))
+                return VALUE_ZERO;
+
+            if (value >= probCutBeta)
+            {
+                ttWriter.write(posKey, value_to_tt(value, ss->ply), ss->ttPv, BOUND_LOWER,
+                               probCutDepth + 1, move, unadjustedStaticEval, tt.generation());
+
+                return !is_decisive(value) ? value - (probCutBeta - beta) : value;
+            }
+        }
+    }
+    
     // Prepare to search the moves
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist);
 
