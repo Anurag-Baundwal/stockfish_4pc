@@ -510,6 +510,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     constexpr bool PvNode   = nodeType != NonPV;
     constexpr bool rootNode = nodeType == Root;
     const bool     allNode  = !(PvNode || cutNode);
+    const bool     seekMate = rootDepth >= 16 && std::abs(rootMoves[pvIdx].score) >= 2000;
 
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
@@ -675,7 +676,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !partnerInCheck
         && !ss->ttPv
         && !excludedMove
-        && depth < 6
+        && depth < (seekMate ? 6 : 8)
         && eval - Value(217 * (depth - improving)) >= beta
         && eval < VALUE_KNOWN_WIN)
     {
@@ -854,7 +855,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Step 8.75. Singular extension search.
         if (!rootNode && move == ttData.move && !excludedMove && depth >= 10 + ss->ttPv
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
-            && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
+            && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos)
+            && !seekMate)
         {
             Value singularBeta  = ttData.value - (60 + 66 * (ss->ttPv && !PvNode)) * depth / 55;
             Depth singularDepth = newDepth / 2;
