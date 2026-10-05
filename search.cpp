@@ -510,6 +510,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     constexpr bool PvNode   = nodeType != NonPV;
     constexpr bool rootNode = nodeType == Root;
     const bool     allNode  = !(PvNode || cutNode);
+    const bool     seekMate = rootDepth >= 16 && std::abs(rootMoves[pvIdx].score) >= 2000;
 
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
@@ -665,6 +666,17 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 return ttData.value;
         }
     }
+
+    // Step 6.4. Razoring
+    // If eval is significantly below alpha at an expected fail-low node (allNode),
+    // skip search entirely and return the qsearch value.
+    if (   allNode
+        && !ss->inCheck
+        && !partnerInCheck
+        && !excludedMove
+        && eval < alpha - 342 * depth
+        && !seekMate)
+        return qsearch<NonPV>(pos, ss, alpha, beta);
     
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
     // If the static evaluation is high enough above beta, we assume the node
