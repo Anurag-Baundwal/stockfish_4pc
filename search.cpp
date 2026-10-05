@@ -673,6 +673,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     if (   allNode
         && !ss->inCheck
         && !partnerInCheck
+        && !enemy1InCheck
         && !excludedMove
         && eval < alpha - 342 * depth
         && !seekMate)
