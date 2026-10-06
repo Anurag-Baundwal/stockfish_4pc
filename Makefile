@@ -76,7 +76,7 @@ endif
 SRCS = benchmark.cpp bitboard.cpp engine.cpp main.cpp misc.cpp movegen.cpp movepick.cpp \
        nnue/nnue_accumulator.cpp nnue/nnue_network.cpp position.cpp search.cpp thread.cpp \
        timeman.cpp tt.cpp tune.cpp uci.cpp ucioption.cpp \
-       tools/nnue_data_bin_4pc.cpp
+       tools/nnue_data_bin_4pc.cpp tools/opening_book.cpp
 OBJS = $(SRCS:.cpp=.o)
 DEPS = $(OBJS:.o=.d)
 
