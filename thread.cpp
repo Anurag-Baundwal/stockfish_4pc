@@ -209,6 +209,11 @@ void ThreadPool::clear() {
     main_manager()->tm.clear();
 }
 
+void ThreadPool::execute_with_workers(const std::function<void(Thread&)>& worker) {
+    for (auto&& th : threads)
+        th->run_custom_job([worker, tptr = th.get()]() { worker(*tptr); });
+}
+
 void ThreadPool::run_on_thread(size_t threadId, std::function<void()> f) {
     assert(threads.size() > threadId);
     threads[threadId]->run_custom_job(std::move(f));
@@ -362,6 +367,13 @@ void ThreadPool::wait_for_search_finished() const {
     for (auto&& th : threads)
         if (th != threads.front())
             th->wait_for_search_finished();
+}
+
+// Wait for all threads to finish the jobs started by execute_with_workers()
+void ThreadPool::wait_for_workers_finished() const {
+
+    for (auto&& th : threads)
+        th->wait_for_search_finished();
 }
 
 }  // namespace Stockfish

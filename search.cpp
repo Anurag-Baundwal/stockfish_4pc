@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <utility>
@@ -32,6 +33,8 @@
 namespace Stockfish {
 
 using namespace Search;
+
+bool Search::prune_at_shallow_depth = true;
 
 namespace {
 
@@ -114,7 +117,7 @@ void  update_all_stats(const Position& pos, Stack* ss, Search::Worker& workerThr
 } // namespace
 
 Search::Worker::Worker(SharedState& sharedState, std::unique_ptr<ISearchManager> sm, size_t threadId)
-    : sharedHistory(sharedState.sharedHistory), threadIdx(threadId), manager(std::move(sm)),
+    : sharedHistory(sharedState.sharedHistory), maxNodes(0), threadIdx(threadId), manager(std::move(sm)),
       options(sharedState.options), threads(sharedState.threads), tt(sharedState.tt),
       nnueNetwork(sharedState.nnueNetwork) {
     clear();
@@ -575,7 +578,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
 
         // Step 3. Check for aborted search and immediate draw
-        if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
+        if (threads.stop.load(std::memory_order_relaxed)
+            || (maxNodes && nodes.load(std::memory_order_relaxed) >= maxNodes)
+            || pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
             return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
 
         // Step 4. Mate distance pruning
@@ -785,6 +790,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // If we have searched enough moves at a shallow depth, or if the move
         // lacks the historical success and evaluation to improve alpha, we skip it.
         if (!rootNode
+            && (PvNode ? prune_at_shallow_depth : true)
             && !ss->inCheck
             && !is_loss(bestValue))
         {
@@ -1526,5 +1532,255 @@ void update_quiet_histories(
 }
 
 } // namespace
+
+// --- expose the functions such as fixed depth search used for learning to the outside
+
+// For learning, prepare a stub that can call search,qsearch() from one thread.
+// From now on, it is better to have a Searcher and prepare a substitution table for each thread like Apery.
+// It might have been good.
+
+// Initialization for learning.
+// Called from Worker::search(), Worker::qsearch().
+bool Search::Worker::init_for_search(Position& pos, Stack* ss) {
+
+    // RootNode requires ss->ply == 0.
+    // Because it clears to zero, ss->ply == 0, so it's okay...
+    // The stack of the following plies must be cleared too, search() relies on it.
+
+    std::memset(ss - 7, 0, (MAX_PLY + 10) * sizeof(Stack));
+
+    // Regarding this worker.
+
+    completedDepth = 0;
+    selDepth       = 0;
+    rootDepth      = 0;
+    nmpMinPly = bestMoveChanges = 0;
+
+    // Zero initialization of the number of search nodes
+    nodes    = 0;
+    maxNodes = 0;
+
+    // Clear all history types. This initialization takes a little time, and
+    // the accuracy of the search is rather low, so the good and bad are
+    // not well understood.
+
+    // clear();
+
+    for (int i = 7; i > 0; --i)
+    {
+        (ss - i)->staticEval                    = VALUE_NONE;
+        (ss - i)->continuationHistory           = &continuationHistory[0][0][0][0];  // Use as a sentinel
+        (ss - i)->continuationCorrectionHistory = &continuationCorrectionHistory[0][0];
+    }
+
+    for (int i = 0; i <= MAX_PLY + 2; ++i)
+        (ss + i)->ply = i;
+
+    // set rootMoves
+    // 4PC: There are no moves once a king has been captured, the game is over.
+    rootMoves.clear();
+
+    Value gameEndVal;
+    if (!pos.is_immediate_game_end(gameEndVal))
+        for (auto m : MoveList<LEGAL>(pos))
+            rootMoves.emplace_back(m);
+
+    // Check if we're at a terminal node. Otherwise we end up returning
+    // malformed PV later on.
+    if (rootMoves.empty())
+        return false;
+
+    lastIterationPV.clear();
+    nnueAccumulator.reset(pos, nnueNetwork);
+
+    return true;
+}
+
+// Stationary search.
+//
+// Precondition) The search runs on the thread of this worker.
+// Also, when threads.stop arrives, the search is interrupted, so the PV at that time is not correct.
+// After returning from search(), if threads.stop == true, do not use the search result.
+// Also, note that before calling, if you do not call it with threads.stop == false, the search will be interrupted and it will return.
+//
+// If it is clogged, an empty PV is returned.
+//
+//Although it was possible to specify alpha and beta with arguments, this will show the result when searching in that window
+// Because it writes to the substitution table, the value that can be pruned is written to that window when learning
+// As it has a bad effect, I decided to stop allowing the window range to be specified.
+ValueAndPV Search::Worker::qsearch(Position& pos) {
+    Stack stack[MAX_PLY + 10], *ss = stack + 7;
+    Move  pv[MAX_PLY + 1];
+
+    if (!init_for_search(pos, ss))
+        return {};
+
+    ss->pv = pv;  // For the time being, it must be a dummy and somewhere with a buffer.
+
+    if (pos.is_draw(0))
+    {
+        // Return draw value if draw.
+        return {VALUE_DRAW, {}};
+    }
+
+    // Is it stuck?
+    if (MoveList<LEGAL>(pos).size() == 0)
+    {
+        // Return the mated value if checkmated.
+        return {mated_in(/*ss->ply*/ 0 + 1), {}};
+    }
+
+    auto bestValue = qsearch<PV>(pos, ss, -VALUE_INFINITE, VALUE_INFINITE);
+
+    // Returns the PV obtained.
+    std::vector<Move> pvs;
+    for (Move* p = &ss->pv[0]; p->is_ok(); ++p)
+        pvs.push_back(*p);
+
+    return ValueAndPV(bestValue, pvs);
+}
+
+// Normal search. Depth depth (specified as an integer).
+// 3 If you want a score for hand reading,
+// auto v = search(pos,3);
+// Do something like
+// Evaluation value is obtained in v.first and PV is obtained in v.second.
+// When multi pv is enabled, you can get the PV (reading line) array in rootMoves[N].pv.
+// Specify multi pv with the argument multiPV of this function. (The value of options["MultiPV"] is ignored)
+//
+// Declaration win judgment is not done as root (because it is troublesome to handle), so it is not done here.
+// Handle it by the caller.
+//
+// Precondition) The search runs on the thread of this worker.
+// Also, when threads.stop arrives, the search is interrupted, so the PV at that time is not correct.
+// After returning from search(), if threads.stop == true, do not use the search result.
+// Also, note that before calling, if you do not call it with threads.stop == false, the search will be interrupted and it will return.
+ValueAndPV Search::Worker::search(Position& pos, int depth_, size_t multiPV, uint64_t nodesLimit) {
+    // Sometimes a depth takes extreme amount of time (in the order of x1000 or more)
+    // than the previous depth, which can cause the search bounded by nodes to go for a long time.
+    // Because of that we add an additional limit that's 10x higher and is checked within
+    // the search function and can kill the search regardless of whether the full depth
+    // has been completed or not.
+    constexpr uint64_t nodesOversearchFactor = 10;
+
+    std::vector<Move> pvs;
+
+    Depth depth = depth_;
+    if (depth < 0)
+        return std::pair<Value, std::vector<Move>>(nnueNetwork.evaluate_full(pos), std::vector<Move>());
+
+    if (depth == 0)
+        return qsearch(pos);
+
+    Stack stack[MAX_PLY + 10], *ss = stack + 7;
+    Move  pv[MAX_PLY + 1];
+
+    if (!init_for_search(pos, ss))
+        return {};
+
+    ss->pv = pv;  // For the time being, it must be a dummy and somewhere with a buffer.
+
+    // A function to search the top N of this stage as best move
+    // size_t multiPV = options["MultiPV"];
+
+    // Do not exceed the number of moves in this situation
+    multiPV = std::min(multiPV, rootMoves.size());
+
+    // If you do not multiply the node limit by the value of MultiPV, you will not be thinking about the same node for one candidate hand when you fix the depth and have MultiPV.
+    nodesLimit *= multiPV;
+
+    Value alpha     = -VALUE_INFINITE;
+    Value beta      = VALUE_INFINITE;
+    Value delta     = -VALUE_INFINITE;
+    Value bestValue = -VALUE_INFINITE;
+
+    if (nodesLimit != 0)
+    {
+        maxNodes = nodesLimit * nodesOversearchFactor;
+    }
+
+    while ((rootDepth += 1) <= depth
+           // exit this loop even if the node limit is exceeded
+           // The number of search nodes is passed in the argument of this function.
+           && !(nodesLimit /* limited nodes */ && nodes.load(std::memory_order_relaxed) >= nodesLimit))
+    {
+        for (RootMove& rm : rootMoves)
+            rm.previousScore = rm.score;
+
+        pvLast = 0;
+
+        // MultiPV loop. We perform a full root search for each PV line
+        for (pvIdx = 0; pvIdx < multiPV && !threads.stop; ++pvIdx)
+        {
+            // selDepth output with USI info for each depth and PV line
+            selDepth = 0;
+
+            // Switch to aspiration search for depth 5 and above.
+            if (rootDepth >= 4)
+            {
+                Value prev = rootMoves[pvIdx].previousScore;
+                delta      = Value(17);
+                alpha      = std::max(prev - delta, -VALUE_INFINITE);
+                beta       = std::min(prev + delta, VALUE_INFINITE);
+            }
+
+            while (true)
+            {
+                Depth adjustedDepth = std::max(1, rootDepth);
+                rootDelta           = beta - alpha;
+                bestValue           = search<Root>(pos, ss, alpha, beta, adjustedDepth, false);
+
+                if (maxNodes && nodes.load(std::memory_order_relaxed) >= maxNodes)
+                {
+                    break;
+                }
+
+                std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.end());
+
+                // Expand aspiration window for fail low/high.
+                // However, if it is the value specified by the argument, it will be treated as fail low/high and break.
+                if (bestValue <= alpha)
+                {
+                    beta  = (alpha + beta) / 2;
+                    alpha = std::max(bestValue - delta, -VALUE_INFINITE);
+                }
+                else if (bestValue >= beta)
+                {
+                    beta = std::min(bestValue + delta, VALUE_INFINITE);
+                }
+                else
+                    break;
+
+                delta += delta / 4 + 5;
+                assert(-VALUE_INFINITE <= alpha && beta <= VALUE_INFINITE);
+
+                // runaway check
+                //assert(nodes.load(std::memory_order_relaxed) <= 1000000 );
+            }
+
+            std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1);
+
+        }  // multi PV
+
+        completedDepth  = rootDepth;
+        lastIterationPV = rootMoves[0].pv;
+    }
+
+    // Pass PV_is(ok) to eliminate this PV, there may be NULL_MOVE in the middle.
+    // MOVE_WIN has never been thrust. (For now)
+    for (Move move : rootMoves[0].pv)
+    {
+        if (!move.is_ok())
+            break;
+        pvs.push_back(move);
+    }
+
+    // Considering multiPV, the score of rootMoves[0] is returned as bestValue.
+    bestValue = rootMoves[0].score;
+
+    maxNodes = 0;
+
+    return ValueAndPV(bestValue, pvs);
+}
 
 }  // namespace Stockfish

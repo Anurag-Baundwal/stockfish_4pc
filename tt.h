@@ -104,6 +104,8 @@ class TranspositionTable {
     TTEntry* first_entry(const Key key)
       const;  // This is the hash function; its only external use is memory prefetching.
 
+    static bool enable_transposition_table;
+
    private:
     mutable std::vector<Cluster> table;
     size_t                       clusterCount = 0;

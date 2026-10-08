@@ -40,6 +40,12 @@ struct MoveList {
     size_t size() const { return last - moveList; }
     bool contains(Move move) const { return std::find(begin(), end(), move) != end(); }
 
+    // returns the i th element
+    const ExtMove at(size_t i) const {
+        assert(i < size());
+        return begin()[i];
+    }
+
    private:
     ExtMove moveList[MAX_MOVES], *last;
 };

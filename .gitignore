@@ -30,6 +30,7 @@ assets/
 
 # Exceptions (files to track)
 !README.md
+!docs/*.md
 !requirements.txt
 
 # Secrets (kept at the bottom to override any exceptions above)
