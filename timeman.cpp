@@ -46,6 +46,11 @@ void TimeManagement::init(Search::LimitsType& limits,
     if (limits.time[us] == 0)
         return;
 
+    // The formulas below come from Stockfish, where 'ply' counts the moves of
+    // both players. In 4PC each player moves once every 4 plies, so halve the
+    // game ply to keep the same number of own moves per ply as in chess.
+    ply /= 2;
+
     TimePoint moveOverhead = TimePoint(options["Move Overhead"]);
     
     // optScale is a percentage of available time to use for the current move.
