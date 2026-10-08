@@ -131,7 +131,7 @@ cat << EOF > data_generation01.exp
  send "isready\n"
  send "generate_training_data depth 3 count 100 keep_draws 1 eval_limit 32000 output_file_name training_data/training_data.bin data_format bin\n"
  expect "INFO: generate_training_data finished." {} timeout {exit 1}
- send "generate_training_data set_recommended_uci_options depth 3 count 100 keep_draws 1 eval_limit 32000 random_multi_pv 4 random_multi_pv_diff 100 output_file_name training_data/training_data_multipv.bin data_format bin\n"
+ send "generate_training_data set_recommended_uci_options depth 3 count 100 keep_draws 1 eval_limit 32000 random_multi_pv 4 random_multi_pv_diff 100 random_move_max_score 250 output_file_name training_data/training_data_multipv.bin data_format bin\n"
  expect "INFO: generate_training_data finished." {} timeout {exit 1}
 
  send "quit\n"

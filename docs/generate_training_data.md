@@ -46,6 +46,8 @@ Currently the following options are available:
 
 `random_multi_pv_nodes` - the maximum number of nodes for a multiPV search for random move. Default: `nodes`.
 
+`random_move_max_score` - keeps the openings balanced, like the guided openings of match.py. Until `random_move_max_ply` the evaluation must stay within `random_move_max_score` in absolute value, otherwise the self-play game is discarded, and the multiPV random move selection considers only moves within it. With small values most games are discarded and the generation becomes slow. 0 disables it. Default: 0.
+
 `write_min_ply` - minimum ply for which the training data entry will be emitted. Default: 16.
 
 `write_max_ply` - maximum ply for which the training data entry will be emitted. Default: 400.
@@ -80,6 +82,12 @@ generate_training_data set_recommended_uci_options depth A count B keep_draws 1 
 - `B` is the amount of positions generated.
 
 You will also need validation data that is used for loss calculation. It is generated in the same way as training data, with a different seed and usually no more than 1 million positions, for example with `output_file_name validation_data`. Both files can be passed to the trainer directly, as in `python train.py training_data.bin --validation-datasets validation_data.bin`.
+
+The following generates training data like the `--nnue-data-seeds` mode of match.py: openings of 8 plies chosen among the 3 best moves with evaluations within 250, starting from the positions of an opening book (a FEN file with the .epd extension), and games played to the end with searches of about 10000 nodes.
+
+```
+generate_training_data book fens.epd depth 30 nodes 5000 random_move_min_ply 1 random_move_max_ply 8 random_move_count 8 random_multi_pv 3 random_multi_pv_nodes 2000 random_move_max_score 250 write_min_ply 8 write_max_ply 1000 eval_limit 32000 seed 1
+```
 
 ## Four-player specifics
 

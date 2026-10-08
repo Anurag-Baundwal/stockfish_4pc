@@ -74,6 +74,12 @@ namespace Stockfish::Tools
             int random_multi_pv_depth = -1;
             uint64_t random_multi_pv_nodes = 0;
 
+            // 4PC: Keeps the openings balanced, like the guided openings of match.py.
+            // Up to random_move_maxply the evaluation must be within random_move_max_score,
+            // otherwise the game is discarded, and the random moves of multi pv
+            // are only chosen among the moves within it. 0 disables it.
+            int random_move_max_score = 0;
+
             // The minimum and maximum ply (number of steps from
             // the initial phase) of the sfens to write out.
             int write_minply = 16;
@@ -345,6 +351,14 @@ namespace Stockfish::Tools
                 if (result.has_value())
                 {
                     flush_psv(result.value());
+                    break;
+                }
+
+                // 4PC: Discard the game if its opening is not balanced.
+                if (params.random_move_max_score
+                    && ply <= params.random_move_maxply
+                    && abs(search_value) > params.random_move_max_score)
+                {
                     break;
                 }
 
@@ -644,7 +658,9 @@ namespace Stockfish::Tools
                     // The difference from the evaluation value of rm[0] must
                     // be within the range of random_multi_pv_diff.
                     // It can be assumed that rm[x].score is arranged in descending order.
-                    if (rm[0].score > rm[i].score + params.random_multi_pv_diff)
+                    // 4PC: The evaluation value must also be within random_move_max_score.
+                    if (rm[0].score > rm[i].score + params.random_multi_pv_diff
+                        || (params.random_move_max_score && abs(rm[i].score) > params.random_move_max_score))
                     {
                         s = i;
                         break;
@@ -838,6 +854,8 @@ namespace Stockfish::Tools
                 is >> params.random_multi_pv_depth;
             else if (token == "random_multi_pv_nodes")
                 is >> params.random_multi_pv_nodes;
+            else if (token == "random_move_max_score")
+                is >> params.random_move_max_score;
             else if (token == "write_min_ply")
                 is >> params.write_minply;
             else if (token == "write_max_ply")
@@ -919,6 +937,7 @@ namespace Stockfish::Tools
             << "  - random_multi_pv_diff   = " << params.random_multi_pv_diff << endl
             << "  - random_multi_pv_depth  = " << params.random_multi_pv_depth << endl
             << "  - random_multi_pv_nodes  = " << params.random_multi_pv_nodes << endl
+            << "  - random_move_max_score  = " << params.random_move_max_score << endl
             << "  - write_min_ply          = " << params.write_minply << endl
             << "  - write_max_ply          = " << params.write_maxply << endl
             << "  - book                   = " << params.book << endl
