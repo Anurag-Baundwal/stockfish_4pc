@@ -729,8 +729,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     improving |= ss->staticEval >= beta;
 
     // Step 7.5. Internal iterative reductions
-    // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
-    if (!ss->followPV && !ss->inCheck && !allNode && depth >= 6 && !ttData.move && priorReduction <= 3)
+    // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove. Skip nodes that
+    // already failed low in a real search: they store no ttMove, so IIR would reduce them
+    // again on every visit without ever producing one.
+    if (!ss->followPV && !ss->inCheck && !allNode && depth >= 6 && !ttData.move && priorReduction <= 3
+        && !(ss->ttHit && ttData.depth > DEPTH_QS && ttData.bound == BOUND_UPPER))
         depth--;
 
     const PieceToHistory* contHist[] = {
