@@ -233,6 +233,8 @@ namespace Stockfish::Tools
         // depth is also processed by the one passed as an argument of Search::Worker::search().
         limits.depth = 0;
 
+        limits.startTime = now();
+
         for (auto&& th : threads)
             th->worker->limits = limits;
 
