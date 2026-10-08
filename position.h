@@ -151,6 +151,7 @@ class Position {
     // Other properties
     Color side_to_move() const;
     int game_ply() const;
+    void set_game_ply(int ply);  // The 4PC FEN has no move counter, so set() can't restore it
     int rule50_count() const;
     bool is_draw(int ply) const;
     bool is_immediate_game_end(Value& result, int ply = 0) const;
@@ -269,6 +270,7 @@ inline Key Position::key() const { return st->key; }
 inline Key Position::material_key() const { return st->materialKey; }
 inline Key Position::pawn_key() const { return st->pawnKey; }
 inline int Position::game_ply() const { return gamePly; }
+inline void Position::set_game_ply(int ply) { gamePly = ply; }
 inline int Position::rule50_count() const { return st->rule50; }
 inline Key Position::minor_piece_key() const { return st->minorPieceKey; }
 inline Key Position::non_pawn_key(Color c) const { return st->nonPawnKey[c]; }
