@@ -273,6 +273,7 @@ void ThreadPool::start_thinking(const OptionsMap& options, Position& pos, StateL
             tptr->worker->rootMoves                             = rootMoves;
             tptr->worker->rootPos.set(pos.fen(), &tptr->worker->rootState);
             tptr->worker->rootState = setupStates->back();
+            tptr->worker->rootPos.set_game_ply(pos.game_ply());
         });
     }
 
