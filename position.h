@@ -154,6 +154,8 @@ class Position {
     void set_game_ply(int ply);  // The 4PC FEN has no move counter, so set() can't restore it
     int rule50_count() const;
     bool is_draw(int ply) const;
+    bool is_fifty_move_draw() const;
+    bool is_three_fold_repetition() const;
     bool is_immediate_game_end(Value& result, int ply = 0) const;
     bool is_game_end(Value& result, int ply = 0) const;
     bool has_repeated() const;

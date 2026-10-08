@@ -78,6 +78,9 @@ class Engine {
     // Provide TT access for the Search implementation
     TranspositionTable& get_tt() { return tt; }
 
+    // Provide thread pool access for the training data generator
+    ThreadPool& get_threads() { return threads; }
+
    private:
     std::string resolve_nnue_path(const std::string& path) const;
 

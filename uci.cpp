@@ -22,6 +22,8 @@
 #include "types.h"
 #include "ucioption.h"
 
+#include "tools/training_data_generator.h"
+
 namespace Stockfish {
 
 constexpr auto BenchmarkCommand = "speedtest";
@@ -661,6 +663,8 @@ void UCIEngine::loop() {
             engine.trace_eval();
         else if (token == "d")
             sync_cout << engine.position() << sync_endl;
+        else if (token == "generate_training_data")
+            Tools::generate_training_data(engine, is);
         else if (!token.empty() && token[0] != '#')
             sync_cout << "Unknown command: '" << cmd << "'" << sync_endl;
 

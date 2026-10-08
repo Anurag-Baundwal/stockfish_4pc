@@ -73,6 +73,9 @@ bool TTEntry::is_occupied() const { return bool(depth8); }
 void TTEntry::save(
   Key k, Value v, bool pv, Bound b, Depth d, Move m, Value ev, uint8_t generation8) {
 
+    if (!TranspositionTable::enable_transposition_table)
+        return;
+
     // Preserve the old ttmove if we don't have a new one
     if (m || uint16_t(k) != key16)
         move32 = m.raw();
@@ -123,6 +126,8 @@ struct alignas(64) Cluster {
 };
 
 static_assert(sizeof(Cluster) == 64, "Suboptimal Cluster size! Expected exactly 64 bytes for cache line alignment.");
+
+bool TranspositionTable::enable_transposition_table = true;
 
 TranspositionTable::TranspositionTable() = default;
 TranspositionTable::~TranspositionTable() = default;
@@ -204,6 +209,11 @@ uint8_t TranspositionTable::generation() const { return generation8; }
 // minus 8 times its relative age. TTEntry t1 is considered more valuable than
 // TTEntry t2 if its replace value is greater than that of t2.
 std::tuple<bool, TTData, TTWriter> TranspositionTable::probe(const Key key) const {
+
+    if (!enable_transposition_table)
+        return {false,
+                TTData(Move::none(), VALUE_NONE, VALUE_NONE, DEPTH_ENTRY_OFFSET, BOUND_NONE, false),
+                TTWriter(first_entry(0))};
 
     TTEntry* const tte   = first_entry(key);
     const uint16_t key16 = uint16_t(key);

@@ -81,6 +81,11 @@ class ThreadPool {
     ThreadPool& operator=(const ThreadPool&) = delete;
     ThreadPool& operator=(ThreadPool&&)      = delete;
 
+    // Each thread gets its own copy of the `worker` function object.
+    // This means that each worker thread will have exclusive access
+    // to the state of the `worker` function object.
+    void execute_with_workers(const std::function<void(Thread&)>& worker);
+
     void   start_thinking(const OptionsMap&, Position&, StateListPtr&, Search::LimitsType);
     void   run_on_thread(size_t threadId, std::function<void()> f);
     void   wait_on_thread(size_t threadId);
@@ -94,6 +99,7 @@ class ThreadPool {
     Thread*                get_best_thread() const;
     void                   start_searching();
     void                   wait_for_search_finished() const;
+    void                   wait_for_workers_finished() const;
 
     std::atomic_bool stop, increaseDepth;
 

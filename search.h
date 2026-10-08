@@ -17,6 +17,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "history.h"
@@ -47,7 +48,13 @@ namespace Eval::NNUE {
 class Network;
 }
 
+namespace Tools {
+struct TrainingDataGenerator;
+}
+
 namespace Search {
+
+extern bool prune_at_shallow_depth;
 
 // Stack struct keeps track of the information we need to remember from nodes
 // shallower and deeper in the tree during the search.
@@ -217,6 +224,9 @@ class NullSearchManager: public ISearchManager {
     void check_time(Search::Worker&) override {}
 };
 
+// A pair of reader and evaluation value. Returned by Worker::search(), Worker::qsearch().
+using ValueAndPV = std::pair<Value, std::vector<Move>>;
+
 // Search::Worker is the class that does the actual search.
 class Worker {
    public:
@@ -226,6 +236,10 @@ class Worker {
 
     void clear();
     void start_searching();
+
+    // Fixed depth search used for generating training data
+    ValueAndPV qsearch(Position& pos);
+    ValueAndPV search(Position& pos, int depth_, size_t multiPV = 1, uint64_t nodesLimit = 0);
 
     bool is_mainthread() const { return threadIdx == 0; }
 
@@ -243,6 +257,7 @@ class Worker {
 
    private:
     bool iterative_deepening();
+    bool init_for_search(Position& pos, Stack* ss);
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
     void do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss);
@@ -273,6 +288,7 @@ class Worker {
     size_t                pvIdx, pvLast;
     std::atomic<uint64_t> nodes, bestMoveChanges;
     int                   selDepth, nmpMinPly;
+    uint64_t              maxNodes;
 
     /* Value optimism[COLOR_NB]; */
 
@@ -298,6 +314,7 @@ class Worker {
 
     friend class Stockfish::ThreadPool;
     friend class SearchManager;
+    friend struct Tools::TrainingDataGenerator;
 };
 
 }  // namespace Search

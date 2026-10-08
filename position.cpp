@@ -1587,6 +1587,14 @@ bool Position::is_draw(int ply) const {
     return st->repetition && st->repetition < ply;
 }
 
+// Returns true if a game can be claimed by a fifty-move draw rule.
+bool Position::is_fifty_move_draw() const {
+    return st->rule50 > 199 && (!checkers() || MoveList<LEGAL>(*this).size());
+}
+
+// Returns true if there is 3-fold repetition.
+bool Position::is_three_fold_repetition() const { return st->repetition < 0; }
+
 bool Position::has_repeated() const {
     StateInfo* stc = st;
     int end = std::min(st->rule50, st->pliesFromNull);

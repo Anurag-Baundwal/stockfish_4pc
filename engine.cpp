@@ -82,6 +82,18 @@ Engine::Engine(const std::string& binaryPath) :
         return load_nnue(std::string(o));
     }));
 
+    // Prune at shallow depth on PV nodes. False is recommended when using fixed depth search.
+    options.add("PruneAtShallowDepth", Option(true, [](const Option& o) {
+        Search::prune_at_shallow_depth = o;
+        return std::nullopt;
+    }));
+
+    // Enable transposition table.
+    options.add("EnableTranspositionTable", Option(true, [](const Option& o) {
+        TranspositionTable::enable_transposition_table = o;
+        return std::nullopt;
+    }));
+
     // Initialize the ThreadPool with initial option values
     Search::SharedState sharedState(options, threads, tt, sharedHistory, nnueNetwork);
     threads.set(sharedState, updateContext);
