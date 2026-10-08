@@ -117,6 +117,7 @@ class Position {
     Bitboard attackers_to(Square s) const;
     Bitboard attackers_to(Square s, const Bitboard& occupied) const;
     bool     attackers_to_exist(Square s, const Bitboard& occupied, Team t) const;
+    Bitboard team_attackers_to(Square s, const Bitboard& occupied, Team t) const;
     void     update_slider_blockers(Color c) const;
     template<PieceType Pt> 
     Bitboard attacks_by(Color c) const;
@@ -297,14 +298,42 @@ inline Bitboard Position::attackers_to(Square s, const Bitboard& occupied) const
 inline bool Position::attackers_to_exist(Square s, const Bitboard& occupied, Team t) const {
     Bitboard teamPieces = pieces(t);
 
-    return (attacks_bb<ROOK>(s, occupied) & teamPieces & (pieces(ROOK) | pieces(QUEEN)))
-        || (attacks_bb<BISHOP>(s, occupied) & teamPieces & (pieces(BISHOP) | pieces(QUEEN)))
-        || (PawnAttacks[YELLOW][s] & teamPieces & pieces(RED, PAWN))
+    // Cheap tests first. Slider attacks are only computed when a slider of
+    // the team is on one of the lines through s.
+    if ((PawnAttacks[YELLOW][s] & teamPieces & pieces(RED, PAWN))
         || (PawnAttacks[GREEN][s]  & teamPieces & pieces(BLUE, PAWN))
         || (PawnAttacks[RED][s]    & teamPieces & pieces(YELLOW, PAWN))
         || (PawnAttacks[BLUE][s]   & teamPieces & pieces(GREEN, PAWN))
         || (attacks_bb<KNIGHT>(s, occupied) & teamPieces & pieces(KNIGHT))
-        || (attacks_bb<KING>(s, occupied) & teamPieces & pieces(KING));
+        || (attacks_bb<KING>(s, occupied) & teamPieces & pieces(KING)))
+        return true;
+
+    const Bitboard rooksQueens = teamPieces & (pieces(ROOK) | pieces(QUEEN));
+    if ((PseudoAttacks[ROOK][s] & rooksQueens) && (attacks_bb<ROOK>(s, occupied) & rooksQueens))
+        return true;
+
+    const Bitboard bishopsQueens = teamPieces & (pieces(BISHOP) | pieces(QUEEN));
+    return (PseudoAttacks[BISHOP][s] & bishopsQueens) && (attacks_bb<BISHOP>(s, occupied) & bishopsQueens);
+}
+
+// Same as attackers_to(s, occupied) & pieces(t), but only looks at team t and
+// skips the slider lookups when none of its sliders is on a line through s.
+inline Bitboard Position::team_attackers_to(Square s, const Bitboard& occupied, Team t) const {
+    const Bitboard teamPieces = pieces(t);
+    const Bitboard pawns = t == TEAM_RED_YELLOW
+        ? (PawnAttacks[YELLOW][s] & pieces(RED, PAWN)) | (PawnAttacks[RED][s] & pieces(YELLOW, PAWN))
+        : (PawnAttacks[GREEN][s] & pieces(BLUE, PAWN)) | (PawnAttacks[BLUE][s] & pieces(GREEN, PAWN));
+    Bitboard b = pawns | (((PseudoAttacks[KNIGHT][s] & pieces(KNIGHT)) | (PseudoAttacks[KING][s] & pieces(KING))) & teamPieces);
+
+    const Bitboard rooksQueens = teamPieces & (pieces(ROOK) | pieces(QUEEN));
+    if (PseudoAttacks[ROOK][s] & rooksQueens)
+        b |= attacks_bb<ROOK>(s, occupied) & rooksQueens;
+
+    const Bitboard bishopsQueens = teamPieces & (pieces(BISHOP) | pieces(QUEEN));
+    if (PseudoAttacks[BISHOP][s] & bishopsQueens)
+        b |= attacks_bb<BISHOP>(s, occupied) & bishopsQueens;
+
+    return b;
 }
 
 template<PieceType Pt>

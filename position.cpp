@@ -592,7 +592,7 @@ void Position::set_state() const {
 
     // Identify checkers
     if (count<KING>(sideToMove) == 1) {
-        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        st->checkersBB = team_attackers_to(square<KING>(sideToMove), pieces(), ~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
     }
@@ -637,7 +637,7 @@ void Position::set_state() const {
 
     // 5. Update Checkers and Check Info
     if (count<KING>(sideToMove) == 1) {
-        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        st->checkersBB = team_attackers_to(square<KING>(sideToMove), pieces(), ~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
     }
@@ -894,7 +894,7 @@ void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const Tran
 
     // --- Checkers Calculation ---
     if (count<KING>(sideToMove) == 1) {
-        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        st->checkersBB = team_attackers_to(square<KING>(sideToMove), pieces(), ~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
     }
@@ -1019,7 +1019,7 @@ void Position::do_null_move(StateInfo& newSt) {
     st->key ^= Zobrist::side[sideToMove];
     
     if (count<KING>(sideToMove) == 1) {
-        st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~team_of(sideToMove));
+        st->checkersBB = team_attackers_to(square<KING>(sideToMove), pieces(), ~team_of(sideToMove));
     } else {
         st->checkersBB = Bitboard::zero();
     }
@@ -1292,12 +1292,13 @@ bool Position::legal(Move m) const {
 
     Color us = sideToMove;
     if (count<KING>(us) != 1) return false;
-    
-    Square ksq = square<KING>(us);
+
+    // Our king square is only looked up on the paths that need it
     Square from = m.from_sq();
     Square to = m.to_sq();
     
     if (m.type_of() == EN_PASSANT) {
+        Square ksq = square<KING>(us);
         Bitboard occ = pieces();
         occ.clear_bit(from);
         occ.set_bit(to);
@@ -1326,14 +1327,14 @@ bool Position::legal(Move m) const {
     }
 
     if (blockers_for_king(us).test(from)) {
-        return line_bb(ksq, to).test(from);
+        return line_bb(square<KING>(us), to).test(from);
     }
     
     if (checkers().operator bool()) {
         if (more_than_one(checkers())) return false;
         Square checkerSq = lsb(checkers());
         if (to == checkerSq) return true; 
-        if (between_bb(ksq, checkerSq).test(to)) return true;
+        if (between_bb(square<KING>(us), checkerSq).test(to)) return true;
         return false;
     }
     
