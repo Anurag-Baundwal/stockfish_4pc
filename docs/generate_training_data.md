@@ -20,7 +20,7 @@ Currently the following options are available:
 
 `max_depth` - maximum depth of evaluation of each position. If not specified then the same as `depth`.
 
-`nodes` - the number of nodes to use for evaluation of each position. This number is multiplied by the number of PVs of the current search. This does NOT override the `depth`, `min_depth` and `max_depth` options. If specified then whichever of depth or nodes limit is reached first applies.
+`nodes` - the number of nodes to use for evaluation of each position. This number is multiplied by the number of PVs of the current search. This does NOT override the `depth`, `min_depth` and `max_depth` options. If specified then whichever of depth or nodes limit is reached first applies. The iteration of the search in progress is completed, so a search takes about twice as many nodes on average.
 
 `count` - the number of training data entries to generate. 1 entry == 1 position. If both `count` and `max_time_*` are specified the data generation process will end when any of conditions is fullfilled. Default: 8000000000 (8B).
 
