@@ -1489,7 +1489,9 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
             auto& historyEntry = (*(ss - i)->continuationHistory)[dense_piece(pc)][to];
             if (historyEntry > 0) positiveCount++;
             int multiplier = CMHCMultipliers[positiveCount];
-            historyEntry << (bonus * conthist_weights[i-1] * multiplier / 131072) + 73 * (i < 3);
+            // 64-bit product: the fail-low bonus for the prior move can exceed
+            // 20k at high depth, and bonus * weight * multiplier then overflows int.
+            historyEntry << int(int64_t(bonus) * conthist_weights[i-1] * multiplier / 131072) + 73 * (i < 3);
         }
     }
 }
