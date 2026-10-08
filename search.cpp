@@ -1028,12 +1028,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             if (value > alpha) {
                 bestMove = move;
                 if (PvNode && !rootNode) update_pv(ss->pv, move, (ss + 1)->pv);
-                
-                alpha = value;
+
                 if (value >= beta) {
                     ss->cutoffCnt += (extension < 2) || PvNode;
                     break; // Beta cutoff
                 }
+
+                alpha = value; // Update alpha only below beta, so alpha < beta always holds
             }
         }
 
