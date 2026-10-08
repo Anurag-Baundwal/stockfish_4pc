@@ -1190,28 +1190,31 @@ bool Position::gives_check(Move m) const {
     Team enemies = ~team_of(sideToMove);
     Color e1 = (enemies == TEAM_RED_YELLOW) ? RED : BLUE;
     Color e2 = (enemies == TEAM_RED_YELLOW) ? YELLOW : GREEN;
-    
-    Square k1 = (count<KING>(e1) == 1) ? square<KING>(e1) : SQ_NONE;
-    Square k2 = (count<KING>(e2) == 1) ? square<KING>(e2) : SQ_NONE;
-    
-    if (k1 == SQ_NONE && k2 == SQ_NONE) return false;
 
     // 1. Direct Check
     // Skip for promotions: the landing piece type differs from pc (the pawn), so
     // checkSquares[PAWN] is irrelevant. The promoted piece's checks are handled
     // in the PROMOTION case of the switch below, or in the EN_PASSANT case for
     // EP-promotion combos.
+    // A missing enemy king contributes no check squares and no blockers, so
+    // the king squares are only looked up once one of these tests needs them.
     if (!m.is_promotion()) {
         if (check_squares(type_of(pc)).test(to)) return true;
     }
 
     // 2. Discovered Check
     if (blockers_for_king(e1).test(from)) {
-        if (!line_bb(k1, to).test(from) || m.type_of() == CASTLING) return true;
+        if (!line_bb(square<KING>(e1), to).test(from) || m.type_of() == CASTLING) return true;
     }
     if (blockers_for_king(e2).test(from)) {
-        if (!line_bb(k2, to).test(from) || m.type_of() == CASTLING) return true;
+        if (!line_bb(square<KING>(e2), to).test(from) || m.type_of() == CASTLING) return true;
     }
+
+    if (m.type_of() == NORMAL)
+        return false;
+
+    Square k1 = (count<KING>(e1) == 1) ? square<KING>(e1) : SQ_NONE;
+    Square k2 = (count<KING>(e2) == 1) ? square<KING>(e2) : SQ_NONE;
 
     switch (m.type_of()) {
         case NORMAL:

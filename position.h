@@ -108,10 +108,10 @@ class Position {
     Square castling_rook_square(CastlingRights cr) const;
 
     // Checking
-    Bitboard checkers() const;
-    Bitboard blockers_for_king(Color c) const;
-    Bitboard pinners(Color c) const;
-    Bitboard check_squares(PieceType pt) const;
+    const Bitboard& checkers() const;
+    const Bitboard& blockers_for_king(Color c) const;
+    const Bitboard& pinners(Color c) const;
+    const Bitboard& check_squares(PieceType pt) const;
 
     // Attacks to/from a given square
     Bitboard attackers_to(Square s) const;
@@ -238,9 +238,9 @@ inline bool Position::castling_impeded(CastlingRights cr) const {
 }
 inline Square Position::castling_rook_square(CastlingRights cr) const { return castlingRookSquare[cr]; }
 
-inline Bitboard Position::checkers() const { return st->checkersBB; }
+inline const Bitboard& Position::checkers() const { return st->checkersBB; }
 
-inline Bitboard Position::blockers_for_king(Color c) const { 
+inline const Bitboard& Position::blockers_for_king(Color c) const { 
     if (!st->blockersCalculated[c]) {
         update_slider_blockers(c);
         st->blockersCalculated[c] = true;
@@ -248,7 +248,7 @@ inline Bitboard Position::blockers_for_king(Color c) const {
     return st->blockersForKing[c]; 
 }
 
-inline Bitboard Position::pinners(Color c) const { 
+inline const Bitboard& Position::pinners(Color c) const { 
     if (!st->blockersCalculated[c]) {
         update_slider_blockers(c);
         st->blockersCalculated[c] = true;
@@ -256,7 +256,7 @@ inline Bitboard Position::pinners(Color c) const {
     return st->pinners[c]; 
 }
 
-inline Bitboard Position::check_squares(PieceType pt) const { 
+inline const Bitboard& Position::check_squares(PieceType pt) const { 
     if (!st->checkSquaresCalculated) {
         set_check_info();
         st->checkSquaresCalculated = true;
