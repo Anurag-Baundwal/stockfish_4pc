@@ -1,0 +1,35 @@
+# Stockfish 4PC search test positions
+#
+# 7 positions where the engine has to find a specific move. Each entry is a
+# "# <n>. <name> [<source>]" line and a note, followed by
+#   <fen> [;bm <move> ...] [;mate <n>]
+# bm lists the moves known to solve the position, in the engine's UCI notation. mate is the
+# "score mate <n>" stockfish_4pc 61142ba reports for those moves.
+
+# 1. Checkmating move [benchmark.cpp, fen_converter/fens.txt]
+# Yellow mates in 1 with h14m9.
+Y-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-1-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,1,yP,yP,x,x,x/x,x,x,5,yP,2,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/1,bP,9,gP,1,gK/bK,bQ,bP,9,rQ,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,rB,rN,rR,x,x,x ;bm h14m9 ;mate 1
+
+# 2. Checkmating move, fen 2 [benchmark.cpp, fen_converter/fens.txt]
+# Red mates in 2 with i9m9. d2d3 is not mate here: after d2d3 b7h13 61142ba scores it cp 928.
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-1-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,1,yP,yP,x,x,x/x,x,x,5,yP,2,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,6,rQ,3,gP,gB/1,bP,9,gP,1,gK/bK,bQ,bP,9,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,rB,rN,rR,x,x,x ;bm i9m9 ;mate 2
+
+# 3. Checkmating move, fen 3 (as fen 2, but blue can't deflect the yellow queen to stop mate) [benchmark.cpp, fen_converter/fens.txt]
+# Original comment: "almost the same as fen 2 but blue can't try to deflect the yellow queen to stop mate". Both i9m9 and d2d3 mate in 2.
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-1-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,1,yP,yP,x,x,x/x,x,x,5,yP,2,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,2,bP,4,rQ,3,gP,gB/1,bP,9,gP,1,gK/bK,bQ,bP,9,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,rB,rN,rR,x,x,x ;bm i9m9 d2d3 ;mate 2
+
+# 4. Checkmating move, fen 4 (yellow also can't stop mate by blocking his own queen) [benchmark.cpp, fen_converter/fens.txt]
+# Original comment: "this time yellow also can't stop mate by blocking his own q". Both i9m9 and d2d3 mate in 2.
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-1-x,x,x,yR,yN,yB,yK,yQ,yB,yN,1,x,x,x/x,x,x,yP,yP,yP,yP,yP,3,x,x,x/x,x,x,5,yP,2,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,2,bP,4,rQ,3,gP,gB/1,bP,9,gP,1,gK/bK,bQ,bP,9,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,rB,rN,rR,x,x,x ;bm i9m9 d2d3 ;mate 2
+
+# 5. 3.y Qxm9 (icystun and gang game) [benchmark.cpp Test Pos 20, fen_converter/fens.txt]
+# Expected: Qxm9 (h14m9). 61142ba: cp 1392 at depth 20.
+Y-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-3-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,1,yP,yP,x,x,x/x,x,x,3,yP,1,yP,2,x,x,x/bR,bP,1,bN,7,gN,gP,gR/1,bP,10,gP,1/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,1,bP,9,gP,gQ/bB,bP,9,gP,1,gB/bN,bP,10,gP,gN/bR,bP,7,rQ,2,gP,gR/x,x,x,3,rB,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,1,rN,rR,x,x,x ;bm h14m9
+
+# 6. 3.r Qxd4 best [fen_converter/fens.txt]
+# Expected: Qxd4 (g1d4). 61142ba: cp 158 at depth 15.
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-2-{'enPassant':('','c4:d4','','')}-x,x,x,yR,yN,1,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,yP,yP,yP,x,x,x/x,x,x,3,yP,yB,3,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,1,bP,9,gP,gB/bQ,bP,9,gP,gQ,gK/bK,bP,10,gP,1/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,2,bP,8,gP,gR/x,x,x,2,rP,1,rP,3,x,x,x/x,x,x,rP,rP,1,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;bm g1d4
+
+# 7. Interesting test position from Tony [benchmark.cpp Test Pos 18, fen_converter/fens.txt]
+# No expected move recorded. 61142ba plays d2d4 (cp 77 at depth 19).
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,yP,yP,yP,x,x,x/x,x,x,3,yP,4,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,9,gP,1,gK/bK,bP,10,gP,gQ/bB,bP,bN,9,gP,gB/1,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x

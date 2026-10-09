@@ -1,0 +1,195 @@
+# Stockfish 4PC movegen test positions
+#
+# 61 unique positions. Each entry is a "# <n>. <name> [<source>]" line followed by
+#   <fen> ;D1 <nodes> ;D2 <nodes> ...
+# where <nodes> is the "Nodes searched" total of `position fen <fen>` + `go perft <depth>`.
+#
+# Positions 1-21 are an external movegen suite (the BenchPositions list of another 4PC engine).
+# Their counts come from that engine, and stockfish_4pc 61142ba reproduces every one of them
+# up to the depth noted on the entry. All other counts were generated with stockfish_4pc 61142ba:
+# they catch regressions, but they are not an independent check of the move generator.
+#
+# Check an engine with: python tests/perft_check.py <engine> [max_nodes]
+
+# 1. Position 1: standard start position [external suite; also benchmark.cpp Standard Startpos; stockfish_4pc agrees through D6]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 395 ;D3 7800 ;D4 152050 ;D5 3452310 ;D6 77430383 ;D7 1735784286
+
+# 2. Position 2: mid-game, high branching factor [external suite; stockfish_4pc agrees through D5]
+R-0,0,0,0-1,1,1,0-1,1,1,0-0,0,0,0-0-x,x,x,yR,1,yB,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,yP,1,yP,x,x,x/x,x,x,3,yP,2,yP,1,x,x,x/bR,bP,2,yQ,6,gP,2/1,bP,2,rQ,7,yN,gR/bB,bP,6,bQ,3,gP,1/1,bP,6,gQ,2,gP,gK,1/bK,1,bP,8,gP,2/1,bP,bN,9,gP,gB/1,bP,10,gP,1/bR,2,bP,2,rP,5,gP,gR/x,x,x,rN,1,rP,5,x,x,x/x,x,x,rP,rP,2,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,rB,1,rR,x,x,x ;D1 54 ;D2 2504 ;D3 142908 ;D4 7106624 ;D5 358832183 ;D6 17313096163
+
+# 3. Position 3: castling [external suite; stockfish_4pc agrees through D6]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,gK/bK,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 25 ;D2 624 ;D3 15575 ;D4 388127 ;D5 9413490 ;D6 227948088 ;D7 5519739627
+
+# 4. Position 4: promotion (all players). also castling. [external suite; stockfish_4pc agrees through D6]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,2,yP,yP,yP,yP,x,x,x/x,x,x,3,yP,4,x,x,x/bR,2,bP,8,gP,gR/1,bP,4,rP,5,gP,1/12,gP,1/1,bP,9,gP,1,gK/bK,bP,10,gP,1/1,bP,2,gP,4,bP,2,gP,1/1,bP,4,yP,7/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,1,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 27 ;D2 755 ;D3 20161 ;D4 537068 ;D5 15000252 ;D6 431693788 ;D7 12291014225
+
+# 5. Position 5: en passant double capture [external suite; also benchmark.cpp, fen_converter/fens.txt "En Passant Double Capture"; stockfish_4pc agrees through D6]
+G-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('j3','c4','','')}-x,x,x,yR,yN,yB,yK,yQ,1,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,1,yP,yP,yP,x,x,x/x,x,x,4,yP,3,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/bB,bP,bN,8,gN,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,bN,9,gP,gB/1,bP,10,gP,gN/bR,2,bP,5,rP,gP,2,gR/x,x,x,2,rN,2,rN,yB,1,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,1,rP,x,x,x/x,x,x,rR,1,rB,rQ,rK,rB,1,rR,x,x,x ;D1 23 ;D2 578 ;D3 14519 ;D4 448972 ;D5 11693336 ;D6 330746543 ;D7 9097115149
+
+# 6. Position 6: en passant promotion (not double capture) [external suite; stockfish_4pc agrees through D6]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','c11','','')}-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,yP,yP,yP,x,x,x/x,x,x,3,yP,4,x,x,x/bR,2,bP,8,gP,gR/1,bP,1,rP,8,gP,1/1,bP,10,gP,1/1,bP,9,gP,1,gK/bK,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,1,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 35 ;D2 873 ;D3 21056 ;D4 524927 ;D5 16999880 ;D6 408596195 ;D7 9651537024
+
+# 7. Position 7: en passant double capture promotion [external suite; also movegen_bug.txt (TeamTerminator); stockfish_4pc agrees through D6]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','c11','','')}-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,yP,yP,yP,x,x,x/x,x,x,3,yP,4,x,x,x/bR,1,gR,bP,8,gP,gR/1,bP,1,rP,8,gP,1/1,bP,10,gP,1/1,bP,9,gP,1,gK/bK,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,1,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 35 ;D2 842 ;D3 20312 ;D4 630222 ;D5 21884467 ;D6 506328298 ;D7 11960553391
+
+# 8. Position 8: king capture (not while not in check) [external suite; stockfish_4pc agrees through D6]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,1,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,2,yN,5,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bK,bP,10,gP,gQ/bQ,1,bP,9,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,3,rP,4,x,x,x/x,x,x,rP,rP,rP,rB,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,1,rQ,rK,rB,rN,rR,x,x,x ;D1 33 ;D2 418 ;D3 9016 ;D4 160832 ;D5 4942973 ;D6 137310604 ;D7 3358229239
+
+# 9. Position 9: king capture while in check [external suite; also benchmark.cpp, fen_converter/fens.txt "King Capture While In Check"; stockfish_4pc agrees through D7]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,1,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,2,yN,5,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bK,bP,10,gP,gQ/bQ,1,bP,9,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,3,rP,1,gN,2,x,x,x/x,x,x,rP,rP,rP,rB,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,1,rQ,rK,rB,rN,rR,x,x,x ;D1 4 ;D2 18 ;D3 396 ;D4 7506 ;D5 222150 ;D6 5680436 ;D7 140157702 ;D8 3052884270
+
+# 10. Position 10: only kings [external suite; stockfish_4pc agrees through D10]
+R-0,0,0,0-0,0,0,0-0,0,0,0-0,0,0,0-0-x,x,x,3,yK,4,x,x,x/x,x,x,8,x,x,x/x,x,x,8,x,x,x/14/14/14/13,gK/bK,13/14/14/14/x,x,x,8,x,x,x/x,x,x,8,x,x,x/x,x,x,4,rK,3,x,x,x ;D1 5 ;D2 25 ;D3 125 ;D4 625 ;D5 4250 ;D6 28900 ;D7 196520 ;D8 1336336 ;D9 9157832 ;D10 62749992
+
+# 11. Position 11: castling through check (all players) [external suite; stockfish_4pc agrees through D5]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,1,yP,yP,yP,1,yP,yP,x,x,x/x,x,x,1,yP,3,yP,1,yB,x,x,x/bR,bP,bB,yB,8,gP,gR/1,bP,9,gB,2/2,bP,9,gP,1/1,bP,10,gP,gK/bK,bP,10,gP,1/1,bP,9,gP,2/2,bP,9,gP,1/bR,bP,1,bB,6,rB,gB,gP,gR/x,x,x,rB,1,rP,3,rP,1,x,x,x/x,x,x,rP,rP,1,rP,rP,rP,1,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 36 ;D2 1345 ;D3 47767 ;D4 1856386 ;D5 68397815 ;D6 2612162524
+
+# 12. Position 12: castling into check (all players) [external suite; stockfish_4pc agrees through D5]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,1,yP,1,yP,yP,yP,x,x,x/x,x,x,2,yP,gB,yP,3,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,9,gP,2/2,bP,4,gB,3,yB,gP,gK/bK,bP,rB,3,bB,yB,3,gP,2/2,bP,3,rB,5,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,3,rP,bB,rP,2,x,x,x/x,x,x,rP,rP,rP,1,rP,1,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 41 ;D2 1624 ;D3 67995 ;D4 2748536 ;D5 109049694 ;D6 4397615886
+
+# 13. Position 13: castling out of check (all players except green) and king capture [external suite; stockfish_4pc agrees through D7]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,1,yP,1,yP,yP,yP,x,x,x/x,x,x,2,yP,1,yP,3,x,x,x/bR,bP,7,gB,2,gP,gR/1,bP,10,gP,1/1,bP,9,gP,2/2,bP,4,gB,4,gP,gK/bK,bP,4,bB,yB,4,gP,1/2,bP,3,rB,5,gP,1/1,bP,8,yB,1,gP,1/bR,bP,1,rB,6,bB,1,gP,gR/x,x,x,3,rP,1,rP,2,x,x,x/x,x,x,rP,rP,rP,1,rP,1,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 6 ;D2 25 ;D3 100 ;D4 4310 ;D5 151310 ;D6 5949702 ;D7 246401441 ;D8 10522321034
+
+# 14. Position 14: en passant out of check (captures checking pawn) [external suite; stockfish_4pc agrees through D6]
+R-0,0,0,0-0,1,1,1-0,1,1,1-0,0,0,0-0-{'enPassant':('','c5','','')}-x,x,x,yR,yN,yB,yK,yQ,yB,1,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,5,yN,2,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,1/bB,bP,9,gN,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,2,bP,8,gP,gN/bR,bP,1,rP,rK,7,gP,gR/x,x,x,8,x,x,x/x,x,x,1,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,1,rB,rN,rR,x,x,x ;D1 7 ;D2 154 ;D3 3353 ;D4 73458 ;D5 1714013 ;D6 42539214 ;D7 1040974619
+
+# 15. Position 15: en passant out of check (blocks check) [external suite; stockfish_4pc agrees through D7]
+R-0,0,0,0-0,0,1,0-0,1,1,1-0,0,0,0-0-{'enPassant':('','c6','','')}-x,x,x,yR,yN,yB,yK,yQ,yB,1,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,5,yN,2,x,x,x/bR,bP,gR,11/bN,bP,9,gP,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/3,bP,8,gP,gB/3,rP,8,gP,gN/2,rK,9,gP,gR/x,x,x,5,rN,2,x,x,x/x,x,x,1,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,1,rB,1,rR,x,x,x ;D1 5 ;D2 58 ;D3 1256 ;D4 37504 ;D5 1120240 ;D6 16339308 ;D7 391936151 ;D8 12191714869
+
+# 16. Position 16: en passant out of check (captures checking piece, double capture) [external suite; stockfish_4pc agrees through D6]
+G-0,0,0,0-1,1,1,0-1,1,1,0-0,0,0,0-0-{'enPassant':('j3','','','')}-x,x,x,yR,yN,yB,yK,yQ,1,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,1,yP,yP,yP,x,x,x/x,x,x,4,yP,3,x,x,x/bR,bP,10,gP,gR/1,bP,gK,9,gP,1/bB,bP,bN,8,gN,gP,gB/bQ,bP,10,gP,1/bK,bP,10,gP,gQ/bB,bP,bN,9,gP,gB/1,bP,10,gP,gN/bR,3,bP,4,rP,gP,2,gR/x,x,x,2,rN,1,rP,rN,yB,1,x,x,x/x,x,x,rP,rP,rP,rP,rP,2,rP,x,x,x/x,x,x,rR,1,rB,rQ,rK,rB,1,rR,x,x,x ;D1 4 ;D2 100 ;D3 2605 ;D4 77625 ;D5 2064127 ;D6 55407116 ;D7 1561175667 ;D8 49290123911
+
+# 17. Position 17: pawn (green) cannot promote due to pin [external suite; stockfish_4pc agrees through D5]
+G-0,0,0,0-1,1,1,0-1,1,1,0-0,0,0,0-0-x,x,x,yR,yN,1,yK,2,yN,yR,x,x,x/x,x,x,yP,yP,yP,yB,1,yP,yP,yP,x,x,x/x,x,x,4,yP,2,yQ,x,x,x/bR,bP,2,gP,8,gR/1,bP,1,gK,8,gP,1/bB,bP,bN,8,gN,gP,gB/bQ,bP,10,gP,1/bK,bP,10,gP,gQ/bB,bP,bN,9,gP,gB/1,bP,10,gP,gN/bR,3,bP,4,rP,gP,2,gR/x,x,x,2,rN,1,rP,rN,yB,1,x,x,x/x,x,x,rP,rP,rP,rP,rP,2,rP,x,x,x/x,x,x,rR,1,rB,rQ,rK,rB,1,rR,x,x,x ;D1 36 ;D2 902 ;D3 24149 ;D4 1178361 ;D5 40744969 ;D6 1086422045 ;D7 31138955098
+
+# 18. Position 18: yellow is in quadruple check [external suite; stockfish_4pc agrees through D6]
+Y-0,0,0,0-1,0,0,0-1,0,0,0-0,0,0,0-0-x,x,x,yR,bN,5,yR,x,x,x/x,x,x,yP,1,yP,yK,1,yP,2,x,x,x/x,x,x,1,yP,3,gN,2,x,x,x/1,bP,12/6,yN,4,gP,2/1,bP,10,gP,1/1,bB,bP,9,gP,gK/10,gP,3/bK,bP,bP,9,gP,gQ/2,bP,11/3,bR,2,rP,bQ,rN,2,yQ,2/x,x,x,2,bP,1,rP,3,x,x,x/x,x,x,rP,1,rP,2,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 2 ;D2 64 ;D3 1340 ;D4 98380 ;D5 3949220 ;D6 117753046 ;D7 2556867846
+
+# 19. Position 19: en passant illegal due to ep victim pin [external suite; stockfish_4pc agrees through D7]
+R-0,0,0,0-0,0,0,0-0,0,0,0-0,0,0,0-0-{'enPassant':('','','','l8')}-x,x,x,6,yR,1,x,x,x/x,x,x,yK,7,x,x,x/x,x,x,yP,yP,2,yP,1,gN,1,x,x,x/1,bP,3,yP,2,yP,1,gP,2,gK/1,bP,3,yP,2,bB,5/2,bP,8,bR,2/2,bP,7,gP,3/10,rP,rK,rP,1/2,bK,11/14/6,rP,rP,2,gP,3/x,x,x,8,x,x,x/x,x,x,8,x,x,x/x,x,x,8,x,x,x ;D1 3 ;D2 132 ;D3 2013 ;D4 23949 ;D5 148519 ;D6 6078930 ;D7 109636425 ;D8 1316525230
+
+# 20. Position 20: many en passants [external suite; stockfish_4pc agrees through D6]
+R-0,0,0,0-0,0,0,0-0,0,0,0-0,0,0,0-0-x,x,x,6,yR,1,x,x,x/x,x,x,yK,bP,yP,1,bP,yP,gP,1,x,x,x/x,x,x,6,gN,1,x,x,x/7,bP,1,gP,3,gK/12,bB,1/1,yP,1,yP,6,yP,1,yP,1/1,bP,10,gP,1/1,rP,1,rP,6,rP,1,rP,1/1,yP,7,rK,2,gP,1/1,bP,10,rP,1/1,bK,3,bP,8/x,x,x,7,rB,x,x,x/x,x,x,2,bP,rP,1,rP,gP,1,x,x,x/x,x,x,1,bR,6,x,x,x ;D1 21 ;D2 755 ;D3 13804 ;D4 171104 ;D5 3672940 ;D6 122625863 ;D7 2159314016
+
+# 21. Position 21: en passant double capture to get out of double check [external suite; stockfish_4pc agrees through D6]
+R-0,0,0,0-0,1,1,1-0,1,1,1-0,0,0,0-0-{'enPassant':('','c8','','')}-x,x,x,yR,yN,yB,yK,yQ,yB,1,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,4,rB,yN,2,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,1/bB,bP,10,gP,gB/bQ,1,gN,bP,8,gP,gK/bK,bP,rP,rP,rK,5,gP,2,gQ/bB,bP,8,rP,1,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,rN,5,rP,1,x,x,x/x,x,x,2,rP,rP,rP,rP,2,x,x,x/x,x,x,rR,1,rB,rQ,2,rN,rR,x,x,x ;D1 7 ;D2 154 ;D3 3043 ;D4 89536 ;D5 3285447 ;D6 73423246 ;D7 1588701076
+
+# 22. Test Pos 1 [benchmark.cpp, fen_converter/fens.txt]
+R-0,0,0,0-1,0,0,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,gN/1,bP,10,gP,gB/1,bP,10,gP,gK/bK,bP,10,gP,gQ/1,bP,10,gP,gB/1,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 475 ;D3 9955 ;D4 194210 ;D5 4489369 ;D6 100977127
+
+# 23. Test Pos 2 [benchmark.cpp, fen_converter/fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/1,bP,5,bQ,4,gP,gK/bK,bP,10,gP,gQ/bB,bP,5,rQ,4,gP,gB/bN,bP,5,rN,4,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,rB,1,rR,x,x,x ;D1 63 ;D2 3138 ;D3 61500 ;D4 1192662 ;D5 69898310
+
+# 24. Complex Test Position [benchmark.cpp, fen_converter/fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-1-{'enPassant':('','c5:d5','','')}-x,x,x,yR,7,x,x,x/x,x,x,yP,1,yP,1,yQ,yP,yP,yP,x,x,x/x,x,x,1,yP,yN,1,yP,3,x,x,x/bR,bP,4,yP,5,gP,gR/1,yB,2,yB,1,rP,rP,3,gP,2/1,bP,bN,3,yR,3,yN,gN,gP,1/1,bB,5,bQ,1,bP,2,gP,gK/bK,bP,10,gP,1/bB,1,bP,5,yK,3,gP,gB/bN,1,gQ,bP,7,gP,1,gN/bR,bP,1,rP,gB,4,rP,2,gP,gR/x,x,x,rN,1,rP,1,rB,rN,2,x,x,x/x,x,x,1,rP,3,rP,rB,rP,x,x,x/x,x,x,rR,2,rQ,rK,2,rR,x,x,x ;D1 45 ;D2 2826 ;D3 168451 ;D4 7156823 ;D5 351129615
+
+# 25. Complex Test Position, pawn moved one step back [benchmark.cpp, fen_converter/fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-1-{'enPassant':('','c5:d5','','')}-x,x,x,yR,7,x,x,x/x,x,x,yP,1,yP,1,yQ,yP,yP,yP,x,x,x/x,x,x,1,yP,yN,1,yP,3,x,x,x/bR,bP,4,yP,5,gP,gR/1,yB,2,yB,1,rP,4,gP,2/1,bP,bN,3,yR,rP,2,yN,gN,gP,1/1,bB,5,bQ,1,bP,2,gP,gK/bK,bP,10,gP,1/bB,1,bP,5,yK,3,gP,gB/bN,1,gQ,bP,7,gP,1,gN/bR,bP,1,rP,gB,4,rP,2,gP,gR/x,x,x,rN,1,rP,1,rB,rN,2,x,x,x/x,x,x,1,rP,3,rP,rB,rP,x,x,x/x,x,x,rR,2,rQ,rK,2,rR,x,x,x ;D1 42 ;D2 2592 ;D3 147939 ;D4 6315740 ;D5 291245186
+
+# 26. King capture using a pinned piece [benchmark.cpp, fen_converter/fens.txt]
+R-0,0,0,0-0,0,1,1-0,0,1,1-0,0,0,0-0-{'enPassant':('','','','')}-3,yR,1,yB,yK,yQ,yB,1,yR,3/3,yP,yP,yP,yP,yP,yP,yP,yP,3/5,yN,2,yN,5/bR,bP,10,gP,gR/bN,bP,10,gP,1/bB,bP,9,gN,gP,gB/1,bP,10,gP,gQ/bQ,bK,bP,9,gP,gK/bB,1,bP,bP,8,gP,gB/bN,rR,1,bP,8,gP,1/bR,10,gN,gP,gR/4,rP,1,rP,7/3,rP,rK,rP,1,rP,rP,rP,rP,3/4,rN,rB,rQ,1,rB,rN,rR,3 ;D1 32 ;D2 123 ;D3 2952 ;D4 68498 ;D5 1817943 ;D6 55742341
+
+# 27. En passant evasion capture bug [benchmark.cpp, fen_converter/fens.txt]
+B-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('d3:d4','','','')}-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/1,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,bK,9,gP,gN/bR,1,bP,rP,8,gP,gR/x,x,x,8,x,x,x/x,x,x,1,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 5 ;D2 100 ;D3 1975 ;D4 40580 ;D5 887860 ;D6 20323439 ;D7 456833469
+
+# 28. En passant evasion capture bug, fen 2 [benchmark.cpp, fen_converter/fens.txt]
+B-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('d3:d4','','','')}-x,x,x,yR,1,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/1,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,bK,9,gP,gN/bR,1,bP,rP,8,gP,gR/x,x,x,yN,7,x,x,x/x,x,x,1,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 5 ;D2 111 ;D3 2195 ;D4 41630 ;D5 870971 ;D6 21431993 ;D7 481915944
+
+# 29. Test Pos 11 (yellow en passant double capture d12xc11 onto an occupied square, from the TeamTerminator game) [benchmark.cpp]
+Y-0,0,0,0-0,0,0,0-0,0,0,0-0,0,0,0-0-{'enPassant':('','c11:d11','','')}-x,x,x,7,gB,x,x,x/x,x,x,7,gR,x,x,x/x,x,x,yP,yK,1,yP,4,x,x,x/2,gN,bP,3,gR,1,yB,4/1,bP,2,yP,4,bB,1,gP,2/bR,11,gP,1/4,bP,6,gP,1,gK/12,gP,1/12,gP,1/bN,3,rN,6,gP,2/4,rP,4,gP,4/x,x,x,rP,1,rP,1,rP,3,x,x,x/x,x,x,1,bK,1,rP,rK,rP,2,x,x,x/x,x,x,8,x,x,x ;D1 2 ;D2 104 ;D3 1730 ;D4 69426 ;D5 1266858 ;D6 63285135
+
+# 30. Random fen for testing movegen (kings, rook, queen) [benchmark.cpp, fen_converter/fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,1,yK,6,x,x,x/x,x,x,8,x,x,x/x,x,x,8,x,x,x/13,bK/14/14/14/14/4,rK,2,rR,3,bQ,2/14/14/x,x,x,8,x,x,x/x,x,x,8,x,x,x/x,x,x,3,gK,4,x,x,x ;D1 14 ;D2 416 ;D3 1585 ;D4 5692 ;D5 139729 ;D6 4849691 ;D7 23610311 ;D8 138925035
+
+# 31. Test Pos 17 [benchmark.cpp, fen_converter/fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,1,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,7,yN,x,x,x/bR,bP,10,gP,gR/bN,2,bP,6,gP,2,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,1,rP,8,gP,gR/x,x,x,8,x,x,x/x,x,x,1,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 21 ;D2 462 ;D3 10017 ;D4 218913 ;D5 5216609 ;D6 132898873
+
+# 32. Test Pos 19 [benchmark.cpp, fen_converter/fens.txt]
+B-0,0,0,0-1,0,1,1-1,0,1,1-0,0,0,0-0-{'enPassant':('e3:e4','','','')}-x,x,x,yR,yN,gB,yK,1,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,1,yP,yP,x,x,x/x,x,x,3,yP,1,yP,2,x,x,x/bR,bP,9,gN,gP,gR/bN,bP,10,gP,1/bB,bP,3,yQ,6,gP,gB/1,bP,10,gP,gK/2,bP,7,gP,2,gQ/bB,bK,9,gP,2/bN,bP,10,gP,gN/bR,bP,2,rP,7,gP,gR/x,x,x,2,rP,rB,rP,3,x,x,x/x,x,x,rP,2,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,1,rK,1,rN,rR,x,x,x ;D1 27 ;D2 1395 ;D3 51228 ;D4 1559474 ;D5 39121170 ;D6 1915268834
+
+# 33. Test Pos 21 [benchmark.cpp, fen_converter/fens.txt]
+Y-0,0,0,0-1,0,0,1-1,0,0,1-0,0,0,0-1-x,x,x,1,yK,yR,2,yB,yN,yR,x,x,x/x,x,x,yP,yP,2,yP,1,yP,yP,x,x,x/x,x,x,bP,2,yP,1,yP,2,x,x,x/4,bR,yP,2,yB,gP,3,gR/1,bP,10,gP,1/2,bN,8,gN,gP,1/1,bP,9,gP,1,gK/bK,bQ,bP,9,gP,1/bB,1,bN,7,gB,1,gP,gB/2,rN,8,gP,2/bR,bP,1,rP,5,yQ,2,gP,gR/x,x,x,2,rP,1,rP,rN,2,x,x,x/x,x,x,1,rP,1,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,1,rB,1,rK,2,rR,x,x,x ;D1 54 ;D2 2119 ;D3 66045 ;D4 3297284 ;D5 172064564
+
+# 34. Opening position (first perft test in fen.txt) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/1,bP,10,gP,gN/bR,1,bN,bP,8,gP,gR/x,x,x,rP,3,rP,3,x,x,x/x,x,x,1,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 33 ;D2 770 ;D3 15240 ;D4 267692 ;D5 9239481 ;D6 234058640
+
+# 35. Blue en passant on c4 (perft test) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','c4:d4','','')}-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/1,bP,10,gP,gN/bR,1,bN,bP,8,gP,gR/x,x,x,rP,3,rP,3,x,x,x/x,x,x,1,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 33 ;D2 769 ;D3 15220 ;D4 267337 ;D5 9269443 ;D6 234639209
+
+# 36. RBG start position [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rK,rQ,rB,rN,rR,x,x,x ;D1 20 ;D2 399 ;D3 7880 ;D4 155210 ;D5 3654840 ;D6 83707396
+
+# 37. BYG start position [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yQ,yK,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 395 ;D3 7880 ;D4 155210 ;D5 3525566 ;D6 80486351
+
+# 38. OLD start position [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bK,bP,10,gP,gQ/bQ,bP,10,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 399 ;D3 7960 ;D4 158402 ;D5 3730168 ;D6 87378518
+
+# 39. BY start position [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yQ,yK,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gQ/bK,bP,10,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 395 ;D3 7880 ;D4 155226 ;D5 3593432 ;D6 82042697
+
+# 40. RBG start position without queens, bishops and knights (castling) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,gK/bK,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,2,rK,3,rR,x,x,x ;D1 25 ;D2 624 ;D3 15575 ;D4 388127 ;D5 9413490 ;D6 227948088
+
+# 41. BYG start position without queens, bishops and knights (castling) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,3,yK,2,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,gK/bK,bP,10,gP,1/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 25 ;D2 624 ;D3 15575 ;D4 388127 ;D5 9413490 ;D6 227948088
+
+# 42. OLD start position without queens, knights and bishops (castling) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/bK,bP,10,gP,1/1,bP,10,gP,gK/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 25 ;D2 624 ;D3 15575 ;D4 388127 ;D5 9413490 ;D6 227948088
+
+# 43. Red queenside rook missing but castling rights still set [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/bK,bP,10,gP,1/1,bP,10,gP,gK/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,4,rK,2,rR,x,x,x ;D1 21 ;D2 524 ;D3 13079 ;D4 325827 ;D5 6652372 ;D6 161026838
+
+# 44. Castling when the king's path is attacked [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/bK,bP,10,gP,1/1,bP,bB,9,gP,gK/1,bP,9,gB,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 20 ;D2 694 ;D3 17230 ;D4 594228 ;D5 12371053 ;D6 424616956
+
+# 45. Castling out of check (1) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/bK,bP,10,gP,1/1,bP,10,gP,gK/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,4,bQ,3,x,x,x/x,x,x,rP,rP,rP,rP,1,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 4 ;D2 160 ;D3 3948 ;D4 98392 ;D5 2083650 ;D6 88996301
+
+# 46. Castling out of check (2) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/bK,bP,10,gP,1/1,bP,10,gP,gK/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,2,bB,7,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,2,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 4 ;D2 150 ;D3 3738 ;D4 93012 ;D5 2077021 ;D6 75677569
+
+# 47. Castling out of check (3) [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/bK,bP,10,gP,1/1,bP,10,gP,gK/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,1,bR,rR,x,x,x ;D1 1 ;D2 25 ;D3 624 ;D4 15575 ;D5 372552 ;D6 9035223 ;D7 218788278
+
+# 48. Castling when the king's path is attacked by a friendly piece [fen.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,2,yK,3,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,1/1,bP,10,gP,1/bK,bP,10,gP,1/1,bP,10,gP,gK/1,bP,10,gP,1/1,bP,10,gP,1/bR,bP,10,gP,gR/x,x,x,4,rP,3,x,x,x/x,x,x,rP,rP,rP,rP,yQ,rP,rP,rP,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 24 ;D2 599 ;D3 22291 ;D4 541928 ;D5 12570856 ;D6 293997293
+
+# 49. OLD setup, blue to move [moves_old_setup_blue.txt]
+B-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,gN/1,bP,10,gP,gB/bK,bP,10,gP,gQ/1,bP,10,gP,gK/1,bP,10,gP,gB/1,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 25 ;D2 499 ;D3 9955 ;D4 198202 ;D5 4774444 ;D6 112314083
+
+# 50. OLD setup with blue king and queen swapped back, blue to move [moves_old_setup_blue.txt]
+B-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,gN/1,bP,10,gP,gB/1,bP,10,gP,gQ/bK,bP,10,gP,gK/1,bP,10,gP,gB/1,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 25 ;D2 499 ;D3 9955 ;D4 198202 ;D5 4665440 ;D6 109142066
+
+# 51. Castling when the rook's path (not the king's) is attacked [moves_old_setup_blue.txt]
+B-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,1,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,1,yP,yP,yP,yP,x,x,x/x,x,x,3,yP,yB,3,x,x,x/bR,bP,10,gP,gR/1,bP,10,gP,gN/1,bP,10,gP,gB/bK,bP,10,gP,gQ/1,bP,10,gP,gK/2,bP,9,gP,gB/1,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 24 ;D2 953 ;D3 19060 ;D4 379447 ;D5 8400430 ;D6 345208308
+
+# 52. Rich position for testing movegen [prompt_current.md]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-{'enPassant':('','c5:d5','','l5:k5')}-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,3,bN,6,gP,gR/1,bP,4,rP,5,gP,gN/bB,bP,10,gP,gB/bQ,bP,5,rQ,4,gP,gK/bK,bP,10,gP,1/bB,bP,10,gP,1/bN,1,gQ,bP,5,rN,gP,2,gN/bR,bP,1,rP,rP,rB,3,gB,rP,1,gP,gR/x,x,x,2,rN,1,rP,3,x,x,x/x,x,x,1,rB,rP,2,rP,rP,1,x,x,x/x,x,x,rR,3,rK,2,rR,x,x,x ;D1 96 ;D2 2772 ;D3 49539 ;D4 2126185 ;D5 191529204
+
+# 53. Castling hash bug (Main Key Mismatch after a blue castling move) [buggy_position_1.txt]
+B-0,0,0,0-1,1,1,1-1,0,0,1-14,15,14,10-0-x,x,x,yR,yN,1,yK,yR,3,x,x,x/x,x,x,yP,1,yP,1,yP,yP,bB,yP,x,x,x/x,x,x,1,yP,1,yP,4,x,x,x/1,bP,8,gP,2,gR/2,bP,yQ,1,yN,6,gP,gN/bR,bP,bN,9,gP,gB/1,bP,9,gP,1,gK/bK,1,bP,7,gP,3/1,bP,9,gP,1,gB/13,gN/bR,bP,rB,7,rN,1,gP,gR/x,x,x,2,rP,1,rP,3,x,x,x/x,x,x,rP,2,rP,1,rP,rP,1,x,x,x/x,x,x,rR,3,rK,rB,1,rR,x,x,x ;D1 33 ;D2 1563 ;D3 46728 ;D4 1983405 ;D5 64860394
+
+# 54. Segfault during search, very many legal moves (after 79 moves) [crash.txt, engine_input.txt]
+G-0,0,0,0-0,0,0,1-0,0,0,0-0,0,0,0-1-x,x,x,yR,4,yK,2,x,x,x/x,x,x,2,yP,yP,yN,2,yP,x,x,x/x,x,x,bP,yP,yN,5,x,x,x/bR,9,bQ,1,gP,gR/bN,1,bP,8,gP,2/3,bP,6,gP,3/3,bP,8,gN,gK/3,bP,9,gR/bK,bP,7,yQ,rP,1,gP,1/bN,bP,10,gP,1/bR,6,rN,rP,1,rR,gN,gP,1/x,x,x,bP,rP,1,rP,rP,rK,2,x,x,x/x,x,x,3,rB,4,x,x,x/x,x,x,rR,7,x,x,x ;D1 31 ;D2 1117 ;D3 58918 ;D4 2822470 ;D5 83713606
+
+# 55. Illegal-move dispute vs TeamTerminator (green to move after 119 moves) [termy_illegal_move_11.txt]
+G-0,0,0,0-0,0,0,0-0,0,0,0-0,0,0,0-0-x,x,x,7,gB,x,x,x/x,x,x,7,gR,x,x,x/x,x,x,1,yK,1,yP,4,x,x,x/2,yP,4,gR,1,yB,4/1,bP,2,yP,4,bB,1,gP,2/bR,11,gP,1/4,bP,6,gP,1,gK/12,gP,1/11,gN,gP,1/bN,3,rN,6,gP,2/4,rP,4,gP,4/x,x,x,rP,1,rP,1,rP,3,x,x,x/x,x,x,1,bK,1,rP,rK,rP,2,x,x,x/x,x,x,8,x,x,x ;D1 56 ;D2 933 ;D3 37203 ;D4 777396 ;D5 42026557
+
+# 56. Game over state [fen_converter/fens.txt]
+G-0,0,0,0-0,0,0,1-0,0,0,0-0,0,0,0-2-x,x,x,yR,yN,3,yB,yN,yR,x,x,x/x,x,x,1,yP,yK,3,yP,yP,x,x,x/x,x,x,yP,4,yP,2,x,x,x/bR,bP,1,bN,3,yP,2,gP,2,gR/1,bP,10,gP,1/bB,2,bP,8,gP,1/2,bP,8,gP,yQ,gK/1,bK,bP,9,gR,1/1,bP,12/1,bP,11,rR/3,bN,10/x,x,x,1,rP,rN,rP,4,x,x,x/x,x,x,2,rP,1,rK,rP,rR,1,x,x,x/x,x,x,2,rB,5,x,x,x ;D1 0
+
+# 57. Piece odds: blue queen missing [fen_converter/piece_up_fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/1,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 415 ;D3 8280 ;D4 161430 ;D5 3728943 ;D6 83440130
+
+# 58. Piece odds: blue kingside rook missing [fen_converter/piece_up_fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/1,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 395 ;D3 7800 ;D4 152050 ;D5 3452310 ;D6 76556748
+
+# 59. Piece odds: blue kingside knight missing [fen_converter/piece_up_fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/1,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 375 ;D3 7400 ;D4 144250 ;D5 3272130 ;D6 70027361
+
+# 60. Piece odds: blue kingside bishop missing [fen_converter/piece_up_fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/1,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 415 ;D3 8200 ;D4 159850 ;D5 3632885 ;D6 81760895
+
+# 61. Piece odds: blue queenside bishop missing [fen_converter/piece_up_fens.txt]
+R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/1,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x ;D1 20 ;D2 415 ;D3 8200 ;D4 159850 ;D5 3634305 ;D6 81707479
