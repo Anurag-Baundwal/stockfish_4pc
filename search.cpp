@@ -895,6 +895,15 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                             bestValue = futilityValue;
                         continue;
                     }
+
+                    lmrDepth = std::max(lmrDepth, 0);
+
+                    // Prune moves with negative SEE
+                    // 4PC: Not while the next player is in check or our partner's
+                    // king is attacked (see the SEE pruning for captures above).
+                    if (!enemy1InCheck() && !partnerInCheck()
+                        && !pos.see_ge(move, -25 * lmrDepth * lmrDepth))
+                        continue;
                 }
             }
         }
