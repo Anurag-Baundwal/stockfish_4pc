@@ -810,14 +810,14 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                         continue;
                 }
 
-                // SEE based pruning for captures
-                // 4PC: Unlike Stockfish, checks are never pruned, and neither are
-                // captures while the next player is in check or our partner's king
-                // is attacked. A player in check must answer it first, so the
-                // recapture that SEE assumes often cannot happen, and a capture that
-                // loses material by SEE may be the move that saves our partner's king.
+                // SEE based pruning for captures and checks
+                // 4PC: Unlike Stockfish, nothing is pruned while the next player is
+                // in check or our partner's king is attacked. A player in check must
+                // answer it first, so the recapture that SEE assumes often cannot
+                // happen, and a capture that loses material by SEE may be the move
+                // that saves our partner's king.
                 // Avoid pruning sacrifices of our last piece for stalemate.
-                if (!givesCheck && !enemy1InCheck && !partnerInCheck
+                if (!enemy1InCheck && !partnerInCheck
                     && (alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece]))
                 {
                     int margin = std::max(166 * depth + captHist / 29, 0);
