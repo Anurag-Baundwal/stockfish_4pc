@@ -816,8 +816,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 // is attacked. A player in check must answer it first, so the
                 // recapture that SEE assumes often cannot happen, and a capture that
                 // loses material by SEE may be the move that saves our partner's king.
+                // Only prune at shallow depths, as in IronPhoenix: deeper searches
+                // can afford to look at sacrifices that SEE does not understand.
                 // Avoid pruning sacrifices of our last piece for stalemate.
-                if (!givesCheck && !enemy1InCheck && !partnerInCheck
+                if (depth <= 4 && !givesCheck && !enemy1InCheck && !partnerInCheck
                     && (alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece]))
                 {
                     int margin = std::max(166 * depth + captHist / 29, 0);
