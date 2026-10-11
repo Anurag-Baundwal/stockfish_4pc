@@ -53,6 +53,7 @@ class Engine {
     // modifiers
     void resize_threads();
     void set_tt_size(size_t mb);
+    void set_ponderhit(bool);
     void search_clear();
 
     // utility functions

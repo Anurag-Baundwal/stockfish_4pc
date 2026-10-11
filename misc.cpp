@@ -6,6 +6,7 @@
 #include "misc.h"
 #include <atomic>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <mutex>
 #include <sstream>
@@ -20,20 +21,32 @@ namespace Stockfish {
 #define STRINGIFY(x) STRINGIFY2(x)
 
 std::string engine_version_info() {
-#ifdef GIT_SHA
-    return "dev-" STRINGIFY(BUILD_DATE) "-" STRINGIFY(GIT_SHA);
-#elif defined(BUILD_DATE)
-    return "dev-" STRINGIFY(BUILD_DATE) "-nogit";
+    std::stringstream ss;
+    ss << "Stockfish 4PC dev-" << std::setfill('0');
+#ifdef GIT_DATE
+    ss << STRINGIFY(GIT_DATE);
 #else
-    return "dev-unknown-nogit";
+    constexpr std::string_view months("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec");
+    std::string month, day, year;
+    std::stringstream date(__DATE__);
+    date >> month >> day >> year;
+    ss << year << std::setw(2) << (1 + months.find(month) / 4) << std::setw(2) << day;
 #endif
+#ifdef GIT_DIFFINDEX
+    ss << "-m";
+#endif
+    ss << "-";
+#ifdef GIT_SHA
+    ss << STRINGIFY(GIT_SHA);
+#else
+    ss << "nogit";
+#endif
+    return ss.str();
 }
 
 std::string engine_info(bool to_uci) {
-    std::string info = "Stockfish 4PC " + engine_version_info();
-    if (to_uci)
-        info += "\nid author the Stockfish 4PC developers";
-    return info;
+    return engine_version_info() + (to_uci ? "\nid author " : " by ")
+         + "the Stockfish 4PC developers (see AUTHORS file)";
 }
 
 std::string compiler_info() {

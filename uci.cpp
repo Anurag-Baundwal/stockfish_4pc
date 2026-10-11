@@ -85,10 +85,13 @@ void UCIEngine::on_update_full(const Search::InfoFull& info) {
     ss << "info depth " << info.depth
        << " seldepth " << info.selDepth
        << " multipv " << info.multiPV
-       << " score " << format_score(mg_value(info.score))
-       << " nodes " << info.nodes
+       << " score " << format_score(mg_value(info.score));
+    if (!info.bound.empty())
+        ss << " " << info.bound;
+    ss << " nodes " << info.nodes
        << " nps " << info.nps
        << " hashfull " << info.hashfull
+       << " tbhits 0"
        << " time " << info.timeMs
        << " pv " << info.pv;
     
@@ -517,7 +520,7 @@ void UCIEngine::benchmark(std::istream& args) {
     std::string availableProcessors = (hw == 0) ? "unknown" : (hw == 1 ? "0" : "0-" + std::to_string(hw - 1));
 
     std::cerr << "\n==========================="
-              << "\nVersion                    : Stockfish 4PC " << engine_version_info()
+              << "\nVersion                    : " << engine_version_info()
               << compiler_info()
               << "User invocation            : " << BenchmarkCommand << " " << setup.originalInvocation
               << "\nFilled invocation          : " << BenchmarkCommand << " " << setup.filledInvocation
@@ -556,6 +559,8 @@ void UCIEngine::loop() {
             if (token == "quit")
                 break; 
         }
+        else if (token == "ponderhit")
+            engine.set_ponderhit(false);
         else if (token == "uci")
         { 
             sync_cout << "id name " << engine_info(true) << "\n"

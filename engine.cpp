@@ -129,6 +129,8 @@ void Engine::set_tt_size(size_t mb) {
     tt.resize(mb, threads); // Parallel Memory Clearing
 }
 
+void Engine::set_ponderhit(bool b) { threads.main_manager()->ponder = b; }
+
 void Engine::search_clear() {
     wait_for_search_finished();
     tt.clear(threads);
