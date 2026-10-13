@@ -101,20 +101,29 @@ inline FeatureIndex fast_feature_index(Piece piece, Square square, Color viewpoi
                         + Tables.compactSquare[square][viewpoint]);
 }
 
+// feature_index() is a piece offset plus a compact square, so checking every
+// square for two pieces and every piece on one square covers both tables.
+// Checking all combinations exceeds clang's default constexpr step limit.
 constexpr bool feature_tables_are_valid() {
+    auto matches = [](Piece piece, Square square, Color viewpoint) {
+        const FeatureIndex expected = feature_index(piece, square, viewpoint);
+        return expected == InvalidFeature
+            || FeatureIndex(Tables.pieceOffset[piece][viewpoint]
+                            + Tables.compactSquare[square][viewpoint])
+                 == expected;
+    };
+
     for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+    {
+        for (int square = 0; square < SQUARE_NB; ++square)
+            if (!matches(R_PAWN, Square(square), Color(viewpoint))
+                || !matches(Y_KING, Square(square), Color(viewpoint)))
+                return false;
+
         for (int piece = 0; piece < PIECE_NB; ++piece)
-            for (int square = 0; square < SQUARE_NB; ++square)
-            {
-                const FeatureIndex expected =
-                  feature_index(Piece(piece), Square(square), Color(viewpoint));
-                if (expected == InvalidFeature)
-                    continue;
-                if (FeatureIndex(Tables.pieceOffset[piece][viewpoint]
-                                 + Tables.compactSquare[square][viewpoint])
-                    != expected)
-                    return false;
-            }
+            if (!matches(Piece(piece), SQ_D1, Color(viewpoint)))
+                return false;
+    }
 
     return true;
 }
