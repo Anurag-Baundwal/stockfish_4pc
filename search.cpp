@@ -858,6 +858,12 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                                 + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
 
+                    // Continuation history based pruning. ss-2 is the teammate's move in
+                    // 4PC, so pair the previous ply with the mover's own previous move (ss-4).
+                    if ((*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                      + (*contHist[3])[dense_piece(movedPiece)][move.to_sq()] < -4083 * depth)
+                        continue;
+
                     history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
 
                     lmrDepth += history / 2995;
