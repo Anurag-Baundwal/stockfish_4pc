@@ -822,6 +822,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                 if (!ss->followPV || !PvNode) {
 
+                    // Countermoves based pruning (Stockfish 11)
+                    // ss-2 is the teammate's move in 4PC, so use the mover's own previous move (ss-4).
+                    if (lmrDepth < 4 + ((ss - 1)->statScore > 0 || (ss - 1)->moveCount == 1)
+                        && (*contHist[0])[dense_piece(movedPiece)][move.to_sq()] < 0
+                        && (*contHist[3])[dense_piece(movedPiece)][move.to_sq()] < 0)
+                        continue;
+
                     int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                                 + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
 
