@@ -10,6 +10,10 @@
 #include <fstream>
 #include <utility>
 
+#if defined(__AVX2__)
+    #include <immintrin.h>
+#endif
+
 #define INCBIN_SILENCE_BITCODE_WARNING
 #include "../incbin/incbin.h"
 #include "../evaluate.h"
@@ -176,9 +180,159 @@ bool valid_utf8(const std::uint8_t* data, std::size_t size) noexcept {
     return true;
 }
 
-std::uint8_t clipped_activation(std::int32_t value) noexcept {
+[[maybe_unused]] std::uint8_t clipped_activation(std::int32_t value) noexcept {
     return std::uint8_t(std::clamp(value >> WeightScaleBits, 0, 127));
 }
+
+// Dense weight layouts. The scalar build keeps the file's row-major order,
+// with the second layer padded to 32 inputs. The AVX2 build broadcasts four
+// input bytes at a time against all outputs, as Stockfish does, so it stores
+// each layer as [input / 4][output][input % 4]. Its inputs are also stored in
+// the byte order the SIMD pack instructions of the previous step leave them
+// in, which avoids shuffles at run time.
+
+// Byte position of transformed feature `input` in the forward pass.
+constexpr std::size_t transformed_position(std::size_t input) {
+#if defined(__AVX2__)
+    // _mm256_packus_epi16 swaps the middle two 8-byte blocks of each view.
+    constexpr std::size_t BlockOrder[4] = {0, 2, 1, 3};
+    const std::size_t     view          = input / PooledDimensions;
+    const std::size_t     i             = input % PooledDimensions;
+    return view * PooledDimensions + BlockOrder[i / 8] * 8 + i % 8;
+#else
+    return input;
+#endif
+}
+
+// Byte position of the squared or clipped activation of first-layer output
+// `neuron` among the second layer's inputs.
+constexpr std::size_t l2_input_position(bool clipped, std::size_t neuron) {
+#if defined(__AVX2__)
+    // _mm256_packs_epi32 and _mm256_packs_epi16 interleave the 128-bit lanes.
+    const std::size_t lane = (neuron / 4) % 2;
+    const std::size_t slot = neuron % 4 + (neuron >= 8 ? 4 : 0);
+    return lane * 16 + (clipped ? 8 : 0) + slot;
+#else
+    return (clipped ? 16 : 0) + neuron;
+#endif
+}
+
+// Byte position of the clipped activation of second-layer output `neuron`.
+constexpr std::size_t l2_output_position(std::size_t neuron) {
+#if defined(__AVX2__)
+    const std::size_t group = neuron / 4;
+    return ((group % 2) * 4 + group / 2) * 4 + neuron % 4;
+#else
+    return neuron;
+#endif
+}
+
+// Index of the weight from input byte position `input` to `output`.
+template<std::size_t Inputs, std::size_t Outputs>
+constexpr std::size_t weight_index(std::size_t output, std::size_t input) {
+#if defined(__AVX2__)
+    return (input / 4) * Outputs * 4 + output * 4 + input % 4;
+#else
+    return output * Inputs + input;
+#endif
+}
+
+constexpr bool layouts_are_valid() {
+    bool seen[TransformedDimensions] = {};
+    for (std::size_t i = 0; i < TransformedDimensions; ++i)
+    {
+        const std::size_t p = transformed_position(i);
+        if (p >= TransformedDimensions || seen[p])
+            return false;
+        seen[p] = true;
+    }
+
+    bool seenL2[L2PaddedInputDimensions] = {};
+    for (bool clipped : {false, true})
+        for (std::size_t i = 0; i < L1Dimensions; ++i)
+        {
+            const std::size_t p = l2_input_position(clipped, i);
+            if (p >= L2PaddedInputDimensions || seenL2[p])
+                return false;
+            seenL2[p] = true;
+        }
+
+    bool seenOut[L2Dimensions] = {};
+    for (std::size_t i = 0; i < L2Dimensions; ++i)
+    {
+        const std::size_t p = l2_output_position(i);
+        if (p >= L2Dimensions || seenOut[p])
+            return false;
+        seenOut[p] = true;
+    }
+
+    return true;
+}
+
+static_assert(layouts_are_valid());
+static_assert(L1TrunkDimensions == 15 && L1Dimensions == 16 && L2Dimensions == 32);
+static_assert(2 * L1Dimensions == L2PaddedInputDimensions);
+
+#if defined(__AVX2__)
+
+void m256_add_dpbusd_epi32(__m256i& acc, __m256i a, __m256i b) {
+    #if defined(__AVXVNNI__)
+    acc = _mm256_dpbusd_avx_epi32(acc, a, b);
+    #elif defined(__AVX512VNNI__) && defined(__AVX512VL__)
+    acc = _mm256_dpbusd_epi32(acc, a, b);
+    #else
+    // Exact: activations are at most 127, so the pair sums cannot saturate.
+    const __m256i product = _mm256_maddubs_epi16(a, b);
+    acc = _mm256_add_epi32(acc, _mm256_madd_epi16(product, _mm256_set1_epi16(1)));
+    #endif
+}
+
+int m256_hadd(__m256i sum) {
+    __m128i sum128 = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+    sum128         = _mm_add_epi32(sum128, _mm_shuffle_epi32(sum128, _MM_SHUFFLE(1, 0, 3, 2)));
+    sum128         = _mm_add_epi32(sum128, _mm_shuffle_epi32(sum128, _MM_SHUFFLE(2, 3, 0, 1)));
+    return _mm_cvtsi128_si32(sum128);
+}
+
+// output = biases + weights * input, with the weights stored by weight_index().
+// Splits independent partial sums shorten the dpbusd dependency chains.
+template<std::size_t Inputs, std::size_t Outputs, std::size_t Splits>
+void affine_transform(const std::uint8_t* input,
+                      const std::int8_t*  weights,
+                      const std::int32_t* biases,
+                      __m256i*            output) {
+    constexpr std::size_t NumRegs   = Outputs / 8;
+    constexpr std::size_t NumChunks = Inputs / 4;
+    static_assert(Outputs % 8 == 0 && Inputs % 4 == 0 && NumChunks % Splits == 0);
+
+    __m256i acc[Splits][NumRegs];
+    for (std::size_t k = 0; k < NumRegs; ++k)
+    {
+        acc[0][k] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(biases) + k);
+        for (std::size_t s = 1; s < Splits; ++s)
+            acc[s][k] = _mm256_setzero_si256();
+    }
+
+    for (std::size_t chunk = 0; chunk < NumChunks; chunk += Splits)
+        for (std::size_t s = 0; s < Splits; ++s)
+        {
+            std::int32_t fourInputs;
+            std::memcpy(&fourInputs, input + (chunk + s) * 4, sizeof(fourInputs));
+            const __m256i in     = _mm256_set1_epi32(fourInputs);
+            const auto*   column = reinterpret_cast<const __m256i*>(weights + (chunk + s) * Outputs * 4);
+            for (std::size_t k = 0; k < NumRegs; ++k)
+                m256_add_dpbusd_epi32(acc[s][k], in, _mm256_loadu_si256(column + k));
+        }
+
+    for (std::size_t k = 0; k < NumRegs; ++k)
+    {
+        for (std::size_t s = 1; s < Splits; ++s)
+            acc[0][k] = _mm256_add_epi32(acc[0][k], acc[s][k]);
+        output[k] = acc[0][k];
+    }
+}
+
+#endif
 
 }  // namespace
 
@@ -338,15 +492,27 @@ bool Network::load_bytes(const std::uint8_t* bytes,
     {
         for (std::int32_t& value : stack.l1Biases)
             if (!tensors.read_i32(value)) return reject("truncated first-layer biases");
-        for (std::int8_t& value : stack.l1Weights)
-            if (!tensors.read_i8(value)) return reject("truncated first-layer weights");
+        for (std::size_t output = 0; output < L1Dimensions; ++output)
+            for (std::size_t input = 0; input < TransformedDimensions; ++input)
+                if (!tensors.read_i8(stack.l1Weights[weight_index<TransformedDimensions, L1Dimensions>(
+                      output, transformed_position(input))]))
+                    return reject("truncated first-layer weights");
         for (std::int32_t& value : stack.l2Biases)
             if (!tensors.read_i32(value)) return reject("truncated second-layer biases");
-        for (std::int8_t& value : stack.l2Weights)
-            if (!tensors.read_i8(value)) return reject("truncated second-layer weights");
+        stack.l2Weights.fill(0);
+        for (std::size_t output = 0; output < L2Dimensions; ++output)
+            for (std::size_t input = 0; input < L2InputDimensions; ++input)
+            {
+                const bool        clipped = input >= L1TrunkDimensions;
+                const std::size_t neuron  = clipped ? input - L1TrunkDimensions : input;
+                if (!tensors.read_i8(stack.l2Weights[weight_index<L2PaddedInputDimensions, L2Dimensions>(
+                      output, l2_input_position(clipped, neuron))]))
+                    return reject("truncated second-layer weights");
+            }
         if (!tensors.read_i32(stack.outputBias)) return reject("truncated output bias");
-        for (std::int8_t& value : stack.outputWeights)
-            if (!tensors.read_i8(value)) return reject("truncated output weights");
+        for (std::size_t input = 0; input < L2Dimensions; ++input)
+            if (!tensors.read_i8(stack.outputWeights[l2_output_position(input)]))
+                return reject("truncated output weights");
     }
 
     if (tensors.remaining() != 0)
@@ -375,9 +541,65 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
     if (!loaded_ || !accumulator.valid_for(*this) || sideToMove < RED || sideToMove >= COLOR_NB)
         return VALUE_NONE;
 
-    std::array<std::uint8_t, TransformedDimensions> transformed{};
-    const auto                                     order = Features::view_order(sideToMove);
+    const auto        order  = Features::view_order(sideToMove);
+    const std::size_t bucket = std::min<std::size_t>(
+      (std::max(pos.count<ALL_PIECES>(), 1) - 1) / MaterialBucketDivisor,
+      PsqtBucketCount - 1);
+    const LayerStack& stack = layerStacks_[bucket];
 
+    alignas(CacheLineSize) std::array<std::uint8_t, TransformedDimensions> transformed;
+    alignas(CacheLineSize) std::array<std::uint8_t, L2PaddedInputDimensions> l2Input;
+    std::int32_t trunkBypass;
+    std::int32_t output;
+
+#if defined(__AVX2__)
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i one  = _mm256_set1_epi16(FeatureTransformerScale);
+
+    for (std::size_t view = 0; view < ViewDimensions; ++view)
+    {
+        const auto* lane =
+          reinterpret_cast<const __m256i*>(accumulator.accumulation_[order[view]].data());
+
+        __m256i products[2];
+        for (std::size_t k = 0; k < 2; ++k)
+        {
+            const __m256i first  = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + k), zero), one);
+            const __m256i second = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + 2 + k), zero), one);
+            products[k] = _mm256_srli_epi16(_mm256_mullo_epi16(first, second), 7);  // / 128
+        }
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(transformed.data() + view * PooledDimensions),
+                            _mm256_packus_epi16(products[0], products[1]));
+    }
+
+    __m256i l1[L1Dimensions / 8];
+    affine_transform<TransformedDimensions, L1Dimensions, 4>(
+      transformed.data(), stack.l1Weights.data(), stack.l1Biases.data(), l1);
+    trunkBypass = _mm256_extract_epi32(l1[1], 7);
+
+    // Saturating to 16 bits keeps both activations exact, because each one
+    // reaches its cap of 127 well inside the 16-bit range. _mm256_mulhi_epi16
+    // supplies 16 bits of the square's shift.
+    const __m256i words   = _mm256_packs_epi32(l1[0], l1[1]);
+    const __m256i squared = _mm256_srli_epi16(_mm256_mulhi_epi16(words, words),
+                                              2 * WeightScaleBits + 7 - 16);
+    const __m256i clipped = _mm256_srai_epi16(words, WeightScaleBits);
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(l2Input.data()),
+                        _mm256_max_epi8(_mm256_packs_epi16(squared, clipped), zero));
+
+    __m256i l2[L2Dimensions / 8];
+    affine_transform<L2PaddedInputDimensions, L2Dimensions, 2>(
+      l2Input.data(), stack.l2Weights.data(), stack.l2Biases.data(), l2);
+
+    const __m256i l2Low  = _mm256_srai_epi16(_mm256_packs_epi32(l2[0], l2[1]), WeightScaleBits);
+    const __m256i l2High = _mm256_srai_epi16(_mm256_packs_epi32(l2[2], l2[3]), WeightScaleBits);
+    const __m256i l2Activation = _mm256_max_epi8(_mm256_packs_epi16(l2Low, l2High), zero);
+
+    __m256i outputSum = zero;
+    m256_add_dpbusd_epi32(outputSum, l2Activation,
+                          _mm256_loadu_si256(reinterpret_cast<const __m256i*>(stack.outputWeights.data())));
+    output = stack.outputBias + m256_hadd(outputSum);
+#else
     for (std::size_t view = 0; view < ViewDimensions; ++view)
     {
         const Accumulator::Lane& lane = accumulator.accumulation_[order[view]];
@@ -389,53 +611,50 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
               std::clamp<std::int32_t>(lane[i], 0, FeatureTransformerScale);
             const std::int32_t second = std::clamp<std::int32_t>(
               lane[i + PooledDimensions], 0, FeatureTransformerScale);
-            transformed[outputOffset + i] =
+            transformed[transformed_position(outputOffset + i)] =
               std::uint8_t((first * second) / 128);
         }
     }
 
-    const std::size_t bucket = std::min<std::size_t>(
-      (std::max(pos.count<ALL_PIECES>(), 1) - 1) / MaterialBucketDivisor,
-      PsqtBucketCount - 1);
-    const LayerStack& stack = layerStacks_[bucket];
-
     std::array<std::int32_t, L1Dimensions> l1{};
-    for (std::size_t output = 0; output < L1Dimensions; ++output)
+    for (std::size_t out = 0; out < L1Dimensions; ++out)
     {
-        std::int32_t sum = stack.l1Biases[output];
-        const std::size_t weightOffset = output * TransformedDimensions;
+        std::int32_t sum = stack.l1Biases[out];
         for (std::size_t input = 0; input < TransformedDimensions; ++input)
-            sum += std::int32_t(stack.l1Weights[weightOffset + input]) * transformed[input];
-        l1[output] = sum;
+            sum += std::int32_t(stack.l1Weights[weight_index<TransformedDimensions, L1Dimensions>(out, input)])
+                 * transformed[input];
+        l1[out] = sum;
     }
+    trunkBypass = l1[L1TrunkDimensions];
 
-    std::array<std::uint8_t, L2InputDimensions> l2Input{};
+    l2Input.fill(0);
     for (std::size_t i = 0; i < L1TrunkDimensions; ++i)
     {
         const std::int64_t square = std::int64_t(l1[i]) * l1[i];
-        l2Input[i] =
+        l2Input[l2_input_position(false, i)] =
           // Really should be /127 but we need to make it fast so we right-shift
           // by an extra 7 bits instead. Needs to be accounted for in the trainer.
           std::uint8_t(std::min<std::int64_t>(127, square >> (2 * WeightScaleBits + 7)));
-        l2Input[L1TrunkDimensions + i] = clipped_activation(l1[i]);
+        l2Input[l2_input_position(true, i)] = clipped_activation(l1[i]);
     }
 
     std::array<std::uint8_t, L2Dimensions> l2Activation{};
-    for (std::size_t output = 0; output < L2Dimensions; ++output)
+    for (std::size_t out = 0; out < L2Dimensions; ++out)
     {
-        std::int32_t sum = stack.l2Biases[output];
-        const std::size_t weightOffset = output * L2InputDimensions;
-        for (std::size_t input = 0; input < L2InputDimensions; ++input)
-            sum += std::int32_t(stack.l2Weights[weightOffset + input]) * l2Input[input];
-        l2Activation[output] = clipped_activation(sum);
+        std::int32_t sum = stack.l2Biases[out];
+        for (std::size_t input = 0; input < L2PaddedInputDimensions; ++input)
+            sum += std::int32_t(stack.l2Weights[weight_index<L2PaddedInputDimensions, L2Dimensions>(out, input)])
+                 * l2Input[input];
+        l2Activation[l2_output_position(out)] = clipped_activation(sum);
     }
 
-    std::int32_t output = stack.outputBias;
+    output = stack.outputBias;
     for (std::size_t input = 0; input < L2Dimensions; ++input)
         output += std::int32_t(stack.outputWeights[input]) * l2Activation[input];
+#endif
 
     const std::int64_t bypass =
-      std::int64_t(l1[L1TrunkDimensions]) * (NnueToValueScale * OutputScale)
+      std::int64_t(trunkBypass) * (NnueToValueScale * OutputScale)
       / (ActivationScale * DenseWeightScale);
     const auto& psqt = accumulator.psqtAccumulation_;
     const std::int64_t psqtRaw = psqt[order[0]][bucket] + psqt[order[1]][bucket]
