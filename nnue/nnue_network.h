@@ -7,7 +7,9 @@
 #define NNUE_NETWORK_H_INCLUDED
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,34 @@ class Position;
 namespace Eval::NNUE {
 
 class Accumulator;
+
+// The second layer's 2 x 15 inputs are padded to 32 bytes, one AVX2 register.
+// The padding bytes have zero weights.
+constexpr std::uint32_t L2PaddedInputDimensions = 32;
+
+template<typename T>
+struct CacheAlignedAllocator {
+    using value_type = T;
+
+    CacheAlignedAllocator() = default;
+    template<typename U>
+    CacheAlignedAllocator(const CacheAlignedAllocator<U>&) noexcept {}
+
+    T* allocate(std::size_t n) {
+        return static_cast<T*>(::operator new(n * sizeof(T), std::align_val_t(CacheLineSize)));
+    }
+    void deallocate(T* p, std::size_t) noexcept {
+        ::operator delete(p, std::align_val_t(CacheLineSize));
+    }
+
+    template<typename U>
+    bool operator==(const CacheAlignedAllocator<U>&) const noexcept { return true; }
+    template<typename U>
+    bool operator!=(const CacheAlignedAllocator<U>&) const noexcept { return false; }
+};
+
+template<typename T>
+using CacheAlignedVector = std::vector<T, CacheAlignedAllocator<T>>;
 
 struct NetworkMetadata {
     std::string   sourceFile;
@@ -61,18 +91,22 @@ class Network {
                     const std::string&  source,
                     std::string&        error);
 
+    // The dense weights are stored in the order the forward pass reads them,
+    // which differs between the SIMD and scalar builds (see nnue_network.cpp).
     struct LayerStack {
-        std::array<std::int32_t, L1Dimensions> l1Biases{};
-        std::array<std::int8_t, L1Dimensions * TransformedDimensions> l1Weights{};
-        std::array<std::int32_t, L2Dimensions> l2Biases{};
-        std::array<std::int8_t, L2Dimensions * L2InputDimensions> l2Weights{};
+        alignas(CacheLineSize) std::array<std::int32_t, L1Dimensions> l1Biases{};
+        alignas(CacheLineSize)
+          std::array<std::int8_t, L1Dimensions * TransformedDimensions> l1Weights{};
+        alignas(CacheLineSize) std::array<std::int32_t, L2Dimensions> l2Biases{};
+        alignas(CacheLineSize)
+          std::array<std::int8_t, L2Dimensions * L2PaddedInputDimensions> l2Weights{};
+        alignas(CacheLineSize) std::array<std::int8_t, L2Dimensions> outputWeights{};
         std::int32_t outputBias = 0;
-        std::array<std::int8_t, L2Dimensions> outputWeights{};
     };
 
     std::array<std::int16_t, AccumulatorDimensions> featureBiases_{};
-    std::vector<std::int16_t>                       featureWeights_;
-    std::vector<std::int32_t>                       psqtWeights_;
+    CacheAlignedVector<std::int16_t>                featureWeights_;
+    CacheAlignedVector<std::int32_t>                psqtWeights_;
     std::array<LayerStack, LayerStackCount>         layerStacks_{};
 
     NetworkMetadata metadata_{};
