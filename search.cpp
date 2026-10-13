@@ -858,6 +858,15 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
                                 + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
 
+                    // History move pruning: prune quiet moves with strongly negative
+                    // history at shallow non-PV nodes. Uses the mover's own previous
+                    // move (ss-4) rather than the teammate's (ss-2).
+                    if (!PvNode && depth <= 4 && moveCount > 1 && move != ttData.move
+                        && 71 * mainHistory[us][move.raw() & 0xFFFF] / 32
+                         + (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
+                         + 3 * (*contHist[3])[dense_piece(movedPiece)][move.to_sq()] / 4 < -2750 * depth)
+                        continue;
+
                     history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
 
                     lmrDepth += history / 2995;
