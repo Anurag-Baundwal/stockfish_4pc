@@ -42,7 +42,7 @@ class MovePicker {
     Move select(Pred filter);
 
     template<GenType T>
-    ExtMove* score(const MoveList<T>& ml);
+    void score();
 
     ExtMove* begin() { return cur; }
     ExtMove* end() { return endCur; }
