@@ -79,16 +79,16 @@ MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
 // Assigns a numerical value to each move in a list, used for sorting.
 // Captures are ordered by Most Valuable Victim (MVV), preferring captures
 // with a good history. Quiet moves are ordered using the history tables.
+// The moves are generated straight into the moves array, as a separate list
+// of 4PC's many moves would make next_move()'s stack frame large.
 template<GenType Type>
-ExtMove* MovePicker::score(const MoveList<Type>& ml) {
+void MovePicker::score() {
 
     Color us = pos.side_to_move();
 
-    ExtMove* it = cur;
-    for (auto move : ml)
+    for (ExtMove* it = cur; it != endCur; ++it)
     {
-        ExtMove& m = *it++;
-        m          = move;
+        ExtMove& m = *it;
 
         const Square    to            = m.to_sq();
         const Piece     pc            = pos.moved_piece(m);
@@ -142,7 +142,6 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
             }
         }
     }
-    return it;
 }
 
 // Returns the next move satisfying a predicate function.
@@ -175,10 +174,9 @@ top:
 
     case CAPTURE_INIT :
     case QCAPTURE_INIT : {
-        MoveList<CAPTURES> ml(pos);
-
         cur = endBadCaptures = moves;
-        endCur = endCaptures = score<CAPTURES>(ml);
+        endCur = endCaptures = generate<CAPTURES>(pos, cur);
+        score<CAPTURES>();
 
         partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
         ++stage;
@@ -203,9 +201,8 @@ top:
     case QUIET_INIT :
         if (!skipQuiets)
         {
-            MoveList<QUIETS> ml(pos);
-
-            endCur = endGenerated = score<QUIETS>(ml);
+            endCur = endGenerated = generate<QUIETS>(pos, cur);
+            score<QUIETS>();
 
             partial_insertion_sort(cur, endCur, -3560 * depth);
         }
@@ -242,10 +239,9 @@ top:
         return Move::none();
 
     case EVASION_INIT : {
-        MoveList<EVASIONS> ml(pos);
-
         cur    = moves;
-        endCur = endGenerated = score<EVASIONS>(ml);
+        endCur = endGenerated = generate<EVASIONS>(pos, cur);
+        score<EVASIONS>();
 
         partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
         ++stage;
