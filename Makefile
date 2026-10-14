@@ -67,6 +67,9 @@ endif
 
 ifeq ($(UNAME_S),Darwin)
     # macOS
+    # Use the SDK selected by Xcode; the compiler's implicit SDK may differ.
+    SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path 2>/dev/null)
+    export SDKROOT
     LDFLAGS += -pthread
     EXE ?= stockfish_4pc
 else ifeq ($(UNAME_S),Linux)
