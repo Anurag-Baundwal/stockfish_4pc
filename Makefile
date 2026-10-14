@@ -20,7 +20,14 @@ endif
 
 # 2. Select Architecture flags
 ifeq ($(ARCH),aarch64)
-    ARCH_FLAGS = -march=armv8-a
+    # Android (Termux) and ARM64 Linux. Use the dot product instructions when
+    # this CPU has them, as -march=native does on x86: OpenBench builds the
+    # engine on the machine that runs it.
+    ifneq ($(shell grep -m1 -o asimddp /proc/cpuinfo 2>/dev/null),)
+        ARCH_FLAGS = -march=armv8.2-a+dotprod
+    else
+        ARCH_FLAGS = -march=armv8-a
+    endif
 else ifeq ($(ARCH),arm64)
     # Apple Silicon (M1/M2/M3/M4) or ARM64 Linux
     ifeq ($(UNAME_S),Darwin)
