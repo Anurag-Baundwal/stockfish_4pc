@@ -1564,6 +1564,32 @@ std::string Position::fen() const {
 //  Search/Eval Helpers
 // ----------------------------------------------------------------------------
 
+// The key after a move, as Stockfish's prefetch_key(), so that the search can
+// start loading the move's TT entry before making it. Castling, en passant
+// captures, promotions and lost castling rights aren't modelled: for these
+// rare moves the prefetch lands on an unused line.
+Key Position::prefetch_key(Move m) const {
+    const Square from     = m.from_sq();
+    const Square to       = m.to_sq();
+    const Piece  pc       = piece_on(from);
+    const Piece  captured = piece_on(to);
+    const Color  us       = sideToMove;
+
+    Key k = st->key ^ Zobrist::side[us] ^ Zobrist::side[(us + 1) % COLOR_NB]
+          ^ Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
+
+    if (captured != NO_PIECE)
+        k ^= Zobrist::psq[captured][to];
+
+    if (st->epSquares[us] != SQ_NONE)
+        k ^= Zobrist::enpassant[st->epSquares[us]];
+
+    if (type_of(pc) == PAWN && to == from + 2 * pawn_push(us))
+        k ^= Zobrist::enpassant[from + pawn_push(us)];
+
+    return k;
+}
+
 bool Position::capture(Move m) const {
     return (!empty(m.to_sq()) && m.type_of() != CASTLING) || m.type_of() == EN_PASSANT;
 }

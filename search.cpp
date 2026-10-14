@@ -456,14 +456,30 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, Stac
 
 void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss) {
     (void)givesCheck; // Prevent unused parameter warning until fully integrated
-    
+
+    // Start loading what the child node reads first, as Stockfish does: its
+    // TT entry and continuation correction histories before the move, and
+    // its correction histories once the move has set their keys.
+    prefetch(tt.first_entry(pos.prefetch_key(move)));
+
     bool capture = pos.capture_stage(move);
     Piece pc = pos.piece_on(move.from_sq()); // Grab piece before making move
+
+    if (ss != nullptr) {
+        prefetch(&(*(ss - 1)->continuationCorrectionHistory)[dense_piece(pc)][move.to_sq()]);
+        prefetch(&(*(ss - 3)->continuationCorrectionHistory)[dense_piece(pc)][move.to_sq()]);
+    }
 
     // Preferable over fetch_add to avoid locking instructions
     nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     
     pos.do_move(move, st, &tt);
+
+    const Color them = pos.side_to_move();
+    prefetch(&sharedHistory.pawn_correction_entry(pos)[them]);
+    prefetch(&sharedHistory.minor_piece_correction_entry(pos)[them]);
+    for (int c = 0; c < COLOR_NB; ++c)
+        prefetch(&sharedHistory.nonpawn_correction_entry(Color(c), pos)[them]);
 
     const bool pushed = nnueAccumulator.push(st);
     assert(pushed);
