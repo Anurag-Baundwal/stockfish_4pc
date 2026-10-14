@@ -107,7 +107,7 @@ class TranspositionTable {
     static bool enable_transposition_table;
 
    private:
-    mutable std::vector<Cluster> table;
+    Cluster*                     table = nullptr;
     size_t                       clusterCount = 0;
 
     uint8_t generation8 = 0;  // Size must be not bigger than TTEntry::genBound8

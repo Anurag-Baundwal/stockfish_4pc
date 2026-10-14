@@ -78,7 +78,7 @@ Thread::Thread(Search::SharedState&                    sharedState,
     // immediately after run_custom_job, we guarantee that this scope remains
     // active and 'sm' is not destroyed until the worker thread has safely moved it.
     run_custom_job([this, &sharedState, &sm, n]() {
-        this->worker = std::make_unique<Search::Worker>(sharedState, std::move(sm), n);
+        this->worker = make_unique_large_page<Search::Worker>(sharedState, std::move(sm), n);
     });
 
     wait_for_search_finished();

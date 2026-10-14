@@ -225,13 +225,9 @@ struct PextEntry {
     uint8_t shift[3]; // Precalculated shift offsets
 };
 
-extern PextEntry kRookHorizPext[SQUARE_NB];
-extern PextEntry kRookVertPext[SQUARE_NB];
 extern PextEntry kBishopDiagPext[SQUARE_NB];
 extern PextEntry kBishopAntiDiagPext[SQUARE_NB];
 
-extern const Bitboard* g_RookHorizAttacksRaw;
-extern const Bitboard* g_RookVertAttacksRaw;
 extern const Bitboard* g_BishopDiagAttacksRaw;
 extern const Bitboard* g_BishopAntiDiagAttacksRaw;
 
@@ -285,16 +281,85 @@ inline Bitboard get_ray_attack(int sq, RayDirection dir, const Bitboard& blocker
 //  Attacks
 // ------------------------------
 
-inline Bitboard get_rook_attacks(Square sq, const Bitboard& blockers) {
-    if constexpr (HasPext) {
-        const PextEntry& h = kRookHorizPext[sq];
-        const PextEntry& v = kRookVertPext[sq];
-        return g_RookHorizAttacksRaw[h.offset + pext_256(blockers, h)] |
-               g_RookVertAttacksRaw[v.offset + pext_256(blockers, v)];
-    } else {
-        return get_ray_attack(sq, D_E, blockers) | get_ray_attack(sq, D_W, blockers) |
-               get_ray_attack(sq, D_N, blockers) | get_ray_attack(sq, D_S, blockers);
+// Rook attacks are computed instead of looked up, because lookup tables
+// for rooks on this board take 16 MiB and mostly miss the caches. A rank
+// lies within one 64-bit limb, and a file is gathered into one word with
+// a bit per rank, so both lines are handled by line_attacks().
+
+// The squares that a slider attacks on one line, given the line's
+// occupancy and the masks of the line's squares below and above the
+// slider. These are all in the same word, ordered along the line. This is
+// the obstruction difference: everything from the highest blocker below
+// (or bit 0) up to the lowest blocker above (or the top).
+inline uint64_t line_attacks(uint64_t occupied, uint64_t lower, uint64_t upper) {
+    const uint64_t below = occupied & lower;
+    const uint64_t above = occupied & upper;
+#if defined(__GNUC__) || defined(__clang__)
+    const int highestBelow = 63 ^ __builtin_clzll(below | 1);
+#else
+    unsigned long highestBelow;
+    _BitScanReverse64(&highestBelow, below | 1);
+#endif
+    return (lower | upper) & (2 * (above & (0 - above)) - (1ULL << highestBelow));
+}
+
+struct RookLineMasks {
+    uint64_t rankLower, rankUpper;  // the rank's squares, as bits of the rook's limb
+    uint64_t fileLower, fileUpper;  // the file's squares, as one bit per rank
+};
+
+extern RookLineMasks RookMasks[SQUARE_NB];
+
+constexpr uint64_t LimbFileMask = 0x0001000100010001ULL;  // file 0 of a limb's four ranks
+
+// The occupancy of file f, one bit per rank.
+inline uint64_t file_to_ranks(const Bitboard& b, int f) {
+    if constexpr (HasPext)
+    {
+        const uint64_t m = LimbFileMask << f;
+        return pext(b.limbs[0], m) | pext(b.limbs[1], m) << 4 | pext(b.limbs[2], m) << 8
+             | pext(b.limbs[3], m) << 12;
     }
+    else
+    {
+        // Moves the bit of the limb's rank i to bit 48 + i. No other
+        // product term reaches bits 48 to 51.
+        auto ranks = [f](uint64_t limb) {
+            return ((limb >> f) & LimbFileMask) * 0x0001000200040008ULL >> 48;
+        };
+        return ranks(b.limbs[0]) | ranks(b.limbs[1]) << 4 | ranks(b.limbs[2]) << 8
+             | ranks(b.limbs[3]) << 12;
+    }
+}
+
+// The inverse of file_to_ranks(): the squares of file f on the given ranks.
+inline Bitboard ranks_to_file(uint64_t ranks, int f, uint64_t rankAttacks, int rankLimb) {
+    uint64_t limb[4];
+    if constexpr (HasPext)
+    {
+        const uint64_t m = LimbFileMask << f;
+        for (int i = 0; i < 4; ++i)
+            limb[i] = pdep(ranks >> 4 * i, m);
+    }
+    else
+    {
+        // Moves bit i of each nibble to bit 16 * i. The other product
+        // terms fall outside the file.
+        for (int i = 0; i < 4; ++i)
+            limb[i] = ((ranks >> 4 * i & 0xF) * 0x0000200040008001ULL & LimbFileMask) << f;
+    }
+    // The rank's attacks are merged here so that the limbs are built once
+    for (int i = 0; i < 4; ++i)
+        limb[i] |= rankLimb == i ? rankAttacks : 0;
+    return Bitboard(limb[0], limb[1], limb[2], limb[3]);
+}
+
+inline Bitboard get_rook_attacks(Square sq, const Bitboard& blockers) {
+    const RookLineMasks& m = RookMasks[sq];
+    const int            f = file_of(sq);
+    const int            l = sq >> 6;
+    return ranks_to_file(line_attacks(file_to_ranks(blockers, f), m.fileLower, m.fileUpper), f,
+                         line_attacks(blockers.limbs[l], m.rankLower, m.rankUpper), l);
 }
 
 inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {

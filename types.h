@@ -28,6 +28,7 @@
 #if defined(USE_PEXT) && defined(__BMI2__) && (defined(__i386__) || defined(__x86_64__))
     #include <immintrin.h>
     #define pext(b, m) _pext_u64(b, m)
+    #define pdep(b, m) _pdep_u64(b, m)
     #define STOCKFISH_HAS_NATIVE_PEXT 1
 #else
     #define STOCKFISH_HAS_NATIVE_PEXT 0
@@ -37,6 +38,16 @@
             uint64_t lowest = m & -m;
             if (b & lowest)
                 res |= bb;
+            m &= m - 1;
+        }
+        return res;
+    }
+    inline uint64_t pdep(uint64_t b, uint64_t m) {
+        uint64_t res = 0;
+        for (uint64_t bb = 1; m; bb <<= 1) {
+            uint64_t lowest = m & -m;
+            if (b & bb)
+                res |= lowest;
             m &= m - 1;
         }
         return res;

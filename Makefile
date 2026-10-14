@@ -83,7 +83,7 @@ else
     EXE ?= stockfish_4pc.exe
 endif
 
-SRCS = benchmark.cpp bitboard.cpp engine.cpp main.cpp misc.cpp movegen.cpp movepick.cpp nnue/nnue_accumulator.cpp nnue/nnue_network.cpp position.cpp search.cpp thread.cpp timeman.cpp tools/opening_book.cpp tools/sfen_packer.cpp tools/training_data_generator.cpp tt.cpp tune.cpp uci.cpp ucioption.cpp
+SRCS = benchmark.cpp bitboard.cpp engine.cpp main.cpp memory.cpp misc.cpp movegen.cpp movepick.cpp nnue/nnue_accumulator.cpp nnue/nnue_network.cpp position.cpp search.cpp thread.cpp timeman.cpp tools/opening_book.cpp tools/sfen_packer.cpp tools/training_data_generator.cpp tt.cpp tune.cpp uci.cpp ucioption.cpp
 OBJS = $(SRCS:.cpp=.o)
 DEPS = $(OBJS:.o=.d)
 
