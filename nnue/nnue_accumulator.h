@@ -43,7 +43,7 @@ struct DirtyFeatures {
     bool empty() const noexcept { return count == 0; }
 };
 
-class Accumulator {
+class alignas(CacheLineSize) Accumulator {
    public:
     using Lane  = std::array<std::int16_t, AccumulatorDimensions>;
     using Lanes = std::array<Lane, COLOR_NB>;
@@ -57,7 +57,8 @@ class Accumulator {
     bool valid_for(const Network& network) const noexcept;
 
     void refresh(const Position& pos, const Network& network);
-    bool update_from(const Accumulator& previous,
+    // Requires previous.valid_for(network) and a dirty list built by push().
+    void update_from(const Accumulator& previous,
                      const DirtyFeatures& dirty,
                      const Network&       network);
 

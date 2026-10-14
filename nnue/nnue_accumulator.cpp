@@ -6,6 +6,11 @@
 #include "nnue_accumulator.h"
 
 #include <algorithm>
+#include <cassert>
+
+#if defined(__AVX2__)
+    #include <immintrin.h>
+#endif
 
 #include "nnue_features.h"
 #include "nnue_network.h"
@@ -68,53 +73,90 @@ void Accumulator::refresh(const Position& pos, const Network& network) {
     computed_        = true;
 }
 
-bool Accumulator::update_from(const Accumulator& previous,
+void Accumulator::update_from(const Accumulator& previous,
                               const DirtyFeatures& dirty,
                               const Network&       network) {
-    invalidate();
-    if (!previous.valid_for(network) || dirty.count > DirtyFeatures::MaxChanges)
-        return false;
+    assert(previous.valid_for(network));
+    assert(dirty.count <= DirtyFeatures::MaxChanges);
 
-    accumulation_ = previous.accumulation_;
-    psqtAccumulation_ = previous.psqtAccumulation_;
-
-    for (std::size_t changeIndex = 0; changeIndex < dirty.count; ++changeIndex)
+    // Each viewpoint is loaded once, updated in registers and stored once.
+    for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
     {
-        const FeatureChange& change = dirty.changes[changeIndex];
-        if ((change.delta != -1 && change.delta != 1) || change.piece == NO_PIECE
-            || !is_ok(change.square))
-            return false;
+#if defined(__AVX2__)
+        constexpr std::size_t NumRegs = AccumulatorDimensions / 16;
+        static_assert(AccumulatorDimensions % 16 == 0 && PsqtBucketCount == 8);
 
-        for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+        const auto* in   = reinterpret_cast<const __m256i*>(previous.accumulation_[viewpoint].data());
+        auto*       out  = reinterpret_cast<__m256i*>(accumulation_[viewpoint].data());
+        auto*       psqt = reinterpret_cast<__m256i*>(psqtAccumulation_[viewpoint].data());
+
+        __m256i acc[NumRegs];
+        for (std::size_t k = 0; k < NumRegs; ++k)
+            acc[k] = _mm256_loadu_si256(in + k);
+        __m256i psqtAcc = _mm256_loadu_si256(
+          reinterpret_cast<const __m256i*>(previous.psqtAccumulation_[viewpoint].data()));
+
+        for (std::size_t i = 0; i < dirty.count; ++i)
         {
-            const FeatureIndex feature =
-              Features::feature_index(change.piece, change.square, Color(viewpoint));
-            if (feature == Features::InvalidFeature)
-                return false;
+            const FeatureChange& change = dirty.changes[i];
+            const FeatureIndex   feature =
+              Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
+            const auto* weights = reinterpret_cast<const __m256i*>(network.feature_weights(feature));
+            const __m256i psqtWeights =
+              _mm256_loadu_si256(reinterpret_cast<const __m256i*>(network.psqt_weights(feature)));
 
+            if (change.delta > 0)
+            {
+                for (std::size_t k = 0; k < NumRegs; ++k)
+                    acc[k] = _mm256_add_epi16(acc[k], _mm256_loadu_si256(weights + k));
+                psqtAcc = _mm256_add_epi32(psqtAcc, psqtWeights);
+            }
+            else
+            {
+                for (std::size_t k = 0; k < NumRegs; ++k)
+                    acc[k] = _mm256_sub_epi16(acc[k], _mm256_loadu_si256(weights + k));
+                psqtAcc = _mm256_sub_epi32(psqtAcc, psqtWeights);
+            }
+        }
+
+        for (std::size_t k = 0; k < NumRegs; ++k)
+            _mm256_storeu_si256(out + k, acc[k]);
+        _mm256_storeu_si256(psqt, psqtAcc);
+#else
+        Lane     lane     = previous.accumulation_[viewpoint];
+        PsqtLane psqtLane = previous.psqtAccumulation_[viewpoint];
+
+        for (std::size_t i = 0; i < dirty.count; ++i)
+        {
+            const FeatureChange& change = dirty.changes[i];
+            const FeatureIndex   feature =
+              Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
             const std::int16_t* weights = network.feature_weights(feature);
             const std::int32_t* psqt    = network.psqt_weights(feature);
 
             if (change.delta > 0)
             {
-                for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
-                    accumulation_[viewpoint][i] += weights[i];
-                for (std::size_t i = 0; i < PsqtBucketCount; ++i)
-                    psqtAccumulation_[viewpoint][i] += psqt[i];
+                for (std::size_t j = 0; j < AccumulatorDimensions; ++j)
+                    lane[j] += weights[j];
+                for (std::size_t j = 0; j < PsqtBucketCount; ++j)
+                    psqtLane[j] += psqt[j];
             }
             else
             {
-                for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
-                    accumulation_[viewpoint][i] -= weights[i];
-                for (std::size_t i = 0; i < PsqtBucketCount; ++i)
-                    psqtAccumulation_[viewpoint][i] -= psqt[i];
+                for (std::size_t j = 0; j < AccumulatorDimensions; ++j)
+                    lane[j] -= weights[j];
+                for (std::size_t j = 0; j < PsqtBucketCount; ++j)
+                    psqtLane[j] -= psqt[j];
             }
         }
+
+        accumulation_[viewpoint]     = lane;
+        psqtAccumulation_[viewpoint] = psqtLane;
+#endif
     }
 
     networkChecksum_ = network.checksum();
     computed_        = true;
-    return true;
 }
 
 void AccumulatorStack::reset() noexcept {
@@ -159,12 +201,11 @@ bool AccumulatorStack::push(const StateInfo& state) noexcept {
     return push(dirty);
 }
 
+// Entries above the top are invalidated again when they are pushed.
 bool AccumulatorStack::pop() noexcept {
     if (depth_ == 0)
         return false;
 
-    entries_[depth_].accumulator.invalidate();
-    entries_[depth_].dirty.clear();
     --depth_;
     return true;
 }
@@ -175,21 +216,17 @@ Value AccumulatorStack::evaluate(const Position& pos, const Network& network) {
 
     if (!entries_[depth_].accumulator.valid_for(network))
     {
+        // Every entry above the latest computed ancestor is uncomputed, so
+        // that ancestor alone decides between an update and a refresh.
         std::size_t ancestor = depth_;
-        while (ancestor > 0 && !entries_[ancestor].accumulator.valid_for(network))
+        while (ancestor > 0 && !entries_[ancestor].accumulator.computed())
             --ancestor;
 
-        bool updated = entries_[ancestor].accumulator.valid_for(network);
-        if (updated)
+        if (entries_[ancestor].accumulator.valid_for(network))
             for (std::size_t i = ancestor + 1; i <= depth_; ++i)
-                if (!entries_[i].accumulator.update_from(
-                      entries_[i - 1].accumulator, entries_[i].dirty, network))
-                {
-                    updated = false;
-                    break;
-                }
-
-        if (!updated)
+                entries_[i].accumulator.update_from(entries_[i - 1].accumulator,
+                                                    entries_[i].dirty, network);
+        else
             entries_[depth_].accumulator.refresh(pos, network);
     }
 

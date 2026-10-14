@@ -59,6 +59,75 @@ constexpr FeatureIndex feature_index(Piece piece, Square square, Color viewpoint
     return FeatureIndex(((role * PieceTypeDimensions + int(pt) - 1) * SquareDimensions) + sq);
 }
 
+// Lookup tables for the incremental update, which is too hot to redo the board
+// rotation: feature_index(piece, square, v) == pieceOffset[piece][v]
+// + compactSquare[square][v] for every piece and board square.
+struct FeatureTables {
+    std::array<std::array<std::uint8_t, COLOR_NB>, SQUARE_NB> compactSquare{};
+    std::array<std::array<FeatureIndex, COLOR_NB>, PIECE_NB>  pieceOffset{};
+};
+
+constexpr FeatureTables make_feature_tables() {
+    FeatureTables tables{};
+
+    for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+    {
+        for (int square = 0; square < SQUARE_NB; ++square)
+        {
+            const int compact = compact_square(Color(viewpoint), Square(square));
+            tables.compactSquare[square][viewpoint] = std::uint8_t(compact < 0 ? 0 : compact);
+        }
+
+        for (int piece = 0; piece < PIECE_NB; ++piece)
+        {
+            const PieceType pt = type_of(Piece(piece));
+            if (pt < PAWN || pt > KING)
+                continue;
+
+            const int role = int(relative_owner(Color(piece >> 3), Color(viewpoint)));
+            tables.pieceOffset[piece][viewpoint] =
+              FeatureIndex((role * PieceTypeDimensions + int(pt) - 1) * SquareDimensions);
+        }
+    }
+
+    return tables;
+}
+
+inline constexpr FeatureTables Tables = make_feature_tables();
+
+// Valid only for a real piece on a board square, which DirtyFeatures checks.
+inline FeatureIndex fast_feature_index(Piece piece, Square square, Color viewpoint) {
+    return FeatureIndex(Tables.pieceOffset[piece][viewpoint]
+                        + Tables.compactSquare[square][viewpoint]);
+}
+
+// feature_index() is a piece offset plus a compact square, so checking every
+// square for two pieces and every piece on one square covers both tables.
+// Checking all combinations exceeds clang's default constexpr step limit.
+constexpr bool feature_tables_are_valid() {
+    auto matches = [](Piece piece, Square square, Color viewpoint) {
+        const FeatureIndex expected = feature_index(piece, square, viewpoint);
+        return expected == InvalidFeature
+            || FeatureIndex(Tables.pieceOffset[piece][viewpoint]
+                            + Tables.compactSquare[square][viewpoint])
+                 == expected;
+    };
+
+    for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+    {
+        for (int square = 0; square < SQUARE_NB; ++square)
+            if (!matches(R_PAWN, Square(square), Color(viewpoint))
+                || !matches(Y_KING, Square(square), Color(viewpoint)))
+                return false;
+
+        for (int piece = 0; piece < PIECE_NB; ++piece)
+            if (!matches(Piece(piece), SQ_D1, Color(viewpoint)))
+                return false;
+    }
+
+    return true;
+}
+
 constexpr std::array<Color, COLOR_NB> view_order(Color sideToMove) {
     return {{sideToMove,
              Color((int(sideToMove) + 2) % COLOR_NB),
@@ -99,6 +168,7 @@ constexpr bool compact_square_map_is_valid() {
 
 static_assert(int(RELATIVE_OWNER_NB) == int(COLOR_NB));
 static_assert(compact_square_map_is_valid());
+static_assert(feature_tables_are_valid());
 static_assert(feature_index(R_PAWN, SQ_D1, RED) == 0);
 static_assert(feature_index(B_PAWN, SQ_D1, RED) == 6 * 160);
 static_assert(feature_index(Y_KING, SQ_K14, RED) < InputDimensions);

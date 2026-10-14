@@ -17,6 +17,8 @@ namespace Stockfish::Eval::NNUE {
 
 using FeatureIndex = std::uint16_t;
 
+constexpr std::size_t CacheLineSize = 64;
+
 constexpr std::uint32_t FileHeaderSize = 108;
 
 constexpr std::array<std::uint8_t, 8> FileMagic = {
