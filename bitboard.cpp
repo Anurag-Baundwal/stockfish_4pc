@@ -32,25 +32,20 @@ static const uint64_t F15_Pat = 0x8000800080008000ULL;
 Bitboard File0BB  = Bitboard(F0_Pat, F0_Pat, F0_Pat, F0_Pat);
 Bitboard File15BB = Bitboard(F15_Pat, F15_Pat, F15_Pat, F15_Pat);
 
-PextEntry kRookHorizPext[SQUARE_NB];
-PextEntry kRookVertPext[SQUARE_NB];
 PextEntry kBishopDiagPext[SQUARE_NB];
 PextEntry kBishopAntiDiagPext[SQUARE_NB];
 
-const Bitboard* g_RookHorizAttacksRaw = nullptr;
-const Bitboard* g_RookVertAttacksRaw = nullptr;
 const Bitboard* g_BishopDiagAttacksRaw = nullptr;
 const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
 
 Bitboard RayAttacks[SQUARE_NB][8];
+RookLineMasks RookMasks[SQUARE_NB];
 // --------------------------------------------
 
 namespace {
 
     // These tables store the attack bitboards.
     // They are split (Half-pieces) to keep size manageable.
-    std::vector<Bitboard> kRookHorizAttacksTable;
-    std::vector<Bitboard> kRookVertAttacksTable;
     std::vector<Bitboard> kBishopDiagAttacksTable;
     std::vector<Bitboard> kBishopAntiDiagAttacksTable;
 
@@ -253,6 +248,20 @@ void Bitboards::init() {
             }
         }
         
+        // Rook line masks. A rank or file has no dead squares between its
+        // legal ones, so a line is all of its legal squares.
+        RookLineMasks& m = RookMasks[s];
+        const int r = rank_of(Square(s)), f = file_of(Square(s));
+        for (int i = 0; i < 16; ++i)
+        {
+            const Square onRank = make_square(File(i), Rank(r));
+            const Square onFile = make_square(File(f), Rank(i));
+            if (i != f && LegalSquaresBB.test(onRank))
+                (i < f ? m.rankLower : m.rankUpper) |= 1ULL << (int(onRank) & 63);
+            if (i != r && LegalSquaresBB.test(onFile))
+                (i < r ? m.fileLower : m.fileUpper) |= 1ULL << i;
+        }
+
         // Sliders
         PseudoAttacks[ROOK][s]   = RayAttacks[s][D_N]  | RayAttacks[s][D_S]  | RayAttacks[s][D_E]  | RayAttacks[s][D_W];
         PseudoAttacks[BISHOP][s] = RayAttacks[s][D_NE] | RayAttacks[s][D_NW] | RayAttacks[s][D_SE] | RayAttacks[s][D_SW];
@@ -277,12 +286,6 @@ void Bitboards::init() {
                 GeneratePextTablesForSquare(s, d1, d2, entries[s], table, current_offset);
             }
         };
-
-        gen_pext(kRookVertPext, kRookVertAttacksTable, D_N, D_S);
-        g_RookVertAttacksRaw = kRookVertAttacksTable.data();
-
-        gen_pext(kRookHorizPext, kRookHorizAttacksTable, D_E, D_W);
-        g_RookHorizAttacksRaw = kRookHorizAttacksTable.data();
 
         gen_pext(kBishopDiagPext, kBishopDiagAttacksTable, D_NE, D_SW);
         g_BishopDiagAttacksRaw = kBishopDiagAttacksTable.data();

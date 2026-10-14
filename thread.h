@@ -20,6 +20,8 @@
 #endif
 #include <vector>
 
+#include "memory.h"
+
 #include "position.h"
 #include "search.h"
 
@@ -43,7 +45,7 @@ class Thread {
     void   wait_for_search_finished();
     size_t id() const { return idx; }
 
-    std::unique_ptr<Search::Worker> worker;
+    LargePagePtr<Search::Worker>    worker;
     std::function<void()>           jobFunc;
 
    private:
