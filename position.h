@@ -66,6 +66,7 @@ struct StateInfo {
     Bitboard pinners[COLOR_NB];
     
     Bitboard checkSquares[PIECE_TYPE_NB];
+    Bitboard checkBlockers;  // Pieces blocking a slider from either enemy king, set with checkSquares
     
     Piece capturedPiece;
 };
@@ -180,6 +181,7 @@ class Position {
     Key  compute_material_key() const;
     void set_state() const;
     void set_check_info() const;
+    bool gives_check_full(Move m) const;
     void compute_keys();
 
     // Move application helpers
@@ -395,6 +397,19 @@ inline void Position::move_piece(Square from, Square to) {
 
 inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {
     do_move(m, newSt, gives_check(m), tt);
+}
+
+// Most moves are normal moves by pieces that block no line to an enemy king,
+// and those can only give a direct check.
+inline bool Position::gives_check(Move m) const {
+    if (m.type_of() == NORMAL)
+    {
+        const Square    from         = m.from_sq();
+        const Bitboard& checkSquares = check_squares(type_of(piece_on(from)));
+        if (!st->checkBlockers.test(from))
+            return checkSquares.test(m.to_sq());
+    }
+    return gives_check_full(m);
 }
 
 inline StateInfo* Position::state() const { return st; }
