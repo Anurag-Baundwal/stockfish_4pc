@@ -8,16 +8,61 @@
 #include <algorithm>
 #include <cassert>
 
-#if defined(__AVX2__)
-    #include <immintrin.h>
-#endif
-
 #include "nnue_features.h"
 #include "nnue_network.h"
+#include "nnue_simd.h"
 #include "../bitboard.h"
 #include "../position.h"
 
 namespace Stockfish::Eval::NNUE {
+
+namespace {
+
+#if defined(NNUE_AVX2)
+
+using vec16_t = __m256i;
+using vec32_t = __m256i;
+
+constexpr std::size_t Lanes16 = 16;
+constexpr std::size_t Lanes32 = 8;
+
+inline vec16_t vec_load_16(const std::int16_t* p) {
+    return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+}
+inline vec32_t vec_load_32(const std::int32_t* p) {
+    return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+}
+inline void vec_store_16(std::int16_t* p, vec16_t v) {
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), v);
+}
+inline void vec_store_32(std::int32_t* p, vec32_t v) {
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), v);
+}
+inline vec16_t vec_add_16(vec16_t a, vec16_t b) { return _mm256_add_epi16(a, b); }
+inline vec16_t vec_sub_16(vec16_t a, vec16_t b) { return _mm256_sub_epi16(a, b); }
+inline vec32_t vec_add_32(vec32_t a, vec32_t b) { return _mm256_add_epi32(a, b); }
+inline vec32_t vec_sub_32(vec32_t a, vec32_t b) { return _mm256_sub_epi32(a, b); }
+
+#elif defined(NNUE_NEON)
+
+using vec16_t = int16x8_t;
+using vec32_t = int32x4_t;
+
+constexpr std::size_t Lanes16 = 8;
+constexpr std::size_t Lanes32 = 4;
+
+inline vec16_t vec_load_16(const std::int16_t* p) { return vld1q_s16(p); }
+inline vec32_t vec_load_32(const std::int32_t* p) { return vld1q_s32(p); }
+inline void    vec_store_16(std::int16_t* p, vec16_t v) { vst1q_s16(p, v); }
+inline void    vec_store_32(std::int32_t* p, vec32_t v) { vst1q_s32(p, v); }
+inline vec16_t vec_add_16(vec16_t a, vec16_t b) { return vaddq_s16(a, b); }
+inline vec16_t vec_sub_16(vec16_t a, vec16_t b) { return vsubq_s16(a, b); }
+inline vec32_t vec_add_32(vec32_t a, vec32_t b) { return vaddq_s32(a, b); }
+inline vec32_t vec_sub_32(vec32_t a, vec32_t b) { return vsubq_s32(a, b); }
+
+#endif
+
+}  // namespace
 
 bool DirtyFeatures::push(Piece piece, Square square, int delta) noexcept {
     if (count >= MaxChanges || piece == NO_PIECE || !is_ok(square)
@@ -82,46 +127,51 @@ void Accumulator::update_from(const Accumulator& previous,
     // Each viewpoint is loaded once, updated in registers and stored once.
     for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
     {
-#if defined(__AVX2__)
-        constexpr std::size_t NumRegs = AccumulatorDimensions / 16;
-        static_assert(AccumulatorDimensions % 16 == 0 && PsqtBucketCount == 8);
+#if defined(NNUE_SIMD)
+        constexpr std::size_t NumRegs     = AccumulatorDimensions / Lanes16;
+        constexpr std::size_t NumPsqtRegs = PsqtBucketCount / Lanes32;
+        static_assert(AccumulatorDimensions % Lanes16 == 0 && PsqtBucketCount % Lanes32 == 0);
 
-        const auto* in   = reinterpret_cast<const __m256i*>(previous.accumulation_[viewpoint].data());
-        auto*       out  = reinterpret_cast<__m256i*>(accumulation_[viewpoint].data());
-        auto*       psqt = reinterpret_cast<__m256i*>(psqtAccumulation_[viewpoint].data());
+        const std::int16_t* in      = previous.accumulation_[viewpoint].data();
+        const std::int32_t* psqtIn  = previous.psqtAccumulation_[viewpoint].data();
+        std::int16_t*       out     = accumulation_[viewpoint].data();
+        std::int32_t*       psqtOut = psqtAccumulation_[viewpoint].data();
 
-        __m256i acc[NumRegs];
+        vec16_t acc[NumRegs];
+        vec32_t psqtAcc[NumPsqtRegs];
         for (std::size_t k = 0; k < NumRegs; ++k)
-            acc[k] = _mm256_loadu_si256(in + k);
-        __m256i psqtAcc = _mm256_loadu_si256(
-          reinterpret_cast<const __m256i*>(previous.psqtAccumulation_[viewpoint].data()));
+            acc[k] = vec_load_16(in + k * Lanes16);
+        for (std::size_t k = 0; k < NumPsqtRegs; ++k)
+            psqtAcc[k] = vec_load_32(psqtIn + k * Lanes32);
 
         for (std::size_t i = 0; i < dirty.count; ++i)
         {
             const FeatureChange& change = dirty.changes[i];
             const FeatureIndex   feature =
               Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
-            const auto* weights = reinterpret_cast<const __m256i*>(network.feature_weights(feature));
-            const __m256i psqtWeights =
-              _mm256_loadu_si256(reinterpret_cast<const __m256i*>(network.psqt_weights(feature)));
+            const std::int16_t* weights     = network.feature_weights(feature);
+            const std::int32_t* psqtWeights = network.psqt_weights(feature);
 
             if (change.delta > 0)
             {
                 for (std::size_t k = 0; k < NumRegs; ++k)
-                    acc[k] = _mm256_add_epi16(acc[k], _mm256_loadu_si256(weights + k));
-                psqtAcc = _mm256_add_epi32(psqtAcc, psqtWeights);
+                    acc[k] = vec_add_16(acc[k], vec_load_16(weights + k * Lanes16));
+                for (std::size_t k = 0; k < NumPsqtRegs; ++k)
+                    psqtAcc[k] = vec_add_32(psqtAcc[k], vec_load_32(psqtWeights + k * Lanes32));
             }
             else
             {
                 for (std::size_t k = 0; k < NumRegs; ++k)
-                    acc[k] = _mm256_sub_epi16(acc[k], _mm256_loadu_si256(weights + k));
-                psqtAcc = _mm256_sub_epi32(psqtAcc, psqtWeights);
+                    acc[k] = vec_sub_16(acc[k], vec_load_16(weights + k * Lanes16));
+                for (std::size_t k = 0; k < NumPsqtRegs; ++k)
+                    psqtAcc[k] = vec_sub_32(psqtAcc[k], vec_load_32(psqtWeights + k * Lanes32));
             }
         }
 
         for (std::size_t k = 0; k < NumRegs; ++k)
-            _mm256_storeu_si256(out + k, acc[k]);
-        _mm256_storeu_si256(psqt, psqtAcc);
+            vec_store_16(out + k * Lanes16, acc[k]);
+        for (std::size_t k = 0; k < NumPsqtRegs; ++k)
+            vec_store_32(psqtOut + k * Lanes32, psqtAcc[k]);
 #else
         Lane     lane     = previous.accumulation_[viewpoint];
         PsqtLane psqtLane = previous.psqtAccumulation_[viewpoint];
