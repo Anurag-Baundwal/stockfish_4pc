@@ -139,7 +139,7 @@ namespace {
             for (int c = 0; c < COLOR_NB; ++c) {
                 if (team_of(Color(c)) != team_of(Us)) {
                     Square epSq = pos.ep_square(Color(c));
-                    if (epSq != SQ_NONE) epSquaresBB.set_bit(epSq);
+                    if (epSq != SQ_NONE) epSquaresBB |= epSq;
                 }
             }
 

@@ -671,7 +671,7 @@ void Position::update_slider_blockers(Color c) const {
             
             // Only add to pinners if the blocked piece belongs to the king's color
             if (b & pieces(c))
-                st->pinners[c].set_bit(sniperSq);
+                st->pinners[c] |= sniperSq;
         }
     }
 }
@@ -1223,9 +1223,7 @@ bool Position::gives_check_full(Move m) const {
             return false;
 
         case PROMOTION: {
-            Bitboard occ = pieces();
-            occ.clear_bit(from);
-            Bitboard att = attacks_bb(m.promotion_type(), to, occ);
+            Bitboard att = attacks_bb(m.promotion_type(), to, pieces() ^ from);
             if (k1 != SQ_NONE && att.test(k1)) return true;
             if (k2 != SQ_NONE && att.test(k2)) return true;
             return false;
@@ -1323,9 +1321,7 @@ bool Position::legal(Move m) const {
             if (attackers_to_exist(to, pieces(), ~team_of(us))) return false;
             return true;
         }
-        Bitboard occ = pieces();
-        occ.clear_bit(from);
-        return !attackers_to_exist(to, occ, ~team_of(us));
+        return !attackers_to_exist(to, pieces() ^ from, ~team_of(us));
     }
 
     if (blockers_for_king(us).test(from)) {
