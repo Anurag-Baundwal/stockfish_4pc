@@ -122,7 +122,7 @@ profile-build: objclean profileclean
 	@echo "Step 2/4. Running benchmark for pgo-build ..."
 ifeq ($(IS_CLANG),1)
 	LLVM_PROFILE_FILE="profdir/pgo_%m.profraw" ./$(EXE) bench > PGOBENCH.out 2>&1
-	$(LLVM_PROFDATA) merge -output=profdir/stockfish.profdata profdir/*.profraw
+	$(LLVM_PROFDATA) merge -output=profdir/stockfish_4pc.profdata profdir/*.profraw
 else
 	./$(EXE) bench > PGOBENCH.out 2>&1
 endif
@@ -149,7 +149,7 @@ clang-profile-make:
 	$(MAKE) EXTRACXXFLAGS='-fprofile-instr-generate' EXTRALDFLAGS='-fprofile-instr-generate' all
 
 clang-profile-use:
-	$(MAKE) EXTRACXXFLAGS='-fprofile-instr-use=profdir/stockfish.profdata' EXTRALDFLAGS='-fprofile-instr-use=profdir/stockfish.profdata' all
+	$(MAKE) EXTRACXXFLAGS='-fprofile-instr-use=profdir/stockfish_4pc.profdata' EXTRALDFLAGS='-fprofile-instr-use=profdir/stockfish_4pc.profdata' all
 
 objclean:
 	rm -f $(EXE) $(OBJS) $(DEPS)
