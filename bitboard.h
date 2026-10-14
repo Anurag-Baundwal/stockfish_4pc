@@ -7,6 +7,7 @@
 #define BITBOARD_H_INCLUDED
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <vector>
@@ -45,11 +46,18 @@ extern Bitboard PawnAttacks[COLOR_NB][SQUARE_NB];
 //  Basic Operations
 // ------------------------------
 
-constexpr Bitboard square_bb(Square s) {
-    Bitboard b = Bitboard::zero();
-    b.set_bit(s);
-    return b;
+constexpr std::array<Bitboard, SQUARE_NB> make_square_bbs() {
+    std::array<Bitboard, SQUARE_NB> bbs{};
+    for (int s = 0; s < SQUARE_NB; ++s)
+        bbs[s].set_bit(s);
+    return bbs;
 }
+
+inline constexpr std::array<Bitboard, SQUARE_NB> SquareBBs = make_square_bbs();
+
+// A table, so that the bitboard is one load. A bitboard built in memory one
+// limb at a time can't be forwarded to the vector load that reads it next.
+constexpr Bitboard square_bb(Square s) { return SquareBBs[s]; }
 
 inline Bitboard  operator&(const Bitboard& b, Square s) { return b & square_bb(s); }
 inline Bitboard  operator|(const Bitboard& b, Square s) { return b | square_bb(s); }

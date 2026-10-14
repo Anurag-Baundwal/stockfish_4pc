@@ -366,9 +366,9 @@ inline Bitboard Position::attacks_by(Color c) const {
 
 inline void Position::put_piece(Piece pc, Square s) {
     board[s] = pc;
-    byTypeBB[ALL_PIECES].set_bit(s);
-    byTypeBB[type_of(pc)].set_bit(s);
-    byColorBB[color_of(pc)].set_bit(s);
+    byTypeBB[ALL_PIECES] |= s;
+    byTypeBB[type_of(pc)] |= s;
+    byColorBB[color_of(pc)] |= s;
     
     pieceCount[pc]++;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
@@ -377,9 +377,9 @@ inline void Position::put_piece(Piece pc, Square s) {
 inline void Position::remove_piece(Square s) {
     Piece pc = board[s];
     board[s] = NO_PIECE;
-    byTypeBB[ALL_PIECES].clear_bit(s);
-    byTypeBB[type_of(pc)].clear_bit(s);
-    byColorBB[color_of(pc)].clear_bit(s);
+    byTypeBB[ALL_PIECES] ^= s;
+    byTypeBB[type_of(pc)] ^= s;
+    byColorBB[color_of(pc)] ^= s;
     
     pieceCount[pc]--;
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
