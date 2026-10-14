@@ -499,6 +499,8 @@ void Position::set_check_info() const {
     st->checkSquares[ROOK]   = get_attacks(ROOK);
     st->checkSquares[QUEEN]  = st->checkSquares[BISHOP] | st->checkSquares[ROOK];
     st->checkSquares[KING]   = Bitboard::zero();
+
+    st->checkBlockers = blockers_for_king(e1) | blockers_for_king(e2);
 }
 
 bool Position::pos_is_ok() const {
@@ -1182,7 +1184,7 @@ bool Position::see_ge(Move m, int threshold) const {
 //  Legality & Checks
 // ----------------------------------------------------------------------------
 
-bool Position::gives_check(Move m) const {
+bool Position::gives_check_full(Move m) const {
     Square from = m.from_sq();
     Square to = m.to_sq();
     Piece pc = piece_on(from);
