@@ -536,11 +536,27 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     ss->inCheck   = pos.checkers().operator bool();
 
     Color us = pos.side_to_move();
-    Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
-    bool partnerInCheck = pos.count<KING>(partner) == 1 && pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(us));
 
-    Color enemy1 = (us == RED) ? BLUE : (us == BLUE) ? YELLOW : (us == YELLOW) ? GREEN : RED;
-    bool enemy1InCheck = pos.count<KING>(enemy1) == 1 && pos.attackers_to_exist(pos.square<KING>(enemy1), pos.pieces(), ~team_of(enemy1));
+    // Whether our partner's king, and the next enemy's king, are attacked.
+    // Only a few pruning conditions use these, so they are computed on first
+    // use, after the conditions' cheaper tests.
+    int partnerInCheckValue = -1, enemy1InCheckValue = -1;
+    auto partnerInCheck = [&]() {
+        if (partnerInCheckValue < 0)
+        {
+            Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+            partnerInCheckValue = pos.count<KING>(partner) == 1 && pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(us));
+        }
+        return bool(partnerInCheckValue);
+    };
+    auto enemy1InCheck = [&]() {
+        if (enemy1InCheckValue < 0)
+        {
+            Color enemy1 = (us == RED) ? BLUE : (us == BLUE) ? YELLOW : (us == YELLOW) ? GREEN : RED;
+            enemy1InCheckValue = pos.count<KING>(enemy1) == 1 && pos.attackers_to_exist(pos.square<KING>(enemy1), pos.pieces(), ~team_of(enemy1));
+        }
+        return bool(enemy1InCheckValue);
+    };
 
     bool priorCapture = ((ss - 1)->currentMove).is_ok() && (((ss - 1)->currentMove).type_of() == EN_PASSANT || pos.captured_piece() != NO_PIECE);
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
@@ -672,12 +688,12 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     // to shallow depths. Crucially, we avoid pruning ttPv nodes.
     if (!PvNode
         && !ss->inCheck
-        && !partnerInCheck
         && !ss->ttPv
         && !excludedMove
         && depth < 6
         && eval - Value(217 * (depth - improving)) >= beta
-        && eval < VALUE_KNOWN_WIN)
+        && eval < VALUE_KNOWN_WIN
+        && !partnerInCheck())
     {
         return eval;
     }
@@ -685,7 +701,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     // Step 7. Null move search with verification search
     if (   cutNode 
         && !ss->inCheck
-        && !partnerInCheck
         // && eval >= beta
         // && eval >= ss->staticEval
         && ss->staticEval >= beta - 32 * depth + 350 - 30 * improving 
@@ -693,7 +708,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && (ss - 1)->currentMove != Move::null()
         && pos.non_pawn_material(us) > VALUE_ZERO
         && ss->ply >= nmpMinPly 
-        && !is_loss(beta))
+        && !is_loss(beta)
+        && !partnerInCheck())
     {
         // Null move dynamic reduction based on depth
         Depth R = 7 + depth / 3;
@@ -799,7 +815,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
 
                 // Futility pruning for captures
-                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck)
+                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck())
                 {
                     int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
 
