@@ -87,7 +87,13 @@ SRCS = benchmark.cpp bitboard.cpp engine.cpp main.cpp memory.cpp misc.cpp movege
 OBJS = $(SRCS:.cpp=.o)
 DEPS = $(OBJS:.o=.d)
 
-.PHONY: all clean
+.PHONY: default all clean
+
+# OpenBench builds the engine with a plain `make`. Datagen runs for days, so on
+# this branch that makes a PGO build, and a plain one if PGO fails (clang
+# without llvm-profdata, for example). `make all` builds without PGO.
+default:
+	$(MAKE) profile-build || { $(MAKE) objclean profileclean && $(MAKE) all; }
 
 all: $(EXE)
 
