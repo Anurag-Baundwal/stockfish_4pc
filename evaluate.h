@@ -13,6 +13,17 @@ namespace Eval {
 // The default net name is also used by the build to embed the network.
 #define EvalFileDefaultName "nn-7d9374bd6ece97fa.nnue"
 
+// The search uses the network's output times NetworkScale / 1000. The network
+// was trained on scores the size of the HCE's, while the search was tuned
+// with the smaller evaluations of nn-ca67400731c5f559.
+constexpr int NetworkScale = 380;
+
+// The value of a pawn in the search's evaluations, which UCI scores are
+// given in hundredths of: PawnValueEg (219) times NetworkScale / 1000. Like
+// Stockfish's NormalizeToPawnValue, it has to be measured again for each new
+// network.
+constexpr int NormalizeToPawnValue = 83;
+
 } // namespace Eval
 } // namespace Stockfish
 

@@ -256,13 +256,15 @@ void Engine::trace_eval() const {
     
     verify_network();
 
-    const Value nnueValue = nnueNetwork.evaluate_full(p);
+    const Value nnueValue   = nnueNetwork.evaluate_full(p);
+    const Value searchValue = nnueValue * Eval::NetworkScale / 1000;
     std::ostringstream trace;
     trace << "\nNNUE evaluation\n"
           << "Network: " << nnueNetwork.metadata().sourceFile << '\n'
           << "Payload: 0x" << std::hex << nnueNetwork.checksum() << std::dec << '\n'
           << "Raw Value: " << nnueValue << '\n'
-          << "UCI centipawns: " << nnueValue * 100 / PawnValueEg << '\n';
+          << "Search Value: " << searchValue << '\n'
+          << "UCI centipawns: " << searchValue * 100 / Eval::NormalizeToPawnValue << '\n';
     sync_cout << trace.str() << sync_endl;
 }
 

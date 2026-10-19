@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "bitboard.h"
+#include "evaluate.h"
 #include "history.h"
 #include "misc.h"
 #include "movegen.h"
@@ -1369,9 +1370,7 @@ TimePoint Search::Worker::elapsed_time() const {
 Value Search::Worker::evaluate(const Position& pos) {
     const Value nnueValue = nnueAccumulator.evaluate(pos, nnueNetwork);
     assert(nnueValue != VALUE_NONE);
-    // Scaled to the size of nn-ca67400731c5f559's evaluations, which the
-    // search was tuned with
-    return nnueValue == VALUE_NONE ? VALUE_ZERO : Value(nnueValue * 380 / 1000);
+    return nnueValue == VALUE_NONE ? VALUE_ZERO : Value(nnueValue * Eval::NetworkScale / 1000);
 }
 
 // Used to detect when we are out of available time and thus stop the search.
