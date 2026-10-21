@@ -3,6 +3,8 @@
   Movegen Implementation
 */
 
+#include <array>
+
 #include "movegen.h"
 #include "position.h"
 #include "bitboard.h"
@@ -11,21 +13,11 @@ namespace Stockfish {
 
 namespace {
 
-    // 4PC Promotion Ranks (Masks)
-    Bitboard PromotionMasks[COLOR_NB];
-    // 4PC Pawn Start Ranks (for double push)
-    Bitboard PawnStartMasks[COLOR_NB];
-
-    bool movegen_initialized = false;
-
-    void init_movegen_masks() {
-        if (movegen_initialized) return;
-        
-        // Clear
-        for(int c = 0; c < COLOR_NB; ++c) { 
-            PromotionMasks[c] = Bitboard::zero(); 
-            PawnStartMasks[c] = Bitboard::zero();
-        }
+    // Each color's pawn promotion squares, or pawn start squares, built at
+    // compile time. Built on first use instead, by several threads at once,
+    // they could lose squares: one thread's writes erased another's.
+    constexpr std::array<Bitboard, COLOR_NB> make_pawn_masks(bool promotion) {
+        std::array<Bitboard, COLOR_NB> masks{};
 
         // Iterate board to fill masks based on coordinates
         for(int r = 1; r <= 14; ++r) {
@@ -33,25 +25,26 @@ namespace {
                 Square s = make_square(File(c), Rank(r));
                 if (!is_ok(s)) continue;
 
-                // RED (Starts South, moves North)
-                if (rank_of(s) == RANK_2) PawnStartMasks[RED].set_bit(s);
-                if (rank_of(s) == RANK_11) PromotionMasks[RED].set_bit(s); // 11th Rank Promotion
+                // RED (Starts South, moves North): 11th Rank Promotion
+                if (rank_of(s) == (promotion ? RANK_11 : RANK_2)) masks[RED].set_bit(s);
 
                 // YELLOW (Starts North, moves South)
-                if (rank_of(s) == RANK_13) PawnStartMasks[YELLOW].set_bit(s);
-                if (rank_of(s) == RANK_4) PromotionMasks[YELLOW].set_bit(s);
+                if (rank_of(s) == (promotion ? RANK_4 : RANK_13)) masks[YELLOW].set_bit(s);
 
                 // BLUE (Starts West, moves East)
-                if (file_of(s) == FILE_B) PawnStartMasks[BLUE].set_bit(s);
-                if (file_of(s) == FILE_K) PromotionMasks[BLUE].set_bit(s);
+                if (file_of(s) == (promotion ? FILE_K : FILE_B)) masks[BLUE].set_bit(s);
 
                 // GREEN (Starts East, moves West)
-                if (file_of(s) == FILE_M) PawnStartMasks[GREEN].set_bit(s);
-                if (file_of(s) == FILE_D) PromotionMasks[GREEN].set_bit(s);
+                if (file_of(s) == (promotion ? FILE_D : FILE_M)) masks[GREEN].set_bit(s);
             }
         }
-        movegen_initialized = true;
+        return masks;
     }
+
+    // 4PC Promotion Ranks (Masks)
+    constexpr std::array<Bitboard, COLOR_NB> PromotionMasks = make_pawn_masks(true);
+    // 4PC Pawn Start Ranks (for double push)
+    constexpr std::array<Bitboard, COLOR_NB> PawnStartMasks = make_pawn_masks(false);
 
     // Generates promotion moves landing on square 'to'.
     //
@@ -84,8 +77,6 @@ namespace {
 
     template<Color Us, GenType Type>
     ExtMove* generate_pawn_moves(const Position& pos, ExtMove* moveList, Bitboard target) {
-        if (!movegen_initialized) init_movegen_masks();
-
         constexpr Direction Up = pawn_push(Us);
         constexpr Direction Left  = (Us == RED) ? NORTH_WEST : (Us == BLUE) ? NORTH_EAST : (Us == YELLOW) ? SOUTH_EAST : SOUTH_WEST;
         constexpr Direction Right = (Us == RED) ? NORTH_EAST : (Us == BLUE) ? SOUTH_EAST : (Us == YELLOW) ? SOUTH_WEST : NORTH_WEST;
