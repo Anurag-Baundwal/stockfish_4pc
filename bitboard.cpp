@@ -40,6 +40,7 @@ const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
 
 Bitboard RayAttacks[SQUARE_NB][8];
 RookLineMasks RookMasks[SQUARE_NB];
+BishopLineMasks BishopMasks[SQUARE_NB];
 // --------------------------------------------
 
 namespace {
@@ -261,6 +262,15 @@ void Bitboards::init() {
             if (i != r && LegalSquaresBB.test(onFile))
                 (i < r ? m.fileLower : m.fileUpper) |= 1ULL << i;
         }
+
+        auto ray_ranks = [](Bitboard b) {
+            uint64_t ranks = 0;
+            while (b)
+                ranks |= 1ULL << rank_of(pop_lsb(b));
+            return ranks;
+        };
+        BishopMasks[s] = {ray_ranks(RayAttacks[s][D_SW]), ray_ranks(RayAttacks[s][D_NE]),
+                          ray_ranks(RayAttacks[s][D_SE]), ray_ranks(RayAttacks[s][D_NW])};
 
         // Sliders
         PseudoAttacks[ROOK][s]   = RayAttacks[s][D_N]  | RayAttacks[s][D_S]  | RayAttacks[s][D_E]  | RayAttacks[s][D_W];

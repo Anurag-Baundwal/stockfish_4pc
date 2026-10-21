@@ -370,6 +370,33 @@ inline Bitboard get_rook_attacks(Square sq, const Bitboard& blockers) {
                          line_attacks(blockers.limbs[l], m.rankLower, m.rankUpper), l);
 }
 
+struct BishopLineMasks {
+    uint64_t diagLower, diagUpper;
+    uint64_t antiLower, antiUpper;
+};
+
+extern BishopLineMasks BishopMasks[SQUARE_NB];
+
+inline uint64_t rotr(uint64_t x, int c) { return x >> (c & 63) | x << (-c & 63); }
+
+template<int Step>
+constexpr uint64_t DiagPattern = Step == 17 ? 0x0008000400020001ULL : 0x0000200040008001ULL;
+
+template<int Step>
+inline uint64_t diagonal_to_ranks(const Bitboard& b, int c) {
+    constexpr uint64_t Gather = Step == 17 ? 0x0001000100010001ULL : 0x0001000400100040ULL;
+    uint64_t ranks = 0;
+    for (int i = 0; i < 4; ++i)
+        ranks |= ((rotr(b.limbs[i], c + (Step - 16) * 4 * i) & DiagPattern<Step>) * Gather >> 48 & 0xF) << 4 * i;
+    return ranks;
+}
+
+template<int Step>
+inline uint64_t ranks_to_diagonal(uint64_t ranks, int c, int i) {
+    constexpr uint64_t Spread = Step == 17 ? 0x0001000100010001ULL : 0x0000040010004001ULL;
+    return rotr((ranks >> 4 * i & 0xF) * Spread & DiagPattern<Step>, -(c + (Step - 16) * 4 * i));
+}
+
 inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
         const PextEntry& d = kBishopDiagPext[sq];
@@ -377,8 +404,15 @@ inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
         return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d)] |
                g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a)];
     } else {
-        return get_ray_attack(sq, D_NE, blockers) | get_ray_attack(sq, D_SW, blockers) |
-               get_ray_attack(sq, D_NW, blockers) | get_ray_attack(sq, D_SE, blockers);
+        const BishopLineMasks& m = BishopMasks[sq];
+        const int c1 = file_of(sq) - rank_of(sq);
+        const int c2 = file_of(sq) + rank_of(sq);
+        const uint64_t diag = line_attacks(diagonal_to_ranks<17>(blockers, c1), m.diagLower, m.diagUpper);
+        const uint64_t anti = line_attacks(diagonal_to_ranks<15>(blockers, c2), m.antiLower, m.antiUpper);
+        uint64_t limb[4];
+        for (int i = 0; i < 4; ++i)
+            limb[i] = ranks_to_diagonal<17>(diag, c1, i) | ranks_to_diagonal<15>(anti, c2, i);
+        return Bitboard(limb[0], limb[1], limb[2], limb[3]);
     }
 }
 
