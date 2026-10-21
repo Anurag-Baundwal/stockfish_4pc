@@ -112,6 +112,11 @@ else
     PROFILE_USE   = gcc-profile-use
 endif
 
+# Xcode doesn't put llvm-profdata on the PATH
+ifeq ($(UNAME_S),Darwin)
+    XCRUN = xcrun
+endif
+
 profile-build: objclean profileclean
 	@echo ""
 	@echo "Step 1/4. Building instrumented executable ..."
@@ -120,7 +125,7 @@ profile-build: objclean profileclean
 	@echo "Step 2/4. Running benchmark for pgo-build ..."
 ifeq ($(IS_CLANG),1)
 	LLVM_PROFILE_FILE="profdir/pgo_%m.profraw" ./$(EXE) bench > PGOBENCH.out 2>&1
-	$(LLVM_PROFDATA) merge -output=profdir/stockfish.profdata profdir/*.profraw
+	$(XCRUN) $(LLVM_PROFDATA) merge -output=profdir/stockfish.profdata profdir/*.profraw
 else
 	./$(EXE) bench > PGOBENCH.out 2>&1
 endif
