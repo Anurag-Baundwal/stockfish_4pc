@@ -767,6 +767,8 @@ std::string trace(const Position& pos) {
     }
     ss << ")\n";
 
+    ss << "Search evaluation      " << to_cp(Value(v * SearchScale / 1000)) << '\n';
+
     return ss.str();
 }
 
