@@ -30,7 +30,7 @@ constexpr std::uint32_t PieceTypeDimensions   = 6;
 constexpr std::uint32_t InputDimensions =
   SquareDimensions * RelativeOwnerDimensions * PieceTypeDimensions;
 
-constexpr std::uint32_t AccumulatorDimensions = 64;
+constexpr std::uint32_t AccumulatorDimensions = 256;
 constexpr std::uint32_t PooledDimensions      = AccumulatorDimensions / 2;
 constexpr std::uint32_t ViewDimensions        = COLOR_NB;
 constexpr std::uint32_t TransformedDimensions = PooledDimensions * ViewDimensions;
@@ -59,7 +59,7 @@ constexpr std::uint32_t PsqtWeightScale         = OutputScale;
 constexpr std::size_t MaxDescriptionSize = 64 * 1024;
 
 constexpr std::string_view ArchitectureDescription =
-  "4pc-team-nnue:3840x64+3840x8->8x(128x16->30x32->1);product=/128;"
+  "4pc-team-nnue:3840x256+3840x8->8x(512x16->30x32->1);product=/128;"
   "view-order=0,2,1,3;material=(pieces-1)/8;psqt=team-average/64;"
   "quant=127,127,64,16;bypass=600";
 
@@ -101,12 +101,13 @@ constexpr std::size_t NetworkPayloadSize =
                        + OutputBiasBytes + OutputWeightBytes);
 
 static_assert(InputDimensions == 3840);
-static_assert(AccumulatorDimensions % 2 == 0);
-static_assert(TransformedDimensions == 128);
+// The AVX2 forward pass pairs 32 products at a time
+static_assert(PooledDimensions % 32 == 0);
+static_assert(TransformedDimensions == 512);
 static_assert(L2InputDimensions == 30);
-static_assert(NetworkPayloadSize == 640416);
+static_assert(NetworkPayloadSize == 2164512);
 static_assert(DenseWeightScale == (1u << WeightScaleBits));
-static_assert(ArchitectureHash == 0x0EA224BAB7B5D67AULL);
+static_assert(ArchitectureHash == 0x4902C6A13DCDDD82ULL);
 static_assert(FeatureSchemaHash == 0x5A4E0C6EB13AD62FULL);
 
 }  // namespace Stockfish::Eval::NNUE
