@@ -191,11 +191,11 @@ bool valid_utf8(const std::uint8_t* data, std::size_t size) noexcept {
 // Byte position of transformed feature `input` in the forward pass.
 constexpr std::size_t transformed_position(std::size_t input) {
 #if defined(NNUE_AVX2)
-    // _mm256_packus_epi16 swaps the middle two 8-byte blocks of each view.
+    // _mm256_packus_epi16 swaps the middle two 8-byte blocks of each 32 bytes.
     constexpr std::size_t BlockOrder[4] = {0, 2, 1, 3};
     const std::size_t     view          = input / PooledDimensions;
     const std::size_t     i             = input % PooledDimensions;
-    return view * PooledDimensions + BlockOrder[i / 8] * 8 + i % 8;
+    return view * PooledDimensions + i / 32 * 32 + BlockOrder[i % 32 / 8] * 8 + i % 8;
 #else
     return input;
 #endif
@@ -621,20 +621,29 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
     const __m256i zero = _mm256_setzero_si256();
     const __m256i one  = _mm256_set1_epi16(FeatureTransformerScale);
 
+    // Registers of 16 lanes in each half of a view's accumulator
+    constexpr std::size_t HalfRegs = PooledDimensions / 16;
+
     for (std::size_t view = 0; view < ViewDimensions; ++view)
     {
         const auto* lane =
           reinterpret_cast<const __m256i*>(accumulator.accumulation_[order[view]].data());
 
-        __m256i products[2];
-        for (std::size_t k = 0; k < 2; ++k)
+        for (std::size_t j = 0; j < HalfRegs; j += 2)
         {
-            const __m256i first  = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + k), zero), one);
-            const __m256i second = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + 2 + k), zero), one);
-            products[k] = _mm256_srli_epi16(_mm256_mullo_epi16(first, second), 7);  // / 128
+            __m256i products[2];
+            for (std::size_t k = 0; k < 2; ++k)
+            {
+                const __m256i first =
+                  _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + j + k), zero), one);
+                const __m256i second =
+                  _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + HalfRegs + j + k), zero), one);
+                products[k] = _mm256_srli_epi16(_mm256_mullo_epi16(first, second), 7);  // / 128
+            }
+            _mm256_storeu_si256(
+              reinterpret_cast<__m256i*>(transformed.data() + view * PooledDimensions + j * 16),
+              _mm256_packus_epi16(products[0], products[1]));
         }
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(transformed.data() + view * PooledDimensions),
-                            _mm256_packus_epi16(products[0], products[1]));
     }
 
     __m256i l1[L1Dimensions / 8];
