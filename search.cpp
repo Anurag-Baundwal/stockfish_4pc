@@ -381,7 +381,7 @@ bool Search::Worker::iterative_deepening() {
                 rootMoves[0].score = rootMoves[0].uciScore = rootMoves[0].previousScore;
 
                 if (mainThread)
-                    uciPvSent = true;
+                    uciPvSent = false;
             }
             // For an aborted d1 search we label the loss score as inexact.
             else if (!rootMoves[0].scoreLowerbound) {
