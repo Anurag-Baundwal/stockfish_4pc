@@ -59,6 +59,32 @@ constexpr FeatureIndex feature_index(Piece piece, Square square, Color viewpoint
     return FeatureIndex(((role * PieceTypeDimensions + int(pt) - 1) * SquareDimensions) + sq);
 }
 
+// The king bucket of a view: where its own king stands, relative to its home
+// square on file 7 of its back rank, with the queen's side (files 0-6) apart
+// from the king's side. In test 11's data the king is at home in 53% of
+// positions: 92% with 57 or more pieces, 14% with 25 to 32. A view without a
+// king uses bucket 0.
+constexpr int king_bucket(Color viewpoint, Square kingSquare) {
+    if (!is_ok(kingSquare))
+        return 0;
+
+    const int f = int(relative_file(viewpoint, kingSquare));
+    const int r = int(relative_rank(viewpoint, kingSquare));
+
+    if (r == 0)
+        return f == 7 ? 0 : f < 7 ? 1 : 2;
+    if (r == 1)
+        return f < 7 ? 3 : 4;
+    if (r <= 3)
+        return f < 7 ? 5 : 6;
+    return 7;
+}
+
+// The features of a king bucket follow those of the buckets before it.
+constexpr FeatureIndex bucket_offset(int bucket) {
+    return FeatureIndex(bucket * PieceSquareDimensions);
+}
+
 // Lookup tables for the incremental update, which is too hot to redo the board
 // rotation: feature_index(piece, square, v) == pieceOffset[piece][v]
 // + compactSquare[square][v] for every piece and board square.
@@ -171,7 +197,16 @@ static_assert(compact_square_map_is_valid());
 static_assert(feature_tables_are_valid());
 static_assert(feature_index(R_PAWN, SQ_D1, RED) == 0);
 static_assert(feature_index(B_PAWN, SQ_D1, RED) == 6 * 160);
-static_assert(feature_index(Y_KING, SQ_K14, RED) < InputDimensions);
+static_assert(feature_index(Y_KING, SQ_K14, RED) < PieceSquareDimensions);
+// The kings' home squares, and Red's other buckets
+static_assert(king_bucket(RED, SQ_H1) == 0 && king_bucket(BLUE, SQ_A7) == 0
+              && king_bucket(YELLOW, SQ_G14) == 0 && king_bucket(GREEN, SQ_N8) == 0);
+static_assert(king_bucket(RED, SQ_D1) == 1 && king_bucket(RED, SQ_K1) == 2
+              && king_bucket(RED, SQ_G2) == 3 && king_bucket(RED, SQ_H2) == 4
+              && king_bucket(RED, SQ_A4) == 5 && king_bucket(RED, SQ_K3) == 6
+              && king_bucket(RED, SQ_H5) == 7);
+static_assert(king_bucket(RED, SQ_NONE) == 0);
+static_assert(bucket_offset(KingBuckets - 1) + PieceSquareDimensions == InputDimensions);
 
 }  // namespace Stockfish::Eval::NNUE::Features
 

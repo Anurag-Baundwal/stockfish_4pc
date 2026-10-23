@@ -11,7 +11,7 @@ namespace Stockfish {
 namespace Eval {
 
 // The default net name is also used by the build to embed the network.
-#define EvalFileDefaultName "nn-3dc4947bd06de3f7.nnue"
+#define EvalFileDefaultName "nn-a1fabddb2e544a2d.nnue"
 
 // The search uses the network's output times NetworkScale / 1000. The network
 // was trained on the scores of nn-ca67400731c5f559, whose evaluations the
