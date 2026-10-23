@@ -11,7 +11,7 @@ namespace Stockfish {
 namespace Eval {
 
 // The default net name is also used by the build to embed the network.
-#define EvalFileDefaultName "nn-3dc4947bd06de3f7.nnue"
+#define EvalFileDefaultName "nn-151b5fa3ffc108d6.nnue"
 
 // The search uses the network's output times NetworkScale / 1000. The network
 // was trained on the scores of nn-ca67400731c5f559, whose evaluations the
@@ -22,8 +22,8 @@ constexpr int NetworkScale = 1000;
 // given in hundredths of. Like Stockfish's NormalizeToPawnValue, it has to be
 // measured again for each new network: 83, the pawn of the previous
 // network's scaled evaluations, times this network's mean |eval| over those
-// (1.067).
-constexpr int NormalizeToPawnValue = 89;
+// (1.088).
+constexpr int NormalizeToPawnValue = 90;
 
 } // namespace Eval
 } // namespace Stockfish
