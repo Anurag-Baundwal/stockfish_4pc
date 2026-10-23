@@ -66,11 +66,13 @@ class alignas(CacheLineSize) Accumulator {
     void refresh(const Position& pos, const Network& network, Color view, RefreshCache& cache);
     // Updates the views in the mask. Requires previous.valid_for(network,
     // view) for each of them and a dirty list built by push() that keeps
-    // their kings in their buckets.
+    // their kings in their buckets. Backward, previous is the position after
+    // the dirty list's move and this one the position before it.
     void update_from(const Accumulator& previous,
                      const DirtyFeatures& dirty,
                      const Network&       network,
-                     std::uint8_t         views);
+                     std::uint8_t         views,
+                     bool                 backward = false);
 
     const Lanes& lanes() const noexcept { return accumulation_; }
     const PsqtLanes& psqt_lanes() const noexcept { return psqtAccumulation_; }

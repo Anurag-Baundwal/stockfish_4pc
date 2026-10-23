@@ -75,6 +75,13 @@ bool changes_king_bucket(const DirtyFeatures& dirty, Color view, int bucket) {
     return current != bucket;
 }
 
+bool moves_piece(const DirtyFeatures& dirty, Piece piece) {
+    for (std::size_t i = 0; i < dirty.count; ++i)
+        if (dirty.changes[i].piece == piece)
+            return true;
+    return false;
+}
+
 bool moves_king(const DirtyFeatures& dirty) {
     for (std::size_t i = 0; i < dirty.count; ++i)
         if (type_of(dirty.changes[i].piece) == KING)
@@ -221,9 +228,9 @@ void Accumulator::refresh(const Position& pos,
 void Accumulator::update_from(const Accumulator& previous,
                               const DirtyFeatures& dirty,
                               const Network&       network,
-                              std::uint8_t         views) {
+                              std::uint8_t         views,
+                              bool                 backward) {
     assert(dirty.count <= DirtyFeatures::MaxChanges);
-    track(network);
 
     // Each view is loaded once, updated in registers and stored once.
     for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
@@ -260,7 +267,7 @@ void Accumulator::update_from(const Accumulator& previous,
             const std::int16_t* weights     = network.feature_weights(feature);
             const std::int32_t* psqtWeights = network.psqt_weights(feature);
 
-            if (change.delta > 0)
+            if ((change.delta > 0) != backward)
             {
                 for (std::size_t k = 0; k < NumRegs; ++k)
                     acc[k] = vec_add_16(acc[k], vec_load_16(weights + k * Lanes16));
@@ -292,7 +299,7 @@ void Accumulator::update_from(const Accumulator& previous,
             const std::int16_t* weights = network.feature_weights(feature);
             const std::int32_t* psqt    = network.psqt_weights(feature);
 
-            if (change.delta > 0)
+            if ((change.delta > 0) != backward)
             {
                 for (std::size_t j = 0; j < AccumulatorDimensions; ++j)
                     lane[j] += weights[j];
@@ -313,7 +320,17 @@ void Accumulator::update_from(const Accumulator& previous,
 #endif
     }
 
-    computed_ |= views;
+    // Updating every view needs no check of the other views' network
+    if (views == (1 << COLOR_NB) - 1)
+    {
+        networkChecksum_ = network.checksum();
+        computed_        = views;
+    }
+    else
+    {
+        track(network);
+        computed_ |= views;
+    }
 }
 
 void RefreshCache::clear(const Network& network) {
@@ -400,7 +417,7 @@ Value AccumulatorStack::evaluate(const Position& pos, const Network& network) {
     // uncomputed, so that entry decides between an update and a refresh,
     // unless the view's king changes bucket on the way. Then, as in
     // Stockfish, the current position is refreshed, through the cache.
-    std::array<std::size_t, COLOR_NB> ancestors;
+    std::array<std::size_t, COLOR_NB> ancestors, lows;
     std::size_t                       first     = depth_;
     std::uint8_t                      refreshes = 0;
     for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
@@ -415,6 +432,7 @@ Value AccumulatorStack::evaluate(const Position& pos, const Network& network) {
             update = !changes_king_bucket(entries_[i].dirty, view,
                                           entries_[ancestor].accumulator.king_bucket(view));
 
+        lows[view] = ancestor;
         if (!update)
         {
             refreshes |= 1 << view;
@@ -436,8 +454,25 @@ Value AccumulatorStack::evaluate(const Position& pos, const Network& network) {
     }
 
     for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
-        if (refreshes & (1 << viewpoint))
-            entries_[depth_].accumulator.refresh(pos, network, Color(viewpoint), cache_);
+    {
+        if (!(refreshes & (1 << viewpoint)))
+            continue;
+
+        const Color view = Color(viewpoint);
+        entries_[depth_].accumulator.refresh(pos, network, view, cache_);
+
+        // As in Stockfish, the entries back to the king's last move are
+        // computed backwards from here, so that the positions after that
+        // move update from them instead of refreshing again.
+        const Piece king = make_piece(view, KING);
+        std::size_t last = depth_;
+        while (last > lows[view] + 1 && !moves_piece(entries_[last].dirty, king))
+            --last;
+        if (moves_piece(entries_[last].dirty, king))
+            for (std::size_t i = depth_; i > last; --i)
+                entries_[i - 1].accumulator.update_from(entries_[i].accumulator, entries_[i].dirty,
+                                                        network, 1 << view, true);
+    }
 
     return network.evaluate(entries_[depth_].accumulator, pos);
 }
