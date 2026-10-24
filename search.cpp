@@ -702,7 +702,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
     // If the static evaluation is high enough above beta, we assume the node
     // will fail high. We use Stockfish 11's safe margins and restrict it
-    // to shallow depths. Crucially, we avoid pruning ttPv nodes.
+    // to shallow depths. Crucially, we avoid pruning ttPv nodes. Like
+    // Stockfish master, return a value between beta and eval.
     if (!PvNode
         && !ss->inCheck
         && !ss->ttPv
@@ -712,7 +713,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
     {
-        return eval;
+        return (661 * beta + 363 * eval) / 1024;
     }
 
     // Step 7. Null move search with verification search
