@@ -728,8 +728,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !is_loss(beta)
         && !partnerInCheck())
     {
-        // Null move dynamic reduction based on depth
-        Depth R = 7 + depth / 3;
+        // Null move dynamic reduction based on depth and eval
+        Depth R = 7 + depth / 3 + std::max((ss->staticEval - beta) / 256, 0);
         
         do_null_move(pos, st, ss);
 
