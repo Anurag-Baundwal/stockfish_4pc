@@ -1078,10 +1078,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
 
-    // // Adjust best value for fail high cases 
-    // // (Commented out for now since strength tests indicate that it might be causing a slight regression)
-    // if (bestValue >= beta && !is_decisive(bestValue) && !is_decisive(alpha))
-    //     bestValue = (bestValue * depth + beta) / (depth + 1);
+    // Adjust best value for fail high cases
+    if (bestValue >= beta && !is_decisive(bestValue) && !is_decisive(alpha))
+        bestValue = (bestValue * depth + beta) / (depth + 1);
 
     // Step 14. Checkmate and stalemate resolution
     if (moveCount == 0) {
