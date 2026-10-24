@@ -766,6 +766,12 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     if (!ss->followPV && !ss->inCheck && !allNode && depth >= 6 && !ttData.move && priorReduction <= 3)
         depth--;
 
+    // Step 7.8. A small ProbCut idea
+    Value probCutBeta = beta + 428;
+    if ((ttData.bound & BOUND_LOWER) && ttData.depth >= depth - 4 && ttData.value >= probCutBeta
+        && !is_decisive(beta) && is_valid(ttData.value) && !is_decisive(ttData.value))
+        return probCutBeta;
+
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
