@@ -708,6 +708,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << evalDiff * 11;
     }
 
+    // Step 6.4. Razoring
+    // If eval is really low, skip search entirely and return the qsearch value.
+    // Not when the next player or our partner is in check, since a king
+    // capture can follow.
+    if (allNode
+        && !ss->inCheck
+        && !excludedMove
+        && eval < alpha - 342 * depth
+        && !enemy1InCheck()
+        && !partnerInCheck())
+        return qsearch<NonPV>(pos, ss, alpha, beta);
+
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
     // If the static evaluation is high enough above beta, we assume the node
     // will fail high. We use Stockfish 11's safe margins and restrict it
