@@ -698,7 +698,17 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 return ttData.value;
         }
     }
-    
+
+    // Use static evaluation difference to improve quiet move ordering
+    if (!ss->inCheck && ((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
+    {
+        int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -189, 194) + 60;
+
+        Color prevPlayer = us;
+        --prevPlayer; // The player who made the previous move
+        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << evalDiff * 11;
+    }
+
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
     // If the static evaluation is high enough above beta, we assume the node
     // will fail high. We use Stockfish 11's safe margins and restrict it
