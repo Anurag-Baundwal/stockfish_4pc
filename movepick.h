@@ -34,6 +34,13 @@ class MovePicker {
                const CapturePieceToHistory* cph,
                const PieceToHistory** ch);
 
+    // Constructor for ProbCut: we generate captures with Static Exchange
+    // Evaluation (SEE) greater than or equal to the given threshold.
+    MovePicker(const Position& p,
+               Move ttm,
+               int th,
+               const CapturePieceToHistory* cph);
+
     Move next_move();
     void skip_quiet_moves();
 
@@ -55,6 +62,7 @@ class MovePicker {
     Move            ttMove;
     ExtMove *       cur, *endCur, *endBadCaptures, *endCaptures, *endGenerated;
     int             stage;
+    int             threshold;
     Depth           depth;
     bool            skipQuiets = false;
     ExtMove         moves[MAX_MOVES];
