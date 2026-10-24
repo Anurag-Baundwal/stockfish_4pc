@@ -701,18 +701,26 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
     
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
     // If the static evaluation is high enough above beta, we assume the node
-    // will fail high. We use Stockfish 11's safe margins and restrict it
-    // to shallow depths. Crucially, we avoid pruning ttPv nodes.
-    if (!PvNode
+    // will fail high. The depth condition is important for mate finding.
+    if (!ss->ttPv
         && !ss->inCheck
-        && !ss->ttPv
         && !excludedMove
-        && depth < 6
-        && eval - Value(217 * (depth - improving)) >= beta
-        && eval < VALUE_KNOWN_WIN
+        && depth < 19
+        && eval >= beta
+        && (!ttData.move || ttCapture)
+        && !is_loss(beta)
+        && !is_win(eval)
         && !partnerInCheck())
     {
-        return eval;
+        Value futilityMult = std::min(45 + depth * 4, 85);
+        futilityMult -= 20 * !ss->ttHit;
+
+        Value futilityMargin = futilityMult * depth
+                             - (2789 * improving + 335 * opponentWorsening) * futilityMult / 1024
+                             + std::abs(correctionValue) / 198435;
+
+        if (eval - futilityMargin >= beta)
+            return (661 * beta + 363 * eval) / 1024;
     }
 
     // Step 7. Null move search with verification search
