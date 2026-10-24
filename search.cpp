@@ -966,6 +966,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
         r -= ss->statScore * 428 / 4096;
 
+        if (!capture && !is_decisive(alpha))
+            r += 3 * std::clamp(alpha - eval, -64, 96);
+
         if (allNode)
             r += r * 273 / (256 * depth + 260);
 
