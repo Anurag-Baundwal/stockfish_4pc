@@ -243,10 +243,8 @@ bool Search::Worker::iterative_deepening() {
 
     size_t multiPV = std::min(size_t(options["MultiPV"]), rootMoves.size());
 
-    /*
-    // [COMMENTED OUT] Stockfish 18 tracker for aspiration window depth reductions
     int searchAgainCounter = 0;
-    */
+    int failHighRecovery   = 0;
 
     // Age the main history
     for (int c = 0; c < COLOR_NB; ++c)
@@ -268,11 +266,8 @@ bool Search::Worker::iterative_deepening() {
         pvIdx = 0;
         pvLast = 0;
 
-        /*
-        // [COMMENTED OUT] Update the search again counter
         if (!threads.increaseDepth)
             searchAgainCounter++;
-        */
 
         // MultiPV loop. We perform a full root search for each PV line
         for (pvIdx = 0; pvIdx < multiPV; ++pvIdx) {
@@ -289,24 +284,17 @@ bool Search::Worker::iterative_deepening() {
             // high/low, re-search with a bigger window until we don't fail
             // high/low anymore.
             int failedHighCnt = 0;
+            if (!pvIdx)
+                failHighRecovery = std::max(0, failHighRecovery - 2);
             while (true) {
-                
-                /*
-                // [COMMENTED OUT] Stockfish 18 depth adjustment for aspiration window re-searches.
-                //
-                // Note for 4PC: Modern Stockfish reaches very high depths (30+) and uses Late 
-                // Move Reductions (LMR). Lowering the depth by 1 or 2 plies on a fail-high 
-                // saves time and is safe there. However, since this 4PC engine searches at 
-                // much shallower true depths and lacks LMR, reducing the depth here causes it to 
-                // accept shallow scores as the "best" for the current rootDepth, causing huge Elo drops.
-                // Always re-search at full rootDepth until LMR/extensions are fully implemented.
 
-                Depth adjustedDepth = std::max(1, rootDepth - failedHighCnt - 3 * (searchAgainCounter + 1) / 4);
-                */
-
-                // Use strict rootDepth instead of adjustedDepth
+                // Adjust the effective depth searched, but ensure at least one
+                // effective increment for every four searchAgain steps (see
+                // Stockfish issue #2717).
+                Depth adjustedDepth = std::max(1, rootDepth - failedHighCnt - failHighRecovery
+                                                    - 3 * (searchAgainCounter + 1) / 4);
                 rootDelta = beta - alpha;
-                bestValue = search<Root>(rootPos, ss, alpha, beta, rootDepth, false);
+                bestValue = search<Root>(rootPos, ss, alpha, beta, adjustedDepth, false);
 
                 // Bring the best move to the front
                 std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size());
@@ -340,6 +328,10 @@ bool Search::Worker::iterative_deepening() {
 
                 assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
             }
+
+            // Gradually increase depth after reduced depth search
+            if (failedHighCnt > 0 && !pvIdx)
+                failHighRecovery = (failedHighCnt + 1) / 2 + 2;
 
             // Sort the PV lines searched so far so the GUI shows them in score order
             std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1);
