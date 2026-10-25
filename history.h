@@ -26,6 +26,10 @@ constexpr int MOVE_HISTORY_SIZE        = 65536;
 constexpr int UINT_16_HISTORY_SIZE     = std::numeric_limits<uint16_t>::max() + 1;
 constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
 constexpr int CORRECTION_HISTORY_LIMIT = 1024;
+constexpr int PAWN_HISTORY_BASE_SIZE   = 2048;  // has to be a power of 2
+
+static_assert((PAWN_HISTORY_BASE_SIZE & (PAWN_HISTORY_BASE_SIZE - 1)) == 0,
+              "PAWN_HISTORY_BASE_SIZE has to be a power of 2");
 
 // StatsEntry is the container of various numerical statistics. We use a class
 // instead of a naked value to directly call history update operator<<() on
@@ -90,6 +94,11 @@ using PieceToHistory = Stats<std::int16_t, 30000, DENSE_PIECE_NB, SQUARE_NB>;
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB>;
 
+// PawnHistory is addressed by the pawn structure and a move's [dense piece][to].
+// It is shared by the threads, so its entries are atomic.
+using PawnHistory = MultiArray<StatsEntry<std::int16_t, 8192, true>,
+                               PAWN_HISTORY_BASE_SIZE, DENSE_PIECE_NB, SQUARE_NB>;
+
 // Correction histories record differences between the static evaluation of
 // positions and their search score. It is used to improve the static evaluation
 // used by some search heuristics.
@@ -143,7 +152,15 @@ struct SharedHistories {
         return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
     }
 
+    auto& pawn_entry(const Position& pos) {
+        return pawnHistory[pos.pawn_key() & (PAWN_HISTORY_BASE_SIZE - 1)];
+    }
+    const auto& pawn_entry(const Position& pos) const {
+        return pawnHistory[pos.pawn_key() & (PAWN_HISTORY_BASE_SIZE - 1)];
+    }
+
     UnifiedCorrectionHistory correctionHistory;
+    PawnHistory              pawnHistory;
 };
 
 namespace Detail {

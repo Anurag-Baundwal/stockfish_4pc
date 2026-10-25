@@ -132,6 +132,7 @@ void Search::Worker::clear() {
 
     if (is_mainthread()) {
         sharedHistory.correctionHistory.fill(0);
+        sharedHistory.pawnHistory.fill(-1338);
     }
 
     for (auto& to : continuationCorrectionHistory)
@@ -477,6 +478,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
     pos.do_move(move, st, &tt);
 
     const Color them = pos.side_to_move();
+    prefetch(&sharedHistory.pawn_entry(pos)[dense_piece(pc)][move.to_sq()]);
     prefetch(&sharedHistory.pawn_correction_entry(pos)[them]);
     prefetch(&sharedHistory.minor_piece_correction_entry(pos)[them]);
     for (int c = 0; c < COLOR_NB; ++c)
@@ -771,7 +773,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
     // Prepare to search the moves
-    MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist);
+    MovePicker mp(pos, ttData.move, depth, &mainHistory, &captureHistory, contHist, &sharedHistory);
 
     value = bestValue;
     int moveCount = 0;
@@ -856,7 +858,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 if (!ss->followPV || !PvNode) {
 
                     int history = (*contHist[0])[dense_piece(movedPiece)][move.to_sq()]
-                                + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()];
+                                + (*contHist[1])[dense_piece(movedPiece)][move.to_sq()]
+                                + sharedHistory.pawn_entry(pos)[dense_piece(movedPiece)][move.to_sq()];
 
                     history += 71 * mainHistory[us][move.raw() & 0xFFFF] / 32;
 
@@ -1110,6 +1113,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         Color prevPlayer = pos.side_to_move();
         --prevPlayer; // Get the player who made the previous move
         mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * 235 / 32768;
+
+        if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
+            sharedHistory.pawn_entry(pos)[dense_piece(pos.piece_on(prevSq))][prevSq]
+              << scaledBonus * 324 / 8192;
     } else if (priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior capture countermove that caused the fail low
         PieceType capturedType = type_of(pos.captured_piece());
@@ -1260,7 +1267,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     const PieceToHistory* contHist[] = {(ss - 1)->continuationHistory};
 
     // Initialize a MovePicker object for the current position
-    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
+    MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist,
+                  &sharedHistory);
 
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
@@ -1556,6 +1564,9 @@ void update_quiet_histories(
     Color us = pos.side_to_move();
     workerThread.mainHistory[us][move.raw() & 0xFFFF] << bonus;
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 894 / 1024);
+
+    workerThread.sharedHistory.pawn_entry(pos)[dense_piece(pos.moved_piece(move))][move.to_sq()]
+      << bonus * (bonus > -4 ? 1104 : 459) / 1024;
 }
 
 } // namespace
