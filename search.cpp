@@ -57,7 +57,7 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
                     + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
                   : 8;
 
-    return 12153 * pcv + 8620 * micv + 12355 * npcv + 7982 * cntcv;
+    return 9115 * pcv + 6465 * micv + 9266 * npcv + 5987 * cntcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
