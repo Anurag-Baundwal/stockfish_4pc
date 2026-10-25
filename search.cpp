@@ -473,8 +473,19 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
 
     // Preferable over fetch_add to avoid locking instructions
     nodes.store(nodes.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-    
+
+    // Threat-input cost simulation: the edges of the moving and the captured
+    // piece before the move, and of the arriving piece after it
+    Eval::NNUE::ThreatChanges threats;
+    Eval::NNUE::append_piece_threats(pos, move.from_sq(), pc, true, threats);
+    Eval::NNUE::append_piece_threats(pos, move.to_sq(), pos.piece_on(move.to_sq()), true, threats);
+
     pos.do_move(move, st, &tt);
+
+    Eval::NNUE::append_piece_threats(pos, move.to_sq(), pos.piece_on(move.to_sq()), false, threats);
+#if defined(THREAT_STATS)
+    dbg_mean_of(threats.count);
+#endif
 
     const Color them = pos.side_to_move();
     prefetch(&sharedHistory.pawn_correction_entry(pos)[them]);
@@ -485,6 +496,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
     const bool pushed = nnueAccumulator.push(st);
     assert(pushed);
     (void) pushed;
+    nnueAccumulator.set_threats(threats);
 
     if (ss != nullptr) {
         ss->currentMove = move;
