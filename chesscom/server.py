@@ -1,5 +1,9 @@
-# v27.2
-# New in v27.2:
+# v27.3
+# New in v27.3:
+# - Moved into chesscom/. Engine binaries are found in the repo root; API keys, server_dump.txt and
+#   assets/kings live next to this script. Works from any working directory.
+#
+# Previous in v27.2:
 # - Defers GUI arrow and Windows OS dependencies to load conditionally only when arrow flags are set.
 # - Gracefully disables arrow drawing if required dependencies are missing (enables headless/Android support).
 #
@@ -21,6 +25,8 @@ import time
 import math
 import uci_wrapper
 import threading
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))  # chesscom/: API keys, log, assets
 
 # --- HARDWARE DETECTION HELPER ---
 _CACHED_PHYSICAL_CORES = None
@@ -88,7 +94,7 @@ parser.add_argument('-arrows', '--arrows', action='store_true',
 parser.add_argument('-window_title', '--window_title', type=str, required=False,
     default="Bot-1")
 parser.add_argument('-king_path', '--king_path', type=str, required=False,
-    default="assets/kings")
+    default=os.path.join(SCRIPT_DIR, "assets", "kings"))
 parser.add_argument('-setup', '--setup', type=str, required=False,
     default="modern")
 parser.add_argument('-flip_perspective', '--flip_perspective', action='store_true',
@@ -148,10 +154,10 @@ _USE_PROD_SERVER = args.prod
 _BOT_NAME = 'TeamEnigma'
 _BOT_VERSION = 'v0.0.0'
 if _USE_PROD_SERVER:
-  _API_KEY_FILENAME = 'api_key_prod.txt'
+  _API_KEY_FILENAME = os.path.join(SCRIPT_DIR, 'api_key_prod.txt')
   _SERVER_URL = api.MAIN_SERVER_URL
 else:
-  _API_KEY_FILENAME = 'api_key_test.txt'
+  _API_KEY_FILENAME = os.path.join(SCRIPT_DIR, 'api_key_test.txt')
   _SERVER_URL = api.TEST_SERVER_URL
 
 # --- WINDOW SWITCHING UTILITIES ---
@@ -371,11 +377,11 @@ class Server:
   def __init__(self):
     self._token = _read_api_token(_API_KEY_FILENAME)
     if args.odds:
-      exe_path = 'stockfish_4pc_hce.exe' if os.name == 'nt' else './stockfish_4pc_hce'
-      if args.exe and args.exe != exe_path:
+      exe_path = uci_wrapper.default_exe('stockfish_4pc_hce')
+      if args.exe and os.path.normcase(os.path.abspath(args.exe)) != os.path.normcase(exe_path):
         print(f"[ODDS] Overriding specified engine '{args.exe}' with HCE engine ('{exe_path}') for odds mode.")
     else:
-      exe_path = args.exe or ('stockfish_4pc.exe' if os.name == 'nt' else './stockfish_4pc')
+      exe_path = args.exe or uci_wrapper.default_exe()
 
     self._uci = uci_wrapper.UciWrapper(
         args.num_threads, args.max_depth, args.ponder, args.hash_mb, exe_path=exe_path
@@ -1337,7 +1343,7 @@ class Server:
 
   def run(self):
     print(f"Connecting to {_SERVER_URL} via polling...")
-    log_file = "server_dump.txt"
+    log_file = os.path.join(SCRIPT_DIR, "server_dump.txt")
     last_logged_str = None
 
     while True:
@@ -1373,10 +1379,10 @@ class Server:
 if __name__ == '__main__':
   Server().run()
 
-# Usage:
-# python server.py --enable_tablebase false --ponder true --chat_eval true  # normal
-# python server.py --enable_tablebase false --ponder true --chat_eval true --fixed_movetime 650  # fast play
-# python server.py --enable_tablebase false --ponder true --chat_eval true --odds --exe_path "stockfish_4pc_hce.exe"  # odds
-# python server.py --enable_tablebase false --ponder true --chat_eval true --num_threads 4 --hash_mb 256  # for low resource usage
+# Usage (from the repo root):
+# python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true  # normal
+# python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true --fixed_movetime 650  # fast play
+# python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true --odds  # odds (uses stockfish_4pc_hce)
+# python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true --num_threads 4 --hash_mb 256  # for low resource usage
 
 # todo: make feedback controlled separately from chat_eval. disabled by default unless --enable_move_feedback is passed.

@@ -1,4 +1,7 @@
-# v5.2 
+# v5.3
+# Moved into chesscom/: the default engine binary is now looked up in the repo root, from any working directory.
+#
+# Previous in v5.2:
 # Added exe_path parameter to UciWrapper to support custom engine binary paths.
 # Added new_game() method to send 'ucinewgame' and sync with 'readyok' for hash/heuristic resets.
 
@@ -10,6 +13,13 @@ import os
 import subprocess
 import threading
 import re
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))  # chesscom/
+REPO_ROOT = os.path.dirname(SCRIPT_DIR)                  # where the engine binaries are built
+
+def default_exe(name: str = 'stockfish_4pc') -> str:
+  """Path of an engine binary in the repo root."""
+  return os.path.join(REPO_ROOT, name + ('.exe' if os.name == 'nt' else ''))
 
 # FENs for starting positions.
 START_FEN_RBG = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rK,rQ,rB,rN,rR,x,x,x"
@@ -96,7 +106,7 @@ class UciWrapper:
     self._num_threads = num_threads
     self._hash_mb = hash_mb
     self._move_overhead_ms = move_overhead_ms
-    self._exe_path = exe_path or ('stockfish_4pc.exe' if os.name == 'nt' else './stockfish_4pc')
+    self._exe_path = exe_path or default_exe()
     self._process = None
     self.create_process(num_threads, hash_mb, move_overhead_ms)
     self._max_depth = max_depth
@@ -109,7 +119,7 @@ class UciWrapper:
   def create_process(self, num_threads, hash_mb=512, move_overhead_ms=300, exe_path=None):
     if exe_path is not None:
       self._exe_path = exe_path
-    exe_name = self._exe_path or ('stockfish_4pc.exe' if os.name == 'nt' else './stockfish_4pc')
+    exe_name = self._exe_path or default_exe()
     
     self._process = subprocess.Popen(
         [exe_name],
