@@ -1,4 +1,4 @@
-"""Which PV moves to draw as arrows (no GUI code, so other scripts can import it)."""
+"""Which PV moves to draw as arrows, and the board marks that changes (no GUI code, so other scripts can import it)."""
 
 import re
 
@@ -46,3 +46,20 @@ def pv_arrows(pv: list, players: int = 1) -> list:
         prev_to[side] = to_sq
         arrows.append(move)
     return arrows or pv[:1]
+
+def marks(moves) -> set:
+    """The marks chess.com shows for these moves: an arrow for each move and a circle on each destination."""
+    result = set()
+    for move in moves:
+        m = MOVE_RE.match(move.lower())
+        if m:
+            result.add(('arrow', m.group(1), m.group(2)))
+            result.add(('circle', m.group(2)))
+    return result
+
+def mark_toggles(drawn: set, wanted: set) -> list:
+    """
+    The marks to draw again to turn `drawn` into `wanted`: on chess.com drawing an arrow or circle that is
+    already there removes it, so only the changed marks are touched. Stale marks first, then new ones.
+    """
+    return sorted(drawn - wanted) + sorted(wanted - drawn)

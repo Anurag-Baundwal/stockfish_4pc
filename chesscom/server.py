@@ -1,5 +1,11 @@
-# v27.6
-# New in v27.6:
+# v27.7
+# New in v27.7:
+# - When the arrows change, only the changed ones are drawn: a stale arrow is removed by drawing it again
+#   the same way (same direction), as chess.com toggles it, instead of clearing the board and redrawing
+#   all of them. The board is still cleared first after any move or calibration, when what's on screen
+#   isn't known (arrows.py marks / mark_toggles).
+#
+# Previous in v27.6:
 # - On each of its turns the server checks the calibration against the kings on screen (BoardLocator.verify),
 #   before drawing that turn's first arrows, and recalibrates when they aren't where the grid puts them.
 #   A calibration taken as a new game was found could see the previous game's board, still turned to the
@@ -33,7 +39,7 @@
 """Server for playing on chess.com."""
 
 import api
-from arrows import pv_arrows
+from arrows import pv_arrows, marks, mark_toggles
 import argparse
 import json
 import os
@@ -444,7 +450,9 @@ class Server:
 
     # --- GUI ARROW STATE & PV TRACKING ---
     self.arrow_lock = threading.Lock()
-    self.last_arrows = None
+    self.drawn_marks = None  # arrows and circles on screen; None = unknown, cleared before the next drawing
+    self._board_changed = False  # a move or a calibration since the marks were drawn
+    self._arrows_fen = None
     self._queued_arrows = None
     self.board_config = None
     self.last_calibration_time = 0
@@ -505,6 +513,7 @@ class Server:
     if self._locator is None:
       self._locator = BoardLocator(king_png_path=args.king_path, window_title=args.window_title)
     kings = _king_squares_from_fen(fen)
+    self._board_changed = True
     self.board_config = self._locator.calibrate(setup=args.setup, king_squares=kings if kings and len(kings) == 4 else None)
     
     if not self.board_config:
@@ -540,7 +549,7 @@ class Server:
           clear_px = self.algebraic_to_pixels("h8")
           pyautogui.click(clear_px)
           time.sleep(0.01)
-          self.last_arrows = None
+          self.drawn_marks = None
           self._queued_arrows = None
         except pyautogui.FailSafeException:
           self._stop_arrows()
@@ -566,8 +575,13 @@ class Server:
       # If newer arrows got queued while waiting for lock, skip these older ones
       if arrows != self._queued_arrows:
         return
+      # A move on the board may have cleared the marks, and a new calibration puts them elsewhere
+      if self._board_changed:
+        self._board_changed = False
+        self.drawn_marks = None
       # Check if already drawn
-      if arrows == self.last_arrows:
+      wanted = marks(arrows)
+      if wanted == self.drawn_marks:
         return
       # Stopped while waiting for the lock, or the mouse is in a corner: leave the mouse and window alone
       if not args.arrows or not self.board_config:
@@ -587,40 +601,45 @@ class Server:
         self.last_calibration_time = 0
         return
 
-      try:
-        clear_px = self.algebraic_to_pixels("h8")
-        pyautogui.click(clear_px)
-        time.sleep(0.01)
-      except pyautogui.FailSafeException:
-        self._stop_arrows()
-        return
-      except Exception:
-        pass
-
-      for move_str in arrows:
+      # Unknown until every gesture below has gone through
+      drawn, self.drawn_marks = self.drawn_marks, None
+      if drawn is None:
         try:
-          # Extracts coordinates and handles missing hyphens (e.g. h10h11q)
-          m = re.match(r'^([a-n]\d+)([a-n]\d+)', move_str.lower())
-          if m:
-            from_sq, to_sq = m.group(1), m.group(2)
-            from_px = self.algebraic_to_pixels(from_sq)
-            to_px = self.algebraic_to_pixels(to_sq)
+          clear_px = self.algebraic_to_pixels("h8")
+          pyautogui.click(clear_px)
+          time.sleep(0.01)
+        except pyautogui.FailSafeException:
+          self._stop_arrows()
+          return
+        except Exception:
+          pass
+        drawn = set()
 
+      # Only the changed arrows and circles: drawing one again removes it
+      complete = True
+      for mark in mark_toggles(drawn, wanted):
+        try:
+          if mark[0] == 'arrow':
+            from_px = self.algebraic_to_pixels(mark[1])
+            to_px = self.algebraic_to_pixels(mark[2])
             pyautogui.moveTo(from_px)
             time.sleep(0.002)
             pyautogui.dragTo(to_px[0], to_px[1], duration=0.001, button='right')
-
-            # Right click the destination to circle it
             time.sleep(0.003)
+          else:
+            # Right click the destination to circle it
+            to_px = self.algebraic_to_pixels(mark[1])
             pyautogui.click(to_px[0], to_px[1], button='right')
             time.sleep(0.002)
         except pyautogui.FailSafeException:
           self._stop_arrows()
           return
         except Exception as e:
-          print(f"[ARROWS] Failed to draw arrow for move '{move_str}': {e}")
+          print(f"[ARROWS] Failed to draw {mark[0]} {''.join(mark[1:])}: {e}")
+          complete = False
 
-      self.last_arrows = arrows
+      if complete:
+        self.drawn_marks = wanted
 
   def _handle_gameover(self):
     if not self._gameoverchat:
@@ -875,7 +894,7 @@ class Server:
             print("[INFO] Forcing arrow recalibration...")
             
           self.board_config = None
-          self.last_arrows = None
+          self.drawn_marks = None
           self._queued_arrows = None
           self._kings_to_verify = None
           self._game_number = pgn4_info.game_number
@@ -950,6 +969,11 @@ class Server:
         elif fen == '4PC': fen = uci_wrapper.START_FEN_NEW
         elif fen == '4PCb': fen = uci_wrapper.START_FEN_BY
         elif fen == '4PCn': fen = uci_wrapper.START_FEN_BYG
+
+        # Any player's move may have cleared the arrows on screen
+        if fen != self._arrows_fen:
+          self._arrows_fen = fen
+          self._board_changed = True
 
         is_my_turn = False
         active_color = fen.split('-')[0].lower()
