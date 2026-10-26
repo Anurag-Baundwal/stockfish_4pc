@@ -9,6 +9,7 @@
 #   and neither does our own move any more.
 # - A thinking break at the start of each search: arrows wait for 20% of the move's estimated time, at most
 #   2.5 s (uci_wrapper's arrow_delay_ms), then follow every PV; the depth 16 gate is gone.
+# - Faster drawing: pyautogui.PAUSE 0.01 s instead of its default 0.1 s after every mouse call.
 #
 # Previous in v27.6:
 # - On each of its turns the server checks the calibration against the kings on screen (BoardLocator.verify),
@@ -177,6 +178,8 @@ if args.arrows:
         from board_locator import BoardLocator, enable_corner_failsafe, mouse_in_corner
         # Pushing the mouse into a screen corner stops the arrows (see Server._stop_arrows)
         enable_corner_failsafe()
+        # pyautogui waits 0.1 s after every mouse call by default, 0.3 s for each arrow and its circle
+        pyautogui.PAUSE = 0.01
     except Exception as e:
         print(f"[ARROWS] Warning: Missing GUI dependencies ({e}). Disabling arrows.")
         args.arrows = False
@@ -640,14 +643,11 @@ class Server:
             from_px = self.algebraic_to_pixels(mark[1])
             to_px = self.algebraic_to_pixels(mark[2])
             pyautogui.moveTo(from_px)
-            time.sleep(0.002)
             pyautogui.dragTo(to_px[0], to_px[1], duration=0.001, button='right')
-            time.sleep(0.003)
           else:
             # Right click the destination to circle it
             to_px = self.algebraic_to_pixels(mark[1])
             pyautogui.click(to_px[0], to_px[1], button='right')
-            time.sleep(0.002)
         except pyautogui.FailSafeException:
           self._stop_arrows()
           return
