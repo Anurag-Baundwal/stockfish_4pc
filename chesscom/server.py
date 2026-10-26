@@ -2,8 +2,13 @@
 # New in v27.7:
 # - When the arrows change, only the changed ones are drawn: a stale arrow is removed by drawing it again
 #   the same way (same direction), as chess.com toggles it, instead of clearing the board and redrawing
-#   all of them. The board is still cleared first after any move or calibration, when what's on screen
-#   isn't known (arrows.py marks / mark_toggles).
+#   all of them (arrows.py marks / mark_toggles). The board is still cleared first after a calibration,
+#   when what's on screen isn't known, or when none of the new arrows is drawn already (needs_clear).
+# - Arrows on every turn: the ponder search restarts on each other player's move, on the real position, so
+#   the arrows show the line of whoever is to move. Moves don't clear the arrows (chess.com keeps them),
+#   and neither does our own move any more.
+# - A thinking break at the start of each search: arrows wait for 20% of the move's estimated time, at most
+#   2.5 s (uci_wrapper's arrow_delay_ms), then follow every PV; the depth 16 gate is gone.
 #
 # Previous in v27.6:
 # - On each of its turns the server checks the calibration against the kings on screen (BoardLocator.verify),
@@ -39,7 +44,7 @@
 """Server for playing on chess.com."""
 
 import api
-from arrows import pv_arrows, marks, mark_toggles
+from arrows import pv_arrows, marks, mark_toggles, needs_clear
 import argparse
 import json
 import os
@@ -451,8 +456,7 @@ class Server:
     # --- GUI ARROW STATE & PV TRACKING ---
     self.arrow_lock = threading.Lock()
     self.drawn_marks = None  # arrows and circles on screen; None = unknown, cleared before the next drawing
-    self._board_changed = False  # a move or a calibration since the marks were drawn
-    self._arrows_fen = None
+    self._board_changed = False  # a calibration since the marks were drawn
     self._queued_arrows = None
     self.board_config = None
     self.last_calibration_time = 0
@@ -461,7 +465,9 @@ class Server:
 
     self._current_search_pvs = []  # Stack of PVs received during the active search
     self._pv_callback = self._on_pv_update
-    
+    self._ponder_on = False  # pondering the other players' turns until our next one
+    self._ponder_ply = None  # the ply the ponder search is on
+
     # --- FEEDBACK TRACKING STATE ---
     self._evals = {}
     self._feedback_given = {}
@@ -488,11 +494,22 @@ class Server:
     self._uci._max_depth = max_depth
 
   def _on_pv_update(self, pv: list):
-    """Callback wrapper that saves PV history for fallback logic and draws GUI arrows."""
+    """Saves PV history for fallback logic (arrows come from get_best_move's arrow_callback)."""
     if pv and isinstance(pv, list):
       self._current_search_pvs.append(pv)
-    if args.arrows:
-      self.display_arrows(pv)
+
+  def _move_estimate_ms(self, json_response, color: str, fallback_clock_ms: float) -> float:
+    """Estimated thinking time of `color`'s move, from its clock in the PGN, for the arrows' thinking break."""
+    base_time_ms = self._pgn4_info.base_time_ms
+    clock_ms = fallback_clock_ms
+    if 'pgn4' in json_response:
+      clock_ms = self._get_clock_from_pgn(json_response['pgn4'], color, base_time_ms, self._pgn4_info.start_color)
+    return uci_wrapper.estimate_move_ms(clock_ms, self._pgn4_info.incr_time_ms)
+
+  def _ponder(self, fen: str, move, estimated_move_ms: float):
+    # The ponder search draws arrows too (display_arrows returns when --arrows is off)
+    self._uci.ponder(fen, move, self._handle_gameover, arrow_callback=self.display_arrows,
+                     estimated_move_ms=estimated_move_ms)
 
   def _stop_arrows(self):
     """The mouse was pushed into a screen corner: stop all arrow drawing for the rest of this run."""
@@ -603,7 +620,7 @@ class Server:
 
       # Unknown until every gesture below has gone through
       drawn, self.drawn_marks = self.drawn_marks, None
-      if drawn is None:
+      if needs_clear(drawn, wanted):
         try:
           clear_px = self.algebraic_to_pixels("h8")
           pyautogui.click(clear_px)
@@ -644,6 +661,7 @@ class Server:
   def _handle_gameover(self):
     if not self._gameoverchat:
       self._gameoverchat = True
+      self._ponder_on = False
       self._api.chat('gg')
       self._uci.maybe_stop_ponder_thread()
 
@@ -896,6 +914,7 @@ class Server:
           self.board_config = None
           self.drawn_marks = None
           self._queued_arrows = None
+          self._ponder_on = False
           self._kings_to_verify = None
           self._game_number = pgn4_info.game_number
           
@@ -970,11 +989,6 @@ class Server:
         elif fen == '4PCb': fen = uci_wrapper.START_FEN_BY
         elif fen == '4PCn': fen = uci_wrapper.START_FEN_BYG
 
-        # Any player's move may have cleared the arrows on screen
-        if fen != self._arrows_fen:
-          self._arrows_fen = fen
-          self._board_changed = True
-
         is_my_turn = False
         active_color = fen.split('-')[0].lower()
         
@@ -988,7 +1002,13 @@ class Server:
             self._played_raw_moves_history[current_ply - 1] = getattr(self._pgn4_info, 'last_raw_move', self._pgn4_info.last_move)
         
         if not is_my_turn:
+            # Another player's turn: ponder their position, so the arrows show their line
+            if self._ponder_on and current_ply != self._ponder_ply:
+              self._ponder_ply = current_ply
+              self._uci.maybe_stop_ponder_thread()
+              self._ponder(fen, None, self._move_estimate_ms(json_response, active_color, self._pgn4_info.base_time_ms))
             return False
+        self._ponder_on = False
 
         # The first arrows drawn this turn check the calibration against the kings on screen first
         if args.arrows and self.board_config:
@@ -1069,6 +1089,7 @@ class Server:
                   movetime_ms=abort_safe_movetime_ms,
                   gameover_callback=self._handle_gameover,
                   pv_callback=self._pv_callback,
+                  arrow_callback=self.display_arrows,
                   last_move=self._pgn4_info.last_move)
           elif self._odds_mode_active and not self._odds_achieved:
               was_odds_blunder_turn = True
@@ -1083,6 +1104,7 @@ class Server:
                   movetime_ms=odds_movetime_ms,
                   gameover_callback=self._handle_gameover,
                   pv_callback=self._pv_callback,
+                  arrow_callback=self.display_arrows,
                   last_move=self._pgn4_info.last_move,
                   multipv=multipv_req)
           else:
@@ -1093,6 +1115,7 @@ class Server:
                       movetime_ms=args.fixed_movetime,
                       gameover_callback=self._handle_gameover,
                       pv_callback=self._pv_callback,
+                      arrow_callback=self.display_arrows,
                       last_move=self._pgn4_info.last_move,
                       multipv=1)
               elif args.fixed_nodes > 0 and not self._has_engine_opponent:
@@ -1101,6 +1124,7 @@ class Server:
                       nodes=args.fixed_nodes,
                       gameover_callback=self._handle_gameover,
                       pv_callback=self._pv_callback,
+                      arrow_callback=self.display_arrows,
                       last_move=self._pgn4_info.last_move,
                       multipv=1)
               else:
@@ -1125,6 +1149,7 @@ class Server:
                       inc_ms=int(scaled_incr_ms),
                       gameover_callback=self._handle_gameover,
                       pv_callback=self._pv_callback,
+                      arrow_callback=self.display_arrows,
                       last_move=self._pgn4_info.last_move,
                       multipv=1)
               
@@ -1175,6 +1200,7 @@ class Server:
                       inc_ms=int(incr_ms * reverify_mult),
                       gameover_callback=self._handle_gameover,
                       pv_callback=self._pv_callback,
+                      arrow_callback=self.display_arrows,
                       last_move=self._pgn4_info.last_move,
                       multipv=1
                   )
@@ -1444,13 +1470,16 @@ class Server:
         api_move = _format_move_for_api(move)
         self._api.play(api_move)
 
-        time.sleep(0.001)
-        self.clear_arrows()
+        # The arrows stay: they change only when a later PV does
 
         # Skip pondering if actively searching for bad moves to avoid TT pollution
         if args.ponder and is_playing_seriously:
-          # The ponder search draws arrows too (display_arrows returns when --arrows is off)
-          self._uci.ponder(fen, move, self._handle_gameover, pv_callback=self.display_arrows)
+          # The next player's turn; each later move restarts the ponder search on the real position
+          colors = ['r', 'b', 'y', 'g']
+          next_color = colors[(colors.index(active_color) + 1) % 4] if active_color in colors else active_color
+          self._ponder_on = True
+          self._ponder_ply = current_ply + 1
+          self._ponder(fen, move, self._move_estimate_ms(json_response, next_color, self._pgn4_info.base_time_ms))
 
     return False
 

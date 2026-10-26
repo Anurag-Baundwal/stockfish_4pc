@@ -63,3 +63,8 @@ def mark_toggles(drawn: set, wanted: set) -> list:
     already there removes it, so only the changed marks are touched. Stale marks first, then new ones.
     """
     return sorted(drawn - wanted) + sorted(wanted - drawn)
+
+def needs_clear(drawn, wanted: set) -> bool:
+    """Whether to clear the board (one click) and draw `wanted` afresh: what's on screen isn't known, or
+    none of the wanted arrows is drawn already, so retracing would only cost more gestures."""
+    return drawn is None or not any(mark[0] == 'arrow' and mark in drawn for mark in wanted)

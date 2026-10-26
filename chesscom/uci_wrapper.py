@@ -1,4 +1,10 @@
-# v5.4
+# v5.5
+# Arrows wait for a thinking break at the start of each search, then follow every PV (no depth 16 gate):
+# get_best_move and ponder take an arrow_callback, held back by DelayedPv for arrow_delay_ms of the move's
+# estimated time (estimate_move_ms); pv_callback still gets every PV at once. ponder's move may be None,
+# to ponder the given position itself.
+#
+# Previous in v5.4:
 # ponder() takes an optional pv_callback, called with each PV of the ponder search (from depth 16, as in
 # get_best_move), so the server can draw arrows while pondering.
 #
@@ -31,6 +37,56 @@ START_FEN_NEW = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,
 START_FEN_BYG = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yQ,yK,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gK/bK,bP,10,gP,gQ/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x"
 START_FEN_OLD = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yK,yQ,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bK,bP,10,gP,gQ/bQ,bP,10,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x"
 START_FEN_BY  = "R-0,0,0,0-1,1,1,1-1,1,1,1-0,0,0,0-0-x,x,x,yR,yN,yB,yQ,yK,yB,yN,yR,x,x,x/x,x,x,yP,yP,yP,yP,yP,yP,yP,yP,x,x,x/x,x,x,8,x,x,x/bR,bP,10,gP,gR/bN,bP,10,gP,gN/bB,bP,10,gP,gB/bQ,bP,10,gP,gQ/bK,bP,10,gP,gK/bB,bP,10,gP,gB/bN,bP,10,gP,gN/bR,bP,10,gP,gR/x,x,x,8,x,x,x/x,x,x,rP,rP,rP,rP,rP,rP,rP,rP,x,x,x/x,x,x,rR,rN,rB,rQ,rK,rB,rN,rR,x,x,x"
+
+ARROW_DELAY_SHARE = 0.20     # arrows wait for this share of the move's estimated time...
+ARROW_DELAY_MAX_MS = 2500    # ...but never longer than this
+
+def estimate_move_ms(time_left_ms: float = None, inc_ms: float = None, movetime_ms: float = None) -> float:
+  """A rough guess of a move's thinking time: a 40th of the clock plus the increment, or the movetime."""
+  if time_left_ms is not None:
+    return max(time_left_ms / 40.0 + (inc_ms or 0), 500)
+  return movetime_ms if movetime_ms is not None else 1000
+
+def arrow_delay_ms(estimated_move_ms: float) -> float:
+  """How long a search thinks before its arrows are drawn."""
+  return min(ARROW_DELAY_SHARE * estimated_move_ms, ARROW_DELAY_MAX_MS)
+
+class DelayedPv:
+  """
+  Holds a search's PVs back from `callback` until `delay_ms` has passed, then passes on the latest one at
+  once and every later one as it comes. Nothing gets through after close().
+  """
+  def __init__(self, callback: Callable[[list], None], delay_ms: float):
+    self._callback = callback
+    self._lock = threading.Lock()
+    self._latest = None
+    self._open = False
+    self._closed = False
+    self._timer = threading.Timer(delay_ms / 1000.0, self._open_gate)
+    self._timer.daemon = True
+    self._timer.start()
+
+  def __call__(self, pv: list):
+    with self._lock:
+      if self._closed:
+        return
+      if self._open:
+        self._callback(pv)
+      else:
+        self._latest = pv
+
+  def _open_gate(self):
+    with self._lock:
+      if self._closed:
+        return
+      self._open = True
+      if self._latest:
+        self._callback(self._latest)
+
+  def close(self):
+    with self._lock:
+      self._closed = True
+      self._timer.cancel()
 
 def get_move_response(process, response, pv_callback, gameover_callback):
   for line in iter(process.stdout.readline, ''):
@@ -88,7 +144,7 @@ def get_move_response(process, response, pv_callback, gameover_callback):
 
           # Only the #1 ranked move triggers standard PV callbacks and variables
           if mpv_idx == 1:
-            if depth >= 16 and pv_callback is not None:
+            if pv_callback is not None:
               pv_callback(pv)
             response['score_kind'] = score_kind
             response['score_val'] = score_val
@@ -115,6 +171,7 @@ class UciWrapper:
     self.create_process(num_threads, hash_mb, move_overhead_ms)
     self._max_depth = max_depth
     self._ponder_thread = None
+    self._ponder_arrows = None  # the ponder search's DelayedPv
     self._ponder_result = {}
     self._ponder_state = {'ponder_time': 0}
     self._team = None
@@ -207,6 +264,9 @@ class UciWrapper:
   #     self._ponder_thread = None
 
   def maybe_stop_ponder_thread(self):
+    if self._ponder_arrows is not None:
+      self._ponder_arrows.close()
+      self._ponder_arrows = None
     if self._ponder_thread is not None and self._ponder_thread.is_alive():
       self._process.stdin.write('stop\n')
       self._process.stdin.flush()
@@ -239,23 +299,28 @@ class UciWrapper:
   def set_team(self, team):
     self._team = team
 
-  def ponder(self, fen: str, move: str, gameover_callback, pv_callback: Callable[[list], None] = None):
+  def ponder(self, fen: str, move: str, gameover_callback, arrow_callback: Callable[[list], None] = None,
+             estimated_move_ms: float = 1000):
+    """Searches fen after move (or fen itself when move is None) until stopped."""
     if self._ponder_thread is not None and self._ponder_thread.is_alive():
       return
 
     print('Pondering...')
-    self.set_position(fen, [move])
+    self.set_position(fen, [move] if move else None)
     self._process.stdin.write('go infinite\n')
     self._process.stdin.flush()
-    
+
     self._ponder_result = {}
     self._ponder_state['ponder_time'] = 0
     start = time.time()
+    if arrow_callback is not None:
+      self._ponder_arrows = DelayedPv(arrow_callback, arrow_delay_ms(estimated_move_ms))
+    arrows = self._ponder_arrows
 
     def on_ponder_pv(pv):
       self._ponder_state['ponder_time'] = time.time() - start
-      if pv_callback is not None:
-        pv_callback(pv)
+      if arrows is not None:
+        arrows(pv)
 
     self._ponder_thread = threading.Thread(
         target=get_move_response,
@@ -285,20 +350,20 @@ class UciWrapper:
       movetime_ms: int = None,
       nodes: int = None,
       multipv: int = 1,
-      searchmoves: list = None):
-      
+      searchmoves: list = None,
+      arrow_callback: Callable[[list], None] = None):
+
     self.maybe_recreate_process()
     self.maybe_stop_ponder_thread()
 
     # Pass MultiPV setting to standard input
     self._process.stdin.write(f'setoption name MultiPV value {multipv}\n')
 
-    # Calculate an estimated move time to validate ponder hit safety
+    # Calculate an estimated move time to validate ponder hit safety, and for the arrows' thinking break
     if time_left_ms is not None and inc_ms is not None:
-        estimated_move_ms = max(time_left_ms / 40.0 + inc_ms, 500)
+        estimated_move_ms = estimate_move_ms(time_left_ms, inc_ms)
     else:
-        actual_movetime = movetime_ms if movetime_ms is not None else time_limit_ms
-        estimated_move_ms = actual_movetime if actual_movetime is not None else 1000
+        estimated_move_ms = estimate_move_ms(movetime_ms=movetime_ms if movetime_ms is not None else time_limit_ms)
 
     # ===== moving instantly is bad, hence commented out =====
     # if (self._ponder
@@ -348,9 +413,16 @@ class UciWrapper:
     self._process.stdin.flush()
 
     response = {}
+    arrows = DelayedPv(arrow_callback, arrow_delay_ms(estimated_move_ms)) if arrow_callback is not None else None
+    on_pv = pv_callback
+    if arrows is not None:
+      def on_pv(pv):
+        if pv_callback is not None:
+          pv_callback(pv)
+        arrows(pv)
     t = threading.Thread(
         target=get_move_response,
-        args=(self._process, response, pv_callback, gameover_callback))
+        args=(self._process, response, on_pv, gameover_callback))
     t.start()
     
     # Configure the python thread timeout slightly larger than the expected thinking time
@@ -361,6 +433,8 @@ class UciWrapper:
         timeout_sec = (actual_movetime / 1000.0) + 5.0 if actual_movetime is not None else 10.0
 
     t.join(timeout_sec)
+    if arrows is not None:
+      arrows.close()
 
     if t.is_alive():
       print('Warning: UCI subprocess timed out')
