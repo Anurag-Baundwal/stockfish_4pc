@@ -1,5 +1,8 @@
-# v27.4
-# New in v27.4:
+# v27.5
+# New in v27.5:
+# - Ponder searches draw arrows too (uci_wrapper.ponder's pv_callback).
+#
+# Previous in v27.4:
 # - --four_arrows draws one arrow for each player instead of only the best move, and the best move gets
 #   lichess-style manoeuvre arrows (the same piece's next moves while the chain lasts); see arrows.py.
 #   Arrows are redrawn only when the set changes.
@@ -1372,7 +1375,8 @@ class Server:
 
         # Skip pondering if actively searching for bad moves to avoid TT pollution
         if args.ponder and is_playing_seriously:
-          self._uci.ponder(fen, move, self._handle_gameover)
+          # The ponder search draws arrows too (display_arrows returns when --arrows is off)
+          self._uci.ponder(fen, move, self._handle_gameover, pv_callback=self.display_arrows)
 
     return False
 
