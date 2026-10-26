@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "benchmark.h"
-#include "evaluate.h"
 #include "misc.h"
 #include "movegen.h"
 #include "position.h"
@@ -126,8 +125,8 @@ std::string UCIEngine::format_score(Value v) {
     }
     else
     {
-        // Convert internal value to centipawns (1 pawn = NormalizeToPawnValue)
-        ss << "cp " << (v * 100 / Eval::NormalizeToPawnValue);
+        // Convert internal value to standard centipawns (1 Pawn = PawnValueEg)
+        ss << "cp " << (v * 100 / PawnValueEg);
     }
     return ss.str();
 }

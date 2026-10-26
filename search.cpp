@@ -1311,7 +1311,7 @@ TimePoint Search::Worker::elapsed_time() const {
 }
 
 Value Search::Worker::evaluate(const Position& pos) {
-    return Value(Eval::evaluate(pos) * Eval::SearchScale / 1000);
+    return Eval::evaluate(pos);
 }
 
 // Used to detect when we are out of available time and thus stop the search.
