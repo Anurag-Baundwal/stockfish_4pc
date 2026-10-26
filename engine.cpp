@@ -57,6 +57,12 @@ std::string executable_directory(const std::string& binaryPath) {
     return path.lexically_normal().string();
 }
 
+// All processors but one, which is left for the OS
+int default_threads() {
+    unsigned int hw = std::thread::hardware_concurrency();
+    return hw > 1 ? int(hw - 1) : 1;
+}
+
 }  // namespace
 
 Engine::Engine(const std::string& binaryPath) :
@@ -72,12 +78,12 @@ Engine::Engine(const std::string& binaryPath) :
     updateContext.onBestmove      = [](std::string_view, std::string_view){};
 
     // Register Options & Callbacks
-    options.add("Threads", Option(1, 1, MaxThreads, [this](const Option&) {
+    options.add("Threads", Option(default_threads(), 1, MaxThreads, [this](const Option&) {
         resize_threads();
         return thread_allocation_information_as_string();
     }));
 
-    options.add("Hash", Option(16, 1, MaxHashMB, [this](const Option& o) {
+    options.add("Hash", Option(256, 1, MaxHashMB, [this](const Option& o) {
         set_tt_size(o);
         return std::nullopt;
     }));

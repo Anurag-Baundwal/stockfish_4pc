@@ -146,7 +146,7 @@ endif
 # GCC PGO
 gcc-profile-make:
 	@mkdir -p profdir
-	$(MAKE) EXTRACXXFLAGS='-fprofile-generate=profdir' EXTRALDFLAGS='-fprofile-generate=profdir -lgcov' all
+	$(MAKE) EXTRACXXFLAGS='-fprofile-generate=profdir -fprofile-update=atomic' EXTRALDFLAGS='-fprofile-generate=profdir -lgcov' all
 
 gcc-profile-use:
 	$(MAKE) EXTRACXXFLAGS='-fprofile-use=profdir -fno-peel-loops -fno-tracer' EXTRALDFLAGS='-fprofile-use=profdir -lgcov' all
