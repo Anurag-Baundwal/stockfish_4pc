@@ -78,10 +78,12 @@ class BoardLocator:
             return (max_loc[0] + w // 2, max_loc[1] + h // 2)
         return None
 
-    def calibrate(self, setup: str = 'modern') -> Optional[Dict]:
+    def calibrate(self, setup: str = 'modern', king_squares: Optional[Dict[str, Tuple[int, int]]] = None) -> Optional[Dict]:
         """
         Main public method. Finds kings on the full screen using a two-step
         (light/dark) search, calculates geometry, and performs a sanity check.
+        king_squares gives the (col, row) each king stands on, e.g. {'R': (7, 0), ...}, for a board
+        that isn't at the start; without it the kings must be on their start squares for `setup`.
         NOTE: Assumes the correct window has ALREADY been brought to the foreground by the caller.
         """
         print("Taking a screenshot of the entire screen...")
@@ -121,67 +123,68 @@ class BoardLocator:
             return None
         
         print(f"\nAll kings found. Calculating board geometry for '{setup}' setup using vector math...")
-        return self._calculate_geometry(king_coords_raw, setup)
+        return self._calculate_geometry(king_coords_raw, setup, king_squares)
 
-    def _calculate_geometry(self, king_coords: Dict[str, np.ndarray], setup: str) -> Optional[Dict]:
+    def _calculate_geometry(self, king_coords: Dict[str, np.ndarray], setup: str,
+                            king_squares: Optional[Dict[str, Tuple[int, int]]] = None) -> Optional[Dict]:
         """
-        Uses vector math based on king positions to derive a universal board coordinate system.
-        The algebraic vectors and king positions change based on the game setup.
+        Uses vector math based on king positions to derive a universal board coordinate system:
+        pixel = a1 center + col * unit_vec_col + row * unit_vec_row, solved by least squares over the
+        four kings. The kings' algebraic positions are king_squares, or their start squares for the setup.
         """
-        vec_ry = king_coords['Y'] - king_coords['R']
-        vec_bg = king_coords['G'] - king_coords['B']
-        
-        # Define algebraic king positions (col, row) and the resulting matrix A for each setup
-        if setup == 'classic':
-            # R=h1(7,0), Y=g14(6,13) -> vec_ry = (-1, 13)
-            # B=a8(0,7), G=n7(13,6) -> vec_bg = (13, -1)
-            A = np.array([[-1, 13], [13, -1]])
+        # Algebraic king positions (col, row)
+        if king_squares:
+            king_alg = king_squares
+        elif setup == 'classic':
+            # R=h1, Y=g14, B=a8, G=n7
             king_alg = {'R': (7, 0), 'Y': (6, 13), 'B': (0, 7), 'G': (13, 6)}
         else: # Default to 'modern'
-            # R=h1(7,0), Y=g14(6,13) -> vec_ry = (-1, 13)
-            # B=a7(0,6), G=n8(13,7) -> vec_bg = (13, 1)
-            A = np.array([[-1, 13], [13, 1]])
+            # R=h1, Y=g14, B=a7, G=n8
             king_alg = {'R': (7, 0), 'Y': (6, 13), 'B': (0, 6), 'G': (13, 7)}
-        
-        if np.linalg.det(A) == 0:
-            print(f"!!! CRITICAL ERROR: Geometry matrix for setup '{setup}' is singular. Cannot calculate vectors.")
+        print(f"King squares: {king_alg}")
+
+        colors = ['R', 'B', 'Y', 'G']
+        A = np.array([[1.0, *king_alg[c]] for c in colors])
+        P = np.array([king_coords[c] for c in colors], dtype=float)
+        if np.linalg.matrix_rank(A) < 3:
+            print("!!! CRITICAL ERROR: The king squares are in a line. Cannot calculate vectors.")
             return None
-            
-        A_inv = np.linalg.inv(A)
-        
-        # Matrix of the two displacement vectors stacked as rows
-        vec_matrix_rows = np.vstack([vec_ry, vec_bg])
-        
-        # Solve the system of linear equations: U = A_inv * V
-        # The result is a 2x2 matrix where row 0 is U_col and row 1 is U_row
-        unit_vectors = np.dot(A_inv, vec_matrix_rows)
-        unit_vec_col, unit_vec_row = unit_vectors
+
+        # Rows of the solution: center of a1, unit vector for 1 column, unit vector for 1 row
+        (origin_a1_center_px, unit_vec_col, unit_vec_row), *_ = np.linalg.lstsq(A, P, rcond=None)
 
         square_size = (np.linalg.norm(unit_vec_col) + np.linalg.norm(unit_vec_row)) / 2.0
         print(f"Calculated average square size: {square_size:.2f} pixels")
-        
+
         print(f"Unit vector for 1 column (e.g., a->b): {unit_vec_col.round(2)}")
         print(f"Unit vector for 1 row (e.g., 1->2):   {unit_vec_row.round(2)}")
-
-        # Origin is calculated from the Red King's position, which is the same in both setups
-        origin_a1_center_px = king_coords['R'] - (7 * unit_vec_col)
         print(f"Calculated origin (center of a1): {origin_a1_center_px.round(1)}")
 
         print("\nPerforming sanity check by re-calculating king positions...")
         errors = {}
-        # The correct king_alg dictionary is used here based on the setup
-        for color, (col_offset, row_offset) in king_alg.items():
+        for color in colors:
+            col_offset, row_offset = king_alg[color]
             calculated_pos = origin_a1_center_px + col_offset * unit_vec_col + row_offset * unit_vec_row
             found_pos = king_coords[color]
             error_dist = np.linalg.norm(calculated_pos - found_pos)
             errors[color] = error_dist
             print(f"  - {color} King: Found at {found_pos.astype(int)}, Calculated at {calculated_pos.astype(int)}. Error: {error_dist:.2f} pixels.")
-        
+
         max_error = max(errors.values())
         if max_error > square_size / 3:
             print(f"!!! CRITICAL VALIDATION FAILED: Max error ({max_error:.1f}px) is too large. Calibration is unreliable.")
             return None
-            
+
+        # The board is only ever turned in steps of 90 degrees, with square cells. Without this check a wrong
+        # set of king squares can still fit exactly, as a rotated grid (e.g. all four kings castled vs. their
+        # start squares).
+        norms = [np.linalg.norm(unit_vec_col), np.linalg.norm(unit_vec_row)]
+        axis_aligned = all(min(abs(v[0]), abs(v[1])) < 0.1 * n for v, n in zip((unit_vec_col, unit_vec_row), norms))
+        if square_size < 5 or not axis_aligned or abs(norms[0] - norms[1]) > 0.1 * square_size:
+            print("!!! CRITICAL VALIDATION FAILED: The grid isn't axis-aligned with square cells, so the kings "
+                  "don't stand on the squares assumed. Calibration is unreliable.")
+            return None
+
         print("Sanity check passed. Calibration is valid.")
         
         return {

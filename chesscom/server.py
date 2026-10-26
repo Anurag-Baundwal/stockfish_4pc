@@ -3,6 +3,8 @@
 # - --four_arrows draws one arrow for each player instead of only the best move, and the best move gets
 #   lichess-style manoeuvre arrows (the same piece's next moves while the chain lasts); see arrows.py.
 #   Arrows are redrawn only when the set changes.
+# - Calibration uses the kings' squares in the current FEN, not their start squares, so a server started
+#   mid-game can draw arrows; board_locator rejects a grid that isn't axis-aligned with square cells.
 #
 # Previous in v27.3:
 # - Moved into chesscom/. Engine binaries are found in the repo root; API keys, server_dump.txt and
@@ -214,6 +216,27 @@ def switch_to_window_robust(partial_title: str) -> bool:
 def _read_api_token(filepath: str) -> str:
   with open(filepath) as f:
     return f.read().strip()
+
+def _king_squares_from_fen(fen: str):
+  """
+  The (col, row) each king stands on, e.g. {'R': (7, 0), ...}, read from a FEN4's board (its last
+  '-' field: 14 rows from rank 14 down, tokens like 'rK', 'x' or a count of empty squares).
+  Returns None for anything else ('4PC' shortcuts, gameOver), which means the start squares.
+  """
+  rows = fen.replace('\n', '').split('-')[-1].split('/')
+  if len(rows) != 14:
+    return None
+  kings = {}
+  for i, row in enumerate(rows):
+    col = 0
+    for token in row.split(','):
+      if token.isdigit():
+        col += int(token)
+        continue
+      if len(token) == 2 and token[1] == 'K' and token[0] in 'rbyg':
+        kings[token[0].upper()] = (col, 13 - i)
+      col += 1
+  return kings if len(kings) == 4 else None
 
 def _standardize_move(pgn_move: str, color: str = 'r', is_classic: bool = False) -> str:
     """
@@ -450,14 +473,15 @@ class Server:
     if args.arrows:
       self.display_arrows(pv)
 
-  def _calibrate_board(self):
+  def _calibrate_board(self, fen: str = ''):
     print(f"Calibrating board for arrow drawing in window '{args.window_title}'...")
     if not switch_to_window_robust(args.window_title):
       print(f"[ARROWS] Warning: Could not activate window '{args.window_title}'.")
       return
 
+    # The kings' squares in the current position, so a server started mid-game can calibrate too
     locator = BoardLocator(king_png_path=args.king_path, window_title=args.window_title)
-    self.board_config = locator.calibrate(setup=args.setup)
+    self.board_config = locator.calibrate(setup=args.setup, king_squares=_king_squares_from_fen(fen))
     
     if not self.board_config:
       print("[ARROWS] Warning: Board calibration failed. Ensure the board is fully visible.")
@@ -863,7 +887,7 @@ class Server:
         # Lazily calibrate once a valid board FEN is detected
         if args.arrows and not self.board_config:
             if time.time() - self.last_calibration_time > 5.0:
-                self._calibrate_board()
+                self._calibrate_board(fen)
                 self.last_calibration_time = time.time()
 
         if 'gameOver' in fen:
