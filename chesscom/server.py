@@ -1,5 +1,11 @@
-# v27.5
-# New in v27.5:
+# v27.6
+# New in v27.6:
+# - On each of its turns the server checks the calibration against the kings on screen (BoardLocator.verify),
+#   before drawing that turn's first arrows, and recalibrates when they aren't where the grid puts them.
+#   A calibration taken as a new game was found could see the previous game's board, still turned to the
+#   bot's old seat, and drew the whole game's arrows turned by 90 degrees.
+#
+# Previous in v27.5:
 # - Ponder searches draw arrows too (uci_wrapper.ponder's pv_callback).
 # - Pushing the mouse into a screen corner stops the arrows for the rest of the run, giving the mouse back:
 #   pyautogui's fail-safe on all four corners (it was off), checked before each window switch.
@@ -225,8 +231,8 @@ def _read_api_token(filepath: str) -> str:
 def _king_squares_from_fen(fen: str):
   """
   The (col, row) each king stands on, e.g. {'R': (7, 0), ...}, read from a FEN4's board (its last
-  '-' field: 14 rows from rank 14 down, tokens like 'rK', 'x' or a count of empty squares).
-  Returns None for anything else ('4PC' shortcuts, gameOver), which means the start squares.
+  '-' field: 14 rows from rank 14 down, tokens like 'rK', 'x' or a count of empty squares). Kings out of
+  the game ('dyK', drawn grey) are left out. Returns None for anything else ('4PC' shortcuts).
   """
   rows = fen.replace('\n', '').split('-')[-1].split('/')
   if len(rows) != 14:
@@ -241,7 +247,7 @@ def _king_squares_from_fen(fen: str):
       if len(token) == 2 and token[1] == 'K' and token[0] in 'rbyg':
         kings[token[0].upper()] = (col, 13 - i)
       col += 1
-  return kings if len(kings) == 4 else None
+  return kings
 
 def _standardize_move(pgn_move: str, color: str = 'r', is_classic: bool = False) -> str:
     """
@@ -442,6 +448,8 @@ class Server:
     self._queued_arrows = None
     self.board_config = None
     self.last_calibration_time = 0
+    self._locator = None
+    self._kings_to_verify = None  # Live kings of the position on our turn, checked once before drawing
 
     self._current_search_pvs = []  # Stack of PVs received during the active search
     self._pv_callback = self._on_pv_update
@@ -494,8 +502,10 @@ class Server:
       return
 
     # The kings' squares in the current position, so a server started mid-game can calibrate too
-    locator = BoardLocator(king_png_path=args.king_path, window_title=args.window_title)
-    self.board_config = locator.calibrate(setup=args.setup, king_squares=_king_squares_from_fen(fen))
+    if self._locator is None:
+      self._locator = BoardLocator(king_png_path=args.king_path, window_title=args.window_title)
+    kings = _king_squares_from_fen(fen)
+    self.board_config = self._locator.calibrate(setup=args.setup, king_squares=kings if kings and len(kings) == 4 else None)
     
     if not self.board_config:
       print("[ARROWS] Warning: Board calibration failed. Ensure the board is fully visible.")
@@ -560,13 +570,21 @@ class Server:
       if arrows == self.last_arrows:
         return
       # Stopped while waiting for the lock, or the mouse is in a corner: leave the mouse and window alone
-      if not args.arrows:
+      if not args.arrows or not self.board_config:
         return
       if mouse_in_corner():
         self._stop_arrows()
         return
 
       if not switch_to_window_robust(args.window_title):
+        return
+
+      # Once per turn: the board may have turned since calibrating (a calibration on the previous game's board)
+      kings, self._kings_to_verify = self._kings_to_verify, None
+      if kings and not self._locator.verify(self.board_config, kings):
+        print("[ARROWS] The kings on screen aren't where the calibration puts them (the board has turned or moved). Recalibrating.")
+        self.board_config = None
+        self.last_calibration_time = 0
         return
 
       try:
@@ -859,6 +877,7 @@ class Server:
           self.board_config = None
           self.last_arrows = None
           self._queued_arrows = None
+          self._kings_to_verify = None
           self._game_number = pgn4_info.game_number
           
           self._evals.clear()
@@ -947,6 +966,9 @@ class Server:
         if not is_my_turn:
             return False
 
+        # The first arrows drawn this turn check the calibration against the kings on screen first
+        if args.arrows and self.board_config:
+          self._kings_to_verify = _king_squares_from_fen(fen)
 
         move = None
         is_playing_seriously = True # default for tablebase/instant moves; overwritten below when we actually search

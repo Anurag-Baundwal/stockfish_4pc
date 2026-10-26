@@ -70,6 +70,15 @@ class BoardLocator:
 
     def _find_piece_center(self, screenshot: np.ndarray, template: np.ndarray) -> Optional[Tuple[int, int]]:
         """Finds the center of a given piece template within a screenshot."""
+        max_val, max_loc = self._match(screenshot, template)
+
+        if max_val >= self.confidence:
+            h, w = template.shape[:2]
+            return (max_loc[0] + w // 2, max_loc[1] + h // 2)
+        return None
+
+    def _match(self, screenshot: np.ndarray, template: np.ndarray) -> Tuple[float, Tuple[int, int]]:
+        """The best score of a piece template within a screenshot, and the top-left corner where it scores it."""
         # Ensure template has an alpha channel for masking
         if template.shape[2] < 4:
             print(f"Warning: Template is missing alpha channel. Results may be inaccurate.")
@@ -85,11 +94,7 @@ class BoardLocator:
             res = cv2.matchTemplate(screenshot_bgr, template_bgr, cv2.TM_CCORR_NORMED, mask=alpha_mask)
 
         _, max_val, _, max_loc = cv2.minMaxLoc(res)
-
-        if max_val >= self.confidence:
-            h, w = template.shape[:2]
-            return (max_loc[0] + w // 2, max_loc[1] + h // 2)
-        return None
+        return max_val, max_loc
 
     def calibrate(self, setup: str = 'modern', king_squares: Optional[Dict[str, Tuple[int, int]]] = None) -> Optional[Dict]:
         """
@@ -137,6 +142,66 @@ class BoardLocator:
         
         print(f"\nAll kings found. Calculating board geometry for '{setup}' setup using vector math...")
         return self._calculate_geometry(king_coords_raw, setup, king_squares)
+
+    def verify(self, board_config: Dict, king_squares: Dict[str, Tuple[int, int]]) -> bool:
+        """
+        Whether the board on screen still fits board_config. A calibration taken while the window still showed
+        an earlier game, with the kings on the same squares but the board turned to another seat, fits that
+        board exactly and passes every check in calibrate; once the new game is shown, its arrows are turned
+        by 90 or 180 degrees. king_squares gives the (col, row) of each king in the current position: each is
+        looked for around the pixel the grid gives its square, and the color whose template scores best there
+        decides (the threshold alone can't tell the colors apart: the red template scores 0.986 on a yellow
+        king). The grid fits when more kings are found of their own color than of another; a king that isn't
+        found (under an arrow, or not yet redrawn after its move) counts for neither, and so does a grey one
+        (its player is out), told apart by its saturation since it scores high on every template. A turned
+        board shows other colors' kings on the squares, a moved one none.
+        NOTE: Assumes the correct window has ALREADY been brought to the foreground by the caller.
+        """
+        try:
+            screenshot = pyautogui.screenshot()
+            screenshot_cv = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGB2BGRA)
+        except Exception as e:
+            print(f"Error capturing full-screen screenshot: {e}")
+            return True  # Can't tell: keep the grid
+
+        h, w = next(iter(self.king_templates.values()))['light'].shape[:2]
+        margin = int(board_config['square_size'] / 4)
+        passed = wrong = 0
+        for color, (col, row) in king_squares.items():
+            x, y = (board_config['origin_a1_center_px'] + col * board_config['unit_vec_col'] +
+                    row * board_config['unit_vec_row']).astype(int)
+            top, left = max(0, y - h // 2 - margin), max(0, x - w // 2 - margin)
+            crop = screenshot_cv[top:y + h // 2 + margin + 1, left:x + w // 2 + margin + 1]
+            if crop.shape[0] < h or crop.shape[1] < w:
+                continue
+            score, best, template, (bx, by) = self._best_king(crop)
+            if score < self.confidence:
+                continue
+            # A grey king (its player is out) scores high on every color's template: only a colored one counts
+            mask = template[:, :, 3] > 0
+            patch = crop[by:by + h, bx:bx + w, :3]
+            if self._saturation(patch, mask) < self._saturation(template[:, :, :3], mask) / 2:
+                continue
+            if best == color:
+                passed += 1
+            else:
+                wrong += 1
+        return passed > wrong
+
+    def _best_king(self, image: np.ndarray):
+        """(score, color, template, top-left corner) of the king template that scores best in the image."""
+        best = None
+        for color, pair in self.king_templates.items():
+            for template in pair.values():
+                score, loc = self._match(image, template)
+                if best is None or score > best[0]:
+                    best = (score, color, template, loc)
+        return best
+
+    @staticmethod
+    def _saturation(image_bgr: np.ndarray, mask: np.ndarray) -> float:
+        """Mean HSV saturation (0-255) of the pixels under the mask."""
+        return float(cv2.cvtColor(np.ascontiguousarray(image_bgr), cv2.COLOR_BGR2HSV)[:, :, 1][mask].mean())
 
     def _calculate_geometry(self, king_coords: Dict[str, np.ndarray], setup: str,
                             king_squares: Optional[Dict[str, Tuple[int, int]]] = None) -> Optional[Dict]:
