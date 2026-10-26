@@ -1,5 +1,10 @@
-# v27.3
-# New in v27.3:
+# v27.4
+# New in v27.4:
+# - --four_arrows draws one arrow for each player instead of only the best move, and the best move gets
+#   lichess-style manoeuvre arrows (the same piece's next moves while the chain lasts); see arrows.py.
+#   Arrows are redrawn only when the set changes.
+#
+# Previous in v27.3:
 # - Moved into chesscom/. Engine binaries are found in the repo root; API keys, server_dump.txt and
 #   assets/kings live next to this script. Works from any working directory.
 #
@@ -15,6 +20,7 @@
 """Server for playing on chess.com."""
 
 import api
+from arrows import pv_arrows
 import argparse
 import json
 import os
@@ -91,6 +97,8 @@ parser.add_argument('-max_depth', '--max_depth', type=int, required=False,
 # --- ARROW ARGS ---
 parser.add_argument('-arrows', '--arrows', action='store_true',
     help="Enable drawing PV arrows on the board during search.")
+parser.add_argument('-four_arrows', '--four_arrows', action='store_true',
+    help="Draw one arrow for each player instead of only the best move (implies --arrows).")
 parser.add_argument('-window_title', '--window_title', type=str, required=False,
     default="Bot-1")
 parser.add_argument('-king_path', '--king_path', type=str, required=False,
@@ -130,8 +138,8 @@ parser.add_argument(
     default=0, help="Fixed nodes per move (0 = disabled). Overrides dynamic time management.")
 args = parser.parse_args()
 
-# If perspective is flipped, treat arrows as enabled
-if args.flip_perspective:
+# If perspective is flipped or four arrows are asked for, treat arrows as enabled
+if args.flip_perspective or args.four_arrows:
     args.arrows = True
 
 # --- CONDITIONAL GUI ARROWS IMPORTS ---
@@ -402,8 +410,8 @@ class Server:
 
     # --- GUI ARROW STATE & PV TRACKING ---
     self.arrow_lock = threading.Lock()
-    self.last_arrowed_move = None
-    self._queued_arrow_move = None
+    self.last_arrows = None
+    self._queued_arrows = None
     self.board_config = None
     self.last_calibration_time = 0
 
@@ -481,8 +489,8 @@ class Server:
           clear_px = self.algebraic_to_pixels("h8")
           pyautogui.click(clear_px)
           time.sleep(0.01)
-          self.last_arrowed_move = None
-          self._queued_arrow_move = None
+          self.last_arrows = None
+          self._queued_arrows = None
         except Exception:
           pass
 
@@ -490,21 +498,23 @@ class Server:
     if not args.arrows or not self.board_config or not pv:
       return
 
-    best_move = pv[0]
-    
-    if best_move == self._queued_arrow_move:
-      return
-    self._queued_arrow_move = best_move
-    
-    threading.Thread(target=self._draw_pv_arrows_thread, args=(best_move,), daemon=True).start()
+    # The best move and its manoeuvre, or one move for each player with --four_arrows
+    arrows = tuple(pv_arrows(pv, 4 if args.four_arrows else 1))
 
-  def _draw_pv_arrows_thread(self, move_str: str):
+    # Only redraw when the arrows change
+    if arrows == self._queued_arrows:
+      return
+    self._queued_arrows = arrows
+
+    threading.Thread(target=self._draw_pv_arrows_thread, args=(arrows,), daemon=True).start()
+
+  def _draw_pv_arrows_thread(self, arrows: tuple):
     with self.arrow_lock:
-      # If a newer move got queued while waiting for lock, skip this older one
-      if move_str != self._queued_arrow_move:
+      # If newer arrows got queued while waiting for lock, skip these older ones
+      if arrows != self._queued_arrows:
         return
       # Check if already drawn
-      if move_str == self.last_arrowed_move:
+      if arrows == self.last_arrows:
         return
       
       if not switch_to_window_robust(args.window_title):
@@ -517,26 +527,27 @@ class Server:
       except Exception:
         pass
 
-      try:
-        # Extracts coordinates and handles missing hyphens (e.g. h10h11q)
-        m = re.match(r'^([a-n]\d+)([a-n]\d+)', move_str.lower())
-        if m:
-          from_sq, to_sq = m.group(1), m.group(2)
-          from_px = self.algebraic_to_pixels(from_sq)
-          to_px = self.algebraic_to_pixels(to_sq)
+      for move_str in arrows:
+        try:
+          # Extracts coordinates and handles missing hyphens (e.g. h10h11q)
+          m = re.match(r'^([a-n]\d+)([a-n]\d+)', move_str.lower())
+          if m:
+            from_sq, to_sq = m.group(1), m.group(2)
+            from_px = self.algebraic_to_pixels(from_sq)
+            to_px = self.algebraic_to_pixels(to_sq)
 
-          pyautogui.moveTo(from_px)
-          time.sleep(0.002)
-          pyautogui.dragTo(to_px[0], to_px[1], duration=0.001, button='right')
+            pyautogui.moveTo(from_px)
+            time.sleep(0.002)
+            pyautogui.dragTo(to_px[0], to_px[1], duration=0.001, button='right')
 
-          # Right click the destination to circle it
-          time.sleep(0.003)
-          pyautogui.click(to_px[0], to_px[1], button='right')
-          time.sleep(0.002)
-      except Exception as e:
-        print(f"[ARROWS] Failed to draw arrow for move '{move_str}': {e}")
-      
-      self.last_arrowed_move = move_str
+            # Right click the destination to circle it
+            time.sleep(0.003)
+            pyautogui.click(to_px[0], to_px[1], button='right')
+            time.sleep(0.002)
+        except Exception as e:
+          print(f"[ARROWS] Failed to draw arrow for move '{move_str}': {e}")
+
+      self.last_arrows = arrows
 
   def _handle_gameover(self):
     if not self._gameoverchat:
@@ -791,8 +802,8 @@ class Server:
             print("[INFO] Forcing arrow recalibration...")
             
           self.board_config = None
-          self.last_arrowed_move = None
-          self._queued_arrow_move = None
+          self.last_arrows = None
+          self._queued_arrows = None
           self._game_number = pgn4_info.game_number
           
           self._evals.clear()
