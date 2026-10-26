@@ -1,6 +1,8 @@
 # v27.5
 # New in v27.5:
 # - Ponder searches draw arrows too (uci_wrapper.ponder's pv_callback).
+# - Pushing the mouse into a screen corner stops the arrows for the rest of the run, giving the mouse back:
+#   pyautogui's fail-safe on all four corners (it was off), checked before each window switch.
 #
 # Previous in v27.4:
 # - --four_arrows draws one arrow for each player instead of only the best move, and the best move gets
@@ -151,13 +153,13 @@ if args.flip_perspective or args.four_arrows:
 if args.arrows:
     try:
         import pyautogui
-        # Prevent crash if the mouse touches the edge of the screen during an arrow draw.
-        pyautogui.FAILSAFE = False 
         import win32gui
         import win32con
         import win32process
         import win32api
-        from board_locator import BoardLocator
+        from board_locator import BoardLocator, enable_corner_failsafe, mouse_in_corner
+        # Pushing the mouse into a screen corner stops the arrows (see Server._stop_arrows)
+        enable_corner_failsafe()
     except Exception as e:
         print(f"[ARROWS] Warning: Missing GUI dependencies ({e}). Disabling arrows.")
         args.arrows = False
@@ -476,7 +478,16 @@ class Server:
     if args.arrows:
       self.display_arrows(pv)
 
+  def _stop_arrows(self):
+    """The mouse was pushed into a screen corner: stop all arrow drawing for the rest of this run."""
+    if args.arrows:
+      args.arrows = False
+      print("[ARROWS] Mouse in a screen corner: arrows stopped for the rest of this run (the bot keeps playing).")
+
   def _calibrate_board(self, fen: str = ''):
+    if mouse_in_corner():
+      self._stop_arrows()
+      return
     print(f"Calibrating board for arrow drawing in window '{args.window_title}'...")
     if not switch_to_window_robust(args.window_title):
       print(f"[ARROWS] Warning: Could not activate window '{args.window_title}'.")
@@ -511,6 +522,9 @@ class Server:
     if not args.arrows or not self.board_config:
       return
     with self.arrow_lock:
+      if mouse_in_corner():
+        self._stop_arrows()
+        return
       if switch_to_window_robust(args.window_title):
         try:
           clear_px = self.algebraic_to_pixels("h8")
@@ -518,6 +532,8 @@ class Server:
           time.sleep(0.01)
           self.last_arrows = None
           self._queued_arrows = None
+        except pyautogui.FailSafeException:
+          self._stop_arrows()
         except Exception:
           pass
 
@@ -543,14 +559,23 @@ class Server:
       # Check if already drawn
       if arrows == self.last_arrows:
         return
-      
+      # Stopped while waiting for the lock, or the mouse is in a corner: leave the mouse and window alone
+      if not args.arrows:
+        return
+      if mouse_in_corner():
+        self._stop_arrows()
+        return
+
       if not switch_to_window_robust(args.window_title):
         return
-      
+
       try:
         clear_px = self.algebraic_to_pixels("h8")
         pyautogui.click(clear_px)
         time.sleep(0.01)
+      except pyautogui.FailSafeException:
+        self._stop_arrows()
+        return
       except Exception:
         pass
 
@@ -571,6 +596,9 @@ class Server:
             time.sleep(0.003)
             pyautogui.click(to_px[0], to_px[1], button='right')
             time.sleep(0.002)
+        except pyautogui.FailSafeException:
+          self._stop_arrows()
+          return
         except Exception as e:
           print(f"[ARROWS] Failed to draw arrow for move '{move_str}': {e}")
 

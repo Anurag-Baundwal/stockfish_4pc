@@ -6,7 +6,20 @@ import pyautogui
 import pygetwindow as gw
 from typing import Dict, Tuple, Optional
 # cairosvg is no longer needed for this class
-# import cairosvg 
+# import cairosvg
+
+def enable_corner_failsafe():
+    """
+    Turns on pyautogui's fail-safe for all four corners of the (primary) screen: with the mouse in one,
+    the next pyautogui call raises pyautogui.FailSafeException. pyautogui only checks (0, 0) by default.
+    """
+    width, height = pyautogui.size()
+    pyautogui.FAILSAFE = True
+    pyautogui.FAILSAFE_POINTS = [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)]
+
+def mouse_in_corner() -> bool:
+    """Whether the mouse is in one of the fail-safe corners (the user's signal to stop moving it)."""
+    return pyautogui.FAILSAFE and tuple(pyautogui.position()) in pyautogui.FAILSAFE_POINTS
 
 class BoardLocator:
     """
