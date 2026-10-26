@@ -1,4 +1,8 @@
-# v5.3
+# v5.4
+# ponder() takes an optional pv_callback, called with each PV of the ponder search (from depth 16, as in
+# get_best_move), so the server can draw arrows while pondering.
+#
+# Previous in v5.3:
 # Moved into chesscom/: the default engine binary is now looked up in the repo root, from any working directory.
 #
 # Previous in v5.2:
@@ -235,7 +239,7 @@ class UciWrapper:
   def set_team(self, team):
     self._team = team
 
-  def ponder(self, fen: str, move: str, gameover_callback):
+  def ponder(self, fen: str, move: str, gameover_callback, pv_callback: Callable[[list], None] = None):
     if self._ponder_thread is not None and self._ponder_thread.is_alive():
       return
 
@@ -248,12 +252,14 @@ class UciWrapper:
     self._ponder_state['ponder_time'] = 0
     start = time.time()
 
-    def pv_callback(pv):
+    def on_ponder_pv(pv):
       self._ponder_state['ponder_time'] = time.time() - start
+      if pv_callback is not None:
+        pv_callback(pv)
 
     self._ponder_thread = threading.Thread(
         target=get_move_response,
-        args=(self._process, self._ponder_result, pv_callback, gameover_callback))
+        args=(self._process, self._ponder_result, on_ponder_pv, gameover_callback))
     self._ponder_thread.start()
 
   def set_position(self, fen: str, moves: list = None):
