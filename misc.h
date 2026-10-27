@@ -39,6 +39,9 @@ inline TimePoint now() {
 // Prefetching (important for optimization)
 void prefetch(const void* addr);
 
+// Physical cores on Windows, logical processors elsewhere
+unsigned int physical_cores();
+
 // Synchronization for cout (thread safety)
 enum SyncCout { IO_LOCK, IO_UNLOCK };
 std::ostream& operator<<(std::ostream&, SyncCout);

@@ -10,9 +10,18 @@
 #include <limits>
 #include <mutex>
 #include <sstream>
+#include <thread>
+#include <vector>
 
 #if defined(_MSC_VER)
     #include <xmmintrin.h>
+#endif
+
+#if defined(_WIN32)
+    #if !defined(NOMINMAX)
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
 #endif
 
 namespace Stockfish {
@@ -290,6 +299,22 @@ void prefetch(const void* addr) {
 #elif defined(__GNUC__) || defined(__clang__)
     __builtin_prefetch(addr);
 #endif
+}
+
+unsigned int physical_cores() {
+    unsigned int cores = 0;
+#if defined(_WIN32)
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
+    std::vector<char> buf(len);
+    if (len && GetLogicalProcessorInformationEx(
+                 RelationProcessorCore,
+                 reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf.data()), &len))
+        for (DWORD off = 0; off < len;
+             off += reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buf.data() + off)->Size)
+            cores++;
+#endif
+    return cores ? cores : std::thread::hardware_concurrency();
 }
 
 } // namespace Stockfish

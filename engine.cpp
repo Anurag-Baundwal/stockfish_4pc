@@ -57,10 +57,10 @@ std::string executable_directory(const std::string& binaryPath) {
     return path.lexically_normal().string();
 }
 
-// All processors but one, which is left for the OS
+// All cores but one, which is left for the OS
 int default_threads() {
-    unsigned int hw = std::thread::hardware_concurrency();
-    return hw > 1 ? int(hw - 1) : 1;
+    unsigned int cores = physical_cores();
+    return cores > 1 ? int(cores - 1) : 1;
 }
 
 }  // namespace
