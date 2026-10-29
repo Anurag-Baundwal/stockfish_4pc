@@ -1102,7 +1102,9 @@ class Server:
           self.board_config = None
           self.drawn_marks = None
           self._queued_arrows = None
-          self._ponder_on = False
+          # Ponder from the first opponent turn (1.r when we are Blue/Green), not only after our own move
+          self._ponder_on = args.ponder
+          self._ponder_ply = None
           self._kings_to_verify = None
           self._game_number = pgn4_info.game_number
           
