@@ -3,8 +3,8 @@
 # - --hints true: human opponents get engine hints when they type !hint in chat (--hints_per_game, default 3),
 #   and a greeting at the start of each game that tells them so. The bot API stream has no chat, so the
 #   enigma-host userscript in the bot's browser forwards each !hint to a small local HTTP endpoint
-#   (--hint_port, default 8790). A hint is the first move of the ponder search on the opponent's position.
-#   Off against engine opponents.
+#   (--hint_port, default 8790). A hint is the first move of the ponder search on the opponent's position,
+#   sent as soon as it is their turn (a !hint asked earlier waits for it). Off against engine opponents.
 #
 # Previous in v27.7:
 # - When the arrows change, only the changed ones are drawn: a stale arrow is removed by drawing it again
@@ -515,6 +515,7 @@ class Server:
     # --- HINTS (--hints): the browser userscript forwards an opponent's "!hint" here ---
     self._hints_used = {}  # game number -> {opponent name (lower case): hints given}
     self._greeted = set()  # game numbers greeted (a flaky connection can report a game as new twice)
+    self._hint_pending = {}  # (game number, opponent name lower case) -> {'colors', 'ply'}: hints not sent yet
     self._hint_lock = threading.Lock()
     self._last_fen = None  # the latest position and its ply, for hints
     self._last_ply = None
@@ -746,6 +747,7 @@ class Server:
       args.hints = False
       return
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=self._hint_loop, daemon=True).start()
     print(f"[HINT] Hints on: {args.hints_per_game} per game, requests on http://127.0.0.1:{args.hint_port}/hint")
     if not args.ponder:
       print("[HINT] Warning: hints come from the ponder search; without --ponder true there are none.")
@@ -764,7 +766,9 @@ class Server:
       time.sleep(0.5)
 
   def _give_hint(self, player: str, game: str) -> dict:
-    """Answers an opponent's !hint in chat. Returns what happened, for the userscript's log."""
+    """Takes an opponent's !hint. The hint goes to chat as soon as it is their turn and the ponder search
+    has a move (_serve_hints); a second !hint before that gets "please wait". Returns what happened, for
+    the userscript's log."""
     info = self._pgn4_info
     if not args.hints:
       return {'ok': False, 'why': 'hints are off'}
@@ -779,42 +783,68 @@ class Server:
       their_colors += [{'r': 'y', 'b': 'g'}[c] for c in their_colors if c in 'rb']
     if not their_colors:
       return {'ok': False, 'why': f'{player} is not playing this game'}
+    key = (str(info.game_number), player.lower())
     with self._hint_lock:
-      used_in_game = self._hints_used.setdefault(str(info.game_number), {})
-      used = used_in_game.get(player.lower(), 0)
+      used = self._hints_used.get(key[0], {}).get(key[1], 0)
       if used >= args.hints_per_game:
-        self._hint_chat(f'Sorry {player}, no hints left in this game.')
+        self._hint_chat('No hints left in this game.')
         return {'ok': False, 'why': 'no hints left'}
-      fen, ply = self._last_fen, self._last_ply
-      if not fen or fen.split('-')[0].lower() not in their_colors:
-        self._hint_chat(f'{player}, ask for a hint on your turn.')
-        return {'ok': False, 'why': 'not their turn'}
-      # The ponder search on this position may have just started; give it a moment
-      res = {}
-      for _ in range(40):
-        if self._ponder_on and self._ponder_ply == ply:
-          res = dict(self._uci._ponder_result)
-          if res.get('best_move') and res.get('depth', 0) >= 12:
-            break
-        time.sleep(0.1)
-      move = res.get('best_move')
-      if not move or self._last_ply != ply:
-        self._hint_chat(f'Sorry {player}, no hint ready. Try again in a moment.')
-        return {'ok': False, 'why': 'no ponder result for this position'}
-      # 'j1i3' -> 'Nj1-i3', 'e11e12q' -> 'e11-e12=Q'
-      squares = re.findall(r'[a-n]\d+', move)
-      if len(squares) >= 2:
-        piece = _piece_at(fen, squares[0])
-        promo = f'={move[-1].upper()}' if move[-1] in 'qrbn' else ''
-        text = ('' if piece in (None, 'P') else piece) + f'{squares[0]}-{squares[1]}{promo}'
-      else:
-        text = move
-      used += 1
-      used_in_game[player.lower()] = used
-      msg = f'Hint for {player} ({used}/{args.hints_per_game}): {text}'
-      print(f"[HINT] {msg} (depth {res.get('depth')})")
-      self._hint_chat(msg)
-      return {'ok': True, 'hint': text, 'used': used, 'depth': res.get('depth')}
+      if key in self._hint_pending:
+        self._hint_chat('Please wait, your hint is coming.')
+        return {'ok': False, 'why': 'a hint is already on its way'}
+      # ply: the turn the hint is for; asked before their turn, it is set when that turn comes
+      fen = self._last_fen
+      ply = self._last_ply if fen and fen.split('-')[0].lower() in their_colors else None
+      self._hint_pending[key] = {'colors': their_colors, 'ply': ply}
+    print(f"[HINT] {player} asked for a hint")
+    return {'ok': True, 'queued': True}
+
+  def _hint_loop(self):
+    while True:
+      time.sleep(0.2)
+      try:
+        self._serve_hints()
+      except Exception as e:
+        print(f"[HINT] Error: {e}")
+
+  def _serve_hints(self):
+    """Sends each waiting hint once it is that opponent's turn and the ponder search (on their position)
+    has a move at depth 12 or more. A turn that passes before then gets an apology instead."""
+    if not self._hint_pending:
+      return
+    info, fen, ply = self._pgn4_info, self._last_fen, self._last_ply
+    with self._hint_lock:
+      for key, p in list(self._hint_pending.items()):
+        if info is None or key[0] != str(info.game_number):
+          del self._hint_pending[key]
+          continue
+        if p['ply'] is not None and p['ply'] != ply:
+          del self._hint_pending[key]
+          self._hint_chat('Sorry, no hint was ready in time.')
+          continue
+        if not fen or fen.split('-')[0].lower() not in p['colors']:
+          continue
+        p['ply'] = ply
+        if not (self._ponder_on and self._ponder_ply == ply):
+          continue
+        res = dict(self._uci._ponder_result)
+        move = res.get('best_move')
+        if not move or res.get('depth', 0) < 12 or self._last_ply != ply:
+          continue
+        # 'j1i3' -> 'Nj1-i3', 'e11e12q' -> 'e11-e12=Q'
+        squares = re.findall(r'[a-n]\d+', move)
+        if len(squares) >= 2:
+          piece = _piece_at(fen, squares[0])
+          promo = f'={move[-1].upper()}' if move[-1] in 'qrbn' else ''
+          text = ('' if piece in (None, 'P') else piece) + f'{squares[0]}-{squares[1]}{promo}'
+        else:
+          text = move
+        used_in_game = self._hints_used.setdefault(key[0], {})
+        used_in_game[key[1]] = used_in_game.get(key[1], 0) + 1
+        del self._hint_pending[key]
+        msg = f'Hint ({used_in_game[key[1]]}/{args.hints_per_game}): {text}'
+        print(f"[HINT] {msg} for {key[1]} (depth {res.get('depth')})")
+        self._hint_chat(msg)
 
   def _handle_gameover(self):
     if not self._gameoverchat:
