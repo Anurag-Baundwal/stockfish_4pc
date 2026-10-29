@@ -513,7 +513,8 @@ class Server:
     self._played_raw_moves_history = {}
 
     # --- HINTS (--hints): the browser userscript forwards an opponent's "!hint" here ---
-    self._hints_used = {}  # opponent name (lower case) -> hints given this game
+    self._hints_used = {}  # game number -> {opponent name (lower case): hints given}
+    self._greeted = set()  # game numbers greeted (a flaky connection can report a game as new twice)
     self._hint_lock = threading.Lock()
     self._last_fen = None  # the latest position and its ply, for hints
     self._last_ply = None
@@ -749,6 +750,19 @@ class Server:
     if not args.ponder:
       print("[HINT] Warning: hints come from the ponder search; without --ponder true there are none.")
 
+  def _hint_chat(self, msg: str):
+    """Sends a hint reply through the poll loop's API session: a second session got "bot player not
+    found" from the bot API. A failed send is tried once more."""
+    for attempt in (1, 2):
+      try:
+        r = self._api.chat(msg)
+        print(f"[HINT] chat: {msg!r} -> {r}")
+        if 'sent' in str(r.get('info', '')):
+          return
+      except Exception as e:
+        print(f"[HINT] chat failed: {msg!r} ({e})")
+      time.sleep(0.5)
+
   def _give_hint(self, player: str, game: str) -> dict:
     """Answers an opponent's !hint in chat. Returns what happened, for the userscript's log."""
     info = self._pgn4_info
@@ -760,16 +774,20 @@ class Server:
       return {'ok': False, 'why': 'engine opponent'}
     their_colors = [c for c, name in info.players.items()
                     if c not in info.my_colors and name and name.lower() == player.lower()]
+    # A self-partner PGN4 names only Red and Blue; their partners are Yellow and Green
+    if info.is_self_partner:
+      their_colors += [{'r': 'y', 'b': 'g'}[c] for c in their_colors if c in 'rb']
     if not their_colors:
       return {'ok': False, 'why': f'{player} is not playing this game'}
     with self._hint_lock:
-      used = self._hints_used.get(player.lower(), 0)
+      used_in_game = self._hints_used.setdefault(str(info.game_number), {})
+      used = used_in_game.get(player.lower(), 0)
       if used >= args.hints_per_game:
-        self._api.chat(f'Sorry {player}, no hints left in this game.')
+        self._hint_chat(f'Sorry {player}, no hints left in this game.')
         return {'ok': False, 'why': 'no hints left'}
       fen, ply = self._last_fen, self._last_ply
       if not fen or fen.split('-')[0].lower() not in their_colors:
-        self._api.chat(f'{player}, ask for a hint on your turn.')
+        self._hint_chat(f'{player}, ask for a hint on your turn.')
         return {'ok': False, 'why': 'not their turn'}
       # The ponder search on this position may have just started; give it a moment
       res = {}
@@ -781,7 +799,7 @@ class Server:
         time.sleep(0.1)
       move = res.get('best_move')
       if not move or self._last_ply != ply:
-        self._api.chat(f'Sorry {player}, no hint ready. Try again in a moment.')
+        self._hint_chat(f'Sorry {player}, no hint ready. Try again in a moment.')
         return {'ok': False, 'why': 'no ponder result for this position'}
       # 'j1i3' -> 'Nj1-i3', 'e11e12q' -> 'e11-e12=Q'
       squares = re.findall(r'[a-n]\d+', move)
@@ -792,10 +810,10 @@ class Server:
       else:
         text = move
       used += 1
-      self._hints_used[player.lower()] = used
+      used_in_game[player.lower()] = used
       msg = f'Hint for {player} ({used}/{args.hints_per_game}): {text}'
       print(f"[HINT] {msg} (depth {res.get('depth')})")
-      self._api.chat(msg)
+      self._hint_chat(msg)
       return {'ok': True, 'hint': text, 'used': used, 'depth': res.get('depth')}
 
   def _handle_gameover(self):
@@ -1062,7 +1080,6 @@ class Server:
           self._feedback_given.clear()
           self._played_moves_history.clear()
           self._played_raw_moves_history.clear()
-          self._hints_used.clear()
           self._last_fen = self._last_ply = None
 
           # Detect if opponents are engines
@@ -1097,7 +1114,9 @@ class Server:
               # self._api.chat(greeting)
 
           # Tell human opponents about !hint, at the start of a game (not when the server joins one midway)
-          if args.hints and args.ponder and not self._has_engine_opponent and pgn4_info.played_n_moves <= 2:
+          if (args.hints and args.ponder and not self._has_engine_opponent and pgn4_info.played_n_moves <= 2
+              and pgn4_info.game_number not in self._greeted):
+              self._greeted.add(pgn4_info.game_number)
               self._api.chat(f"Hi, good luck! Type !hint in chat for a hint ({args.hints_per_game} per game).")
 
         if args.asymmetric_eval:
