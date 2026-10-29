@@ -1,5 +1,12 @@
-# v27.7
-# New in v27.7:
+# v27.8
+# New in v27.8:
+# - --hints true: human opponents get engine hints when they type !hint in chat (--hints_per_game, default 3),
+#   and a greeting at the start of each game that tells them so. The bot API stream has no chat, so the
+#   enigma-host userscript in the bot's browser forwards each !hint to a small local HTTP endpoint
+#   (--hint_port, default 8790). A hint is the first move of the ponder search on the opponent's position.
+#   Off against engine opponents.
+#
+# Previous in v27.7:
 # - When the arrows change, only the changed ones are drawn: a stale arrow is removed by drawing it again
 #   the same way (same direction), as chess.com toggles it, instead of clearing the board and redrawing
 #   all of them (arrows.py marks / mark_toggles). The board is still cleared first after a calibration,
@@ -161,6 +168,15 @@ parser.add_argument(
 parser.add_argument(
     '-fixed_nodes', '--fixed_nodes', type=int, required=False,
     default=0, help="Fixed nodes per move (0 = disabled). Overrides dynamic time management.")
+parser.add_argument(
+    '-hints', '--hints', type=parse_bool, required=False,
+    default=False, help="Give human opponents engine hints when they type !hint (needs --ponder true).")
+parser.add_argument(
+    '-hints_per_game', '--hints_per_game', type=int, required=False,
+    default=3, help="Hints each opponent may ask for in one game.")
+parser.add_argument(
+    '-hint_port', '--hint_port', type=int, required=False,
+    default=8790, help="Local port the browser userscript sends !hint requests to.")
 args = parser.parse_args()
 
 # If perspective is flipped or four arrows are asked for, treat arrows as enabled
@@ -262,6 +278,25 @@ def _king_squares_from_fen(fen: str):
         kings[token[0].upper()] = (col, 13 - i)
       col += 1
   return kings
+
+def _piece_at(fen: str, square: str):
+  """The piece letter ('N', 'P', ...) on a square like 'j1' in a FEN4's board, or None."""
+  m = re.fullmatch(r'([a-n])(\d+)', square)
+  rows = fen.replace('\n', '').split('-')[-1].split('/')
+  if not m or len(rows) != 14:
+    return None
+  want_col, want_row = ord(m.group(1)) - ord('a'), 14 - int(m.group(2))
+  if not 0 <= want_row < 14:
+    return None
+  col = 0
+  for token in rows[want_row].split(','):
+    if token.isdigit():
+      col += int(token)
+      continue
+    if col == want_col:
+      return token[-1] if len(token) >= 2 and token[-2] in 'rbyg' else None
+    col += 1
+  return None
 
 def _standardize_move(pgn_move: str, color: str = 'r', is_classic: bool = False) -> str:
     """
@@ -477,6 +512,14 @@ class Server:
     self._played_moves_history = {}
     self._played_raw_moves_history = {}
 
+    # --- HINTS (--hints): the browser userscript forwards an opponent's "!hint" here ---
+    self._hints_used = {}  # opponent name (lower case) -> hints given this game
+    self._hint_lock = threading.Lock()
+    self._last_fen = None  # the latest position and its ply, for hints
+    self._last_ply = None
+    if args.hints:
+      self._start_hint_server()
+
   def _apply_engine_resources(self, threads: int, hash_mb: int, max_depth: int):
     """Dynamically updates the engine's Threads, Hash options, and search Max Depth."""
     self._uci.maybe_recreate_process()
@@ -657,6 +700,103 @@ class Server:
 
       if complete:
         self.drawn_marks = wanted
+
+  # ---------- hints ----------
+  # The bot API stream has no chat, so the enigma-host userscript (in the bot's browser) sees an opponent
+  # type "!hint" and calls GET http://127.0.0.1:<hint_port>/hint?player=NAME&game=GAMENR. The hint is the
+  # first move of the ponder search, which runs on the opponent's real position during their turn.
+  def _start_hint_server(self):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlparse, parse_qs
+    server = self
+
+    class HintHandler(BaseHTTPRequestHandler):
+      def _send(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.end_headers()
+        self.wfile.write(data)
+
+      def do_OPTIONS(self):
+        self._send(204, {})
+
+      def do_GET(self):
+        url = urlparse(self.path)
+        if url.path != '/hint':
+          return self._send(404, {'ok': False, 'why': 'unknown path'})
+        q = parse_qs(url.query)
+        try:
+          self._send(200, server._give_hint(q.get('player', [''])[0], q.get('game', [''])[0]))
+        except Exception as e:
+          print(f"[HINT] Error: {e}")
+          self._send(500, {'ok': False, 'why': str(e)})
+
+      def log_message(self, *a):
+        pass
+
+    try:
+      httpd = ThreadingHTTPServer(('127.0.0.1', args.hint_port), HintHandler)
+    except OSError as e:
+      print(f"[HINT] Could not listen on port {args.hint_port} ({e}). Hints are off.")
+      args.hints = False
+      return
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    print(f"[HINT] Hints on: {args.hints_per_game} per game, requests on http://127.0.0.1:{args.hint_port}/hint")
+    if not args.ponder:
+      print("[HINT] Warning: hints come from the ponder search; without --ponder true there are none.")
+
+  def _give_hint(self, player: str, game: str) -> dict:
+    """Answers an opponent's !hint in chat. Returns what happened, for the userscript's log."""
+    info = self._pgn4_info
+    if not args.hints:
+      return {'ok': False, 'why': 'hints are off'}
+    if info is None or not player or (game and str(game) != str(info.game_number)):
+      return {'ok': False, 'why': 'not the current game'}
+    if self._has_engine_opponent:
+      return {'ok': False, 'why': 'engine opponent'}
+    their_colors = [c for c, name in info.players.items()
+                    if c not in info.my_colors and name and name.lower() == player.lower()]
+    if not their_colors:
+      return {'ok': False, 'why': f'{player} is not playing this game'}
+    with self._hint_lock:
+      used = self._hints_used.get(player.lower(), 0)
+      if used >= args.hints_per_game:
+        self._api.chat(f'Sorry {player}, no hints left in this game.')
+        return {'ok': False, 'why': 'no hints left'}
+      fen, ply = self._last_fen, self._last_ply
+      if not fen or fen.split('-')[0].lower() not in their_colors:
+        self._api.chat(f'{player}, ask for a hint on your turn.')
+        return {'ok': False, 'why': 'not their turn'}
+      # The ponder search on this position may have just started; give it a moment
+      res = {}
+      for _ in range(40):
+        if self._ponder_on and self._ponder_ply == ply:
+          res = dict(self._uci._ponder_result)
+          if res.get('best_move') and res.get('depth', 0) >= 12:
+            break
+        time.sleep(0.1)
+      move = res.get('best_move')
+      if not move or self._last_ply != ply:
+        self._api.chat(f'Sorry {player}, no hint ready. Try again in a moment.')
+        return {'ok': False, 'why': 'no ponder result for this position'}
+      # 'j1i3' -> 'Nj1-i3', 'e11e12q' -> 'e11-e12=Q'
+      squares = re.findall(r'[a-n]\d+', move)
+      if len(squares) >= 2:
+        piece = _piece_at(fen, squares[0])
+        promo = f'={move[-1].upper()}' if move[-1] in 'qrbn' else ''
+        text = ('' if piece in (None, 'P') else piece) + f'{squares[0]}-{squares[1]}{promo}'
+      else:
+        text = move
+      used += 1
+      self._hints_used[player.lower()] = used
+      msg = f'Hint for {player} ({used}/{args.hints_per_game}): {text}'
+      print(f"[HINT] {msg} (depth {res.get('depth')})")
+      self._api.chat(msg)
+      return {'ok': True, 'hint': text, 'used': used, 'depth': res.get('depth')}
 
   def _handle_gameover(self):
     if not self._gameoverchat:
@@ -922,6 +1062,8 @@ class Server:
           self._feedback_given.clear()
           self._played_moves_history.clear()
           self._played_raw_moves_history.clear()
+          self._hints_used.clear()
+          self._last_fen = self._last_ply = None
 
           # Detect if opponents are engines
           engine_keywords = [
@@ -953,6 +1095,10 @@ class Server:
               # greeting = f"Hello! Odds mode is enabled for this game. The engine will aim to sac pieces till the evaluation is about {x} cp ({x/100:.2f}) in favor of the opponent. Good luck!"
               greeting = f"Odds mode is enabled for this game. Good luck!"
               # self._api.chat(greeting)
+
+          # Tell human opponents about !hint, at the start of a game (not when the server joins one midway)
+          if args.hints and args.ponder and not self._has_engine_opponent and pgn4_info.played_n_moves <= 2:
+              self._api.chat(f"Hi, good luck! Type !hint in chat for a hint ({args.hints_per_game} per game).")
 
         if args.asymmetric_eval:
           self._uci.set_team(pgn4_info.team)
@@ -997,6 +1143,7 @@ class Server:
                  is_my_turn = True
                  
         current_ply = self._pgn4_info.played_n_moves
+        self._last_fen, self._last_ply = fen, current_ply
         if current_ply > 0 and self._pgn4_info.last_move:
             self._played_moves_history[current_ply - 1] = self._pgn4_info.last_move
             self._played_raw_moves_history[current_ply - 1] = getattr(self._pgn4_info, 'last_raw_move', self._pgn4_info.last_move)
@@ -1523,6 +1670,7 @@ if __name__ == '__main__':
 
 # Usage (from the repo root):
 # python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true  # normal
+# python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true --hints true  # with !hint for opponents
 # python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true --fixed_movetime 650  # fast play
 # python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true --odds  # odds (uses stockfish_4pc_hce)
 # python chesscom/server.py --enable_tablebase false --ponder true --chat_eval true --num_threads 4 --hash_mb 256  # for low resource usage
