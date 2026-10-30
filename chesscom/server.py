@@ -1200,9 +1200,10 @@ class Server:
         if not is_my_turn:
             # Another player's turn: ponder their position, so the arrows show their line
             if self._ponder_on and current_ply != self._ponder_ply:
-              self._ponder_ply = current_ply
               self._uci.maybe_stop_ponder_thread()
               self._ponder(fen, None, self._move_estimate_ms(json_response, active_color, self._pgn4_info.base_time_ms))
+              # Only now: until _ponder has replaced the result, it holds the previous player's move (hints read it)
+              self._ponder_ply = current_ply
             return False
         self._ponder_on = False
 
@@ -1674,8 +1675,8 @@ class Server:
           colors = ['r', 'b', 'y', 'g']
           next_color = colors[(colors.index(active_color) + 1) % 4] if active_color in colors else active_color
           self._ponder_on = True
-          self._ponder_ply = current_ply + 1
           self._ponder(fen, move, self._move_estimate_ms(json_response, next_color, self._pgn4_info.base_time_ms))
+          self._ponder_ply = current_ply + 1
 
     return False
 
