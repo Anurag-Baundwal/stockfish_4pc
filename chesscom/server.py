@@ -505,6 +505,7 @@ class Server:
     self._pv_callback = self._on_pv_update
     self._ponder_on = False  # pondering the other players' turns until our next one
     self._ponder_ply = None  # the ply the ponder search is on
+    self._ponder_fen = None  # the position the ponder search is on
 
     # --- FEEDBACK TRACKING STATE ---
     self._evals = {}
@@ -1102,7 +1103,9 @@ class Server:
           self.board_config = None
           self.drawn_marks = None
           self._queued_arrows = None
-          self._ponder_on = False
+          # Ponder from the first opponent turn (1.r when we are Blue/Green), not only after our own move
+          self._ponder_on = args.ponder
+          self._ponder_ply = None
           self._kings_to_verify = None
           self._game_number = pgn4_info.game_number
           
@@ -1203,8 +1206,22 @@ class Server:
               self._uci.maybe_stop_ponder_thread()
               self._ponder(fen, None, self._move_estimate_ms(json_response, active_color, self._pgn4_info.base_time_ms))
               # Only now: until _ponder has replaced the result, it holds the previous player's move (hints read it)
-              self._ponder_ply = current_ply
+              self._ponder_ply, self._ponder_fen = current_ply, fen
             return False
+
+        # As Blue/Green we never search 1.r ourselves: the ponder search on it stands in, so 1.r gets feedback too.
+        # Its score is Red's; _evals keeps scores for the side we search for.
+        if current_ply == 1 and self._ponder_on and self._ponder_ply == 0 and 0 not in self._evals:
+          res = dict(self._uci._ponder_result)
+          if res.get('score_val') is not None and res.get('pv') and res.get('depth', 0) >= 12:
+            self._evals[0] = {
+                'score_kind': res.get('score_kind'),
+                'score_val': -res['score_val'],
+                'best_move': res['pv'][0],
+                'pv': res['pv'],
+                'active_color': active_color,
+                'fen': self._ponder_fen
+            }
         self._ponder_on = False
 
         # The first arrows drawn this turn check the calibration against the kings on screen first
