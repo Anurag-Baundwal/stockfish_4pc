@@ -1,4 +1,11 @@
-# v5.5
+# v5.6
+# A search that outlives get_best_move's timeout is stopped before get_best_move returns (the engine is recreated if
+# it does not stop), so its reader thread no longer competes with the next one for the engine's output: a ponder
+# thread could read the old search's bestmove as its own and exit while its 'go infinite' ran on, unstoppable, until
+# new_game() waited forever for readyok. new_game() now waits at most 15 s for readyok and recreates the engine
+# after that, and create_process() reads its own readyok, so no stray readyok is left for a later wait.
+#
+# Previous in v5.5:
 # Arrows wait for a thinking break at the start of each search, then follow every PV (no depth 16 gate):
 # get_best_move and ponder take an arrow_callback, held back by DelayedPv for arrow_delay_ms of the move's
 # estimated time (estimate_move_ms); pv_callback still gets every PV at once. ponder's move may be None,
@@ -195,6 +202,11 @@ class UciWrapper:
     self._process.stdin.write('isready\n')
     self._process.stdin.flush()
 
+    # Read this readyok here: left in the pipe, it would end a later readyok wait too early
+    for line in iter(self._process.stdout.readline, ''):
+      if line.strip() == 'readyok':
+        break
+
   def __del__(self):
     if self._process is not None:
       self._process.terminate()
@@ -276,11 +288,30 @@ class UciWrapper:
       
       if self._ponder_thread.is_alive():
           print("[WARNING] Ponder thread did not stop in time! Engine may be deadlocked. Recreating process.")
-          self._process.kill()  # Forcefully terminate the stuck engine
-          self._process.wait()  # Reap the zombie process
-          self.create_process(self._num_threads, self._hash_mb, self._move_overhead_ms)
-          
+          self._kill_and_recreate()
+
       self._ponder_thread = None
+
+  def _kill_and_recreate(self):
+    """Replaces a stuck engine. Threads reading the old one's output see EOF and exit."""
+    self._process.kill()  # Forcefully terminate the stuck engine
+    self._process.wait()  # Reap the zombie process
+    self.create_process(self._num_threads, self._hash_mb, self._move_overhead_ms)
+
+  def _wait_readyok(self, timeout_sec: float) -> bool:
+    """Waits at most timeout_sec for readyok. On False the caller must recreate the engine: that ends the reader
+    thread (it holds the old process), which would otherwise compete with later readers."""
+    process = self._process
+    ready = threading.Event()
+
+    def read():
+      for line in iter(process.stdout.readline, ''):
+        if line.strip() == 'readyok':
+          ready.set()
+          return
+
+    threading.Thread(target=read, daemon=True).start()
+    return ready.wait(timeout_sec)
 
   def new_game(self):
     """Signals UCI engine to reset TT, history tables, and internal state."""
@@ -290,12 +321,12 @@ class UciWrapper:
     self._process.stdin.write('isready\n')
     self._process.stdin.flush()
 
-    # Synchronously wait for readyok to ensure memory reallocation completes
-    for line in iter(self._process.stdout.readline, ''):
-      line = line.strip()
-      if line == 'readyok':
-        break
-  
+    # Wait for readyok to ensure memory reallocation completes. The engine answers only once no search is
+    # running, so a search nothing can stop would make this wait forever.
+    if not self._wait_readyok(15.0):
+      print("[WARNING] No readyok 15 s after ucinewgame! Engine may be deadlocked. Recreating process.")
+      self._kill_and_recreate()
+
   def set_team(self, team):
     self._team = team
 
@@ -437,7 +468,14 @@ class UciWrapper:
       arrows.close()
 
     if t.is_alive():
-      print('Warning: UCI subprocess timed out')
+      # Stop the search before returning: left running, its thread would keep reading the engine's output
+      print('Warning: UCI subprocess timed out. Stopping the search.')
+      self._process.stdin.write('stop\n')
+      self._process.stdin.flush()
+      t.join(timeout=5.0)  # t reads the bestmove and exits
+      if t.is_alive():
+        print("[WARNING] Search did not stop in time! Engine may be deadlocked. Recreating process.")
+        self._kill_and_recreate()
 
     if not response.get('gameover') and 'best_move' not in response:
       raise ValueError('Best move not found in process response:', response)
