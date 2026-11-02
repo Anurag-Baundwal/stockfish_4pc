@@ -123,8 +123,8 @@ namespace {
   // advanced pawn of its lane, not stopped head-on by a partner's pawn.
   // Enemy pawns cross the lane rather than move along it, so they don't count.
   constexpr Score PawnAdvance[10] = {
-    S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0),
-    S( 72, 125), S(197, 340), S(322, 556), S(447, 771), S(571, 986)
+    S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0), S(   0,   0),
+    S( -82,  75), S(  10,  38), S(  34, 238), S(-149, 597), S( 825,1067)
   };
 
 #undef S
