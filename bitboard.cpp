@@ -43,6 +43,9 @@ const Bitboard* g_BishopDiagAttacksRaw = nullptr;
 const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
 
 Bitboard RayAttacks[SQUARE_NB][8];
+
+Bitboard PawnPathBB[COLOR_NB][SQUARE_NB];
+Bitboard AdvancedPawnZoneBB[COLOR_NB];
 // --------------------------------------------
 
 namespace {
@@ -312,6 +315,24 @@ void Bitboards::init() {
                     BetweenBB[s1][s2] = RayAttacks[s1][d] & RayAttacks[s2][od];
                     break;
                 }
+            }
+        }
+    }
+
+    // 7. Init the pawn paths. Pawns promote on relative rank 10 (the 11th rank).
+    const RayDirection up[COLOR_NB] = { D_N, D_E, D_S, D_W };
+    for (int c = 0; c < COLOR_NB; ++c) {
+        for (int s = 0; s < SQUARE_NB; ++s) {
+            if (!LegalSquaresBB.test(s)) continue;
+
+            if (relative_rank(Color(c), Square(s)) >= 5)
+                AdvancedPawnZoneBB[c].set_bit(Square(s));
+
+            Bitboard ray = RayAttacks[s][up[c]];
+            while (ray) {
+                Square t = pop_lsb(ray);
+                if (relative_rank(Color(c), t) <= 10)
+                    PawnPathBB[c][s].set_bit(t);
             }
         }
     }

@@ -238,6 +238,13 @@ extern const Bitboard* g_BishopAntiDiagAttacksRaw;
 enum RayDirection { D_NE, D_NW, D_SE, D_SW, D_N, D_E, D_S, D_W };
 extern Bitboard RayAttacks[SQUARE_NB][8];
 
+// PawnPathBB has the squares a pawn of the color on the square passes on its
+// way to promotion, the promotion square included.
+extern Bitboard PawnPathBB[COLOR_NB][SQUARE_NB];
+
+// AdvancedPawnZoneBB has the squares from the color's relative rank 5 on
+extern Bitboard AdvancedPawnZoneBB[COLOR_NB];
+
 // ------------------------------
 //  Raycasting & PEXT Helpers
 // ------------------------------

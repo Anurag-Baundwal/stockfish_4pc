@@ -25,6 +25,7 @@ namespace Trace {
       PSQT_TERM,
       MOBILITY,
       THREAT,
+      PAWN_ADVANCE,
       TOTAL,
       TERM_NB
   };
@@ -116,6 +117,15 @@ namespace {
   constexpr Score Hanging            = S(104, 35);
   constexpr Score KingInCheckPenalty = S(496, 40);
   constexpr Score KingProtector      = S( 12,  7);
+
+  // PawnAdvance[relative rank] is the bonus for a pawn whose path to promotion
+  // (relative rank 10) holds no pawn of its own or its partner's: the most
+  // advanced pawn of its lane, not stopped head-on by a partner's pawn.
+  // Enemy pawns cross the lane rather than move along it, so they don't count.
+  constexpr Score PawnAdvance[10] = {
+    S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0), S(  0,   0),
+    S( 72, 125), S(197, 340), S(322, 556), S(447, 771), S(571, 986)
+  };
 
 #undef S
 
@@ -643,8 +653,20 @@ namespace {
         Value thrMg = mg_value(threats[col]);
         Value thrEg = eg_value(threats[col]);
 
-        Value colMg = matMg + psqMg + mobMg + safeMg + thrMg;
-        Value colEg = matEg + psqEg + mobEg + safeEg + thrEg;
+        Color partnerCol = Color((col + 2) % COLOR_NB);
+        Bitboard lanePawns = pos.pieces(col, PAWN) | pos.pieces(partnerCol, PAWN);
+        Score advance = SCORE_ZERO;
+        for (Bitboard b = pos.pieces(col, PAWN) & AdvancedPawnZoneBB[col]; b; ) {
+            Square s = pop_lsb(b);
+            if (!(lanePawns & PawnPathBB[col][s]))
+                advance += PawnAdvance[relative_rank(col, s)];
+        }
+
+        Value advMg = mg_value(advance);
+        Value advEg = eg_value(advance);
+
+        Value colMg = matMg + psqMg + mobMg + safeMg + thrMg + advMg;
+        Value colEg = matEg + psqEg + mobEg + safeEg + thrEg + advEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
@@ -652,6 +674,7 @@ namespace {
             Trace::add(MOBILITY, col, mobMg);
             Trace::add(KING, col, safeMg);
             Trace::add(THREAT, col, thrMg);
+            Trace::add(PAWN_ADVANCE, col, advMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -754,6 +777,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[THREAT][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][GREEN]) << " |\n"
+       << "|  Pawn Adv. | "
+       << std::setw(6) << to_cp(scores[PAWN_ADVANCE][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_ADVANCE][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_ADVANCE][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_ADVANCE][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";
