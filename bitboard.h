@@ -238,6 +238,13 @@ extern const Bitboard* g_BishopAntiDiagAttacksRaw;
 enum RayDirection { D_NE, D_NW, D_SE, D_SW, D_N, D_E, D_S, D_W };
 extern Bitboard RayAttacks[SQUARE_NB][8];
 
+// Pawn structure masks, in each color's own orientation: a pawn's lanes are
+// files for Red and Yellow and ranks for Blue and Green. AdjacentLanesBB has
+// the squares on the lanes next to the square, AdjacentLanesBehindBB those of
+// them that are not ahead of it.
+extern Bitboard AdjacentLanesBB[COLOR_NB][SQUARE_NB];
+extern Bitboard AdjacentLanesBehindBB[COLOR_NB][SQUARE_NB];
+
 // ------------------------------
 //  Raycasting & PEXT Helpers
 // ------------------------------

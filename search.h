@@ -21,6 +21,7 @@
 
 #include "history.h"
 #include "misc.h"
+#include "pawns.h"
 #include "position.h"
 #include "timeman.h"
 #include "types.h"
@@ -232,6 +233,8 @@ class Worker {
     LowPlyHistory    lowPlyHistory;
     */
     TTMoveHistory    ttMoveHistory;
+
+    Pawns::Table pawnsTable;
 
    private:
     bool iterative_deepening();

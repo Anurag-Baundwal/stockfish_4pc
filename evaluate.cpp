@@ -4,6 +4,7 @@
 */
 
 #include "evaluate.h"
+#include "pawns.h"
 #include "position.h"
 #include "psqt.h"
 #include "types.h"
@@ -12,6 +13,7 @@
 #include <cassert>
 #include <cstring>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 
 namespace Stockfish {
@@ -25,6 +27,7 @@ namespace Trace {
       PSQT_TERM,
       MOBILITY,
       THREAT,
+      PAWN_STRUCTURE,
       TOTAL,
       TERM_NB
   };
@@ -186,7 +189,9 @@ namespace {
 
   public:
     Evaluation() = delete;
-    explicit Evaluation(const Position& p) : pos(p) {
+    Evaluation(const Position& p, Pawns::Table& pawnsTable) : pos(p) {
+        pe = Pawns::probe(pos, pawnsTable);
+
         // Initialize occupancy and pawn attacks
         occ = pos.pieces();
         for (int c = 0; c < COLOR_NB; ++c) {
@@ -201,6 +206,7 @@ namespace {
 
   private:
     const Position& pos;
+    Pawns::Entry* pe;
     Bitboard occ;
     Bitboard pawnAttacks[COLOR_NB];
     Bitboard pawnAttacks2[COLOR_NB];
@@ -643,8 +649,11 @@ namespace {
         Value thrMg = mg_value(threats[col]);
         Value thrEg = eg_value(threats[col]);
 
-        Value colMg = matMg + psqMg + mobMg + safeMg + thrMg;
-        Value colEg = matEg + psqEg + mobEg + safeEg + thrEg;
+        Value pawnMg = mg_value(pe->pawn_score(col));
+        Value pawnEg = eg_value(pe->pawn_score(col));
+
+        Value colMg = matMg + psqMg + mobMg + safeMg + thrMg + pawnMg;
+        Value colEg = matEg + psqEg + mobEg + safeEg + thrEg + pawnEg;
 
         if constexpr (T) {
             Trace::add(MATERIAL, col, matMg);
@@ -652,6 +661,7 @@ namespace {
             Trace::add(MOBILITY, col, mobMg);
             Trace::add(KING, col, safeMg);
             Trace::add(THREAT, col, thrMg);
+            Trace::add(PAWN_STRUCTURE, col, pawnMg);
         }
 
         // Add to the score if it belongs to our team, otherwise subtract
@@ -700,11 +710,11 @@ namespace Eval {
 /// evaluate() is the evaluator for the outer world. It returns a static
 /// evaluation of the position from the point of view of the side to move.
 
-Value evaluate(const Position& pos) {
+Value evaluate(const Position& pos, Pawns::Table& pawnsTable) {
     // static evaluation is generally not called when in check.
     assert(!pos.checkers());
 
-    return Evaluation<NO_TRACE>(pos).value();
+    return Evaluation<NO_TRACE>(pos, pawnsTable).value();
 }
 
 
@@ -720,7 +730,8 @@ std::string trace(const Position& pos) {
     std::memset(scores, 0, sizeof(scores));
 
     // Side to move point of view
-    Value v = Evaluation<TRACE>(pos).value();
+    auto pawnsTable = std::make_unique<Pawns::Table>();
+    Value v = Evaluation<TRACE>(pos, *pawnsTable).value();
 
     std::stringstream ss;
     ss << std::showpoint << std::noshowpos << std::fixed << std::setprecision(2);
@@ -754,6 +765,11 @@ std::string trace(const Position& pos) {
        << std::setw(6) << to_cp(scores[THREAT][BLUE]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][YELLOW]) << " | "
        << std::setw(6) << to_cp(scores[THREAT][GREEN]) << " |\n"
+       << "| Pawn Struct| "
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][RED]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][BLUE]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][YELLOW]) << " | "
+       << std::setw(6) << to_cp(scores[PAWN_STRUCTURE][GREEN]) << " |\n"
        << "+------------+--------+--------+--------+--------+\n";
 
     ss << "\nFinal evaluation       " << to_cp(v) << " (from side to move: ";

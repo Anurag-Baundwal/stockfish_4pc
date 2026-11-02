@@ -43,6 +43,9 @@ const Bitboard* g_BishopDiagAttacksRaw = nullptr;
 const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
 
 Bitboard RayAttacks[SQUARE_NB][8];
+
+Bitboard AdjacentLanesBB[COLOR_NB][SQUARE_NB];
+Bitboard AdjacentLanesBehindBB[COLOR_NB][SQUARE_NB];
 // --------------------------------------------
 
 namespace {
@@ -312,6 +315,27 @@ void Bitboards::init() {
                     BetweenBB[s1][s2] = RayAttacks[s1][d] & RayAttacks[s2][od];
                     break;
                 }
+            }
+        }
+    }
+
+    // 7. Init the pawn structure masks
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color col = Color(c);
+        auto lane = [&](Square s) {
+            return (col == RED || col == YELLOW) ? int(file_of(s)) : int(rank_of(s));
+        };
+
+        for (int s1 = 0; s1 < SQUARE_NB; ++s1) {
+            if (!LegalSquaresBB.test(s1)) continue;
+
+            for (int s2 = 0; s2 < SQUARE_NB; ++s2) {
+                if (!LegalSquaresBB.test(s2)) continue;
+                if (std::abs(lane(Square(s1)) - lane(Square(s2))) != 1) continue;
+
+                AdjacentLanesBB[c][s1].set_bit(Square(s2));
+                if (relative_rank(col, Square(s2)) <= relative_rank(col, Square(s1)))
+                    AdjacentLanesBehindBB[c][s1].set_bit(Square(s2));
             }
         }
     }

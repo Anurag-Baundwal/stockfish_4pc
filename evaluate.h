@@ -14,6 +14,8 @@ namespace Stockfish {
 
 class Position;
 
+namespace Pawns { class Table; }
+
 namespace Eval {
 
 // A standard small bonus given to the side to move
@@ -32,7 +34,7 @@ constexpr int NormalizeToPawnValue = (PawnValueEg * SearchScale + 500) / 1000;
 std::string trace(const Position& pos);
 
 // Main evaluation function
-Value evaluate(const Position& pos);
+Value evaluate(const Position& pos, Pawns::Table& pawnsTable);
 
 } // namespace Eval
 } // namespace Stockfish
