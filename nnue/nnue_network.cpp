@@ -621,16 +621,23 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
     const __m256i zero = _mm256_setzero_si256();
     const __m256i one  = _mm256_set1_epi16(FeatureTransformerScale);
 
+    const __m256i threatMask = _mm256_set1_epi16(std::int16_t(ThreatMask));
     for (std::size_t view = 0; view < ViewDimensions; ++view)
     {
         const auto* lane =
           reinterpret_cast<const __m256i*>(accumulator.accumulation_[order[view]].data());
+        const auto* threat =
+          reinterpret_cast<const __m256i*>(accumulator.threatAccumulation_[order[view]].data());
+        auto load = [&](std::size_t r) {
+            return _mm256_add_epi16(_mm256_loadu_si256(lane + r),
+                                    _mm256_and_si256(_mm256_loadu_si256(threat + r), threatMask));
+        };
 
         __m256i products[2];
         for (std::size_t k = 0; k < 2; ++k)
         {
-            const __m256i first  = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + k), zero), one);
-            const __m256i second = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(lane + 2 + k), zero), one);
+            const __m256i first  = _mm256_min_epi16(_mm256_max_epi16(load(k), zero), one);
+            const __m256i second = _mm256_min_epi16(_mm256_max_epi16(load(2 + k), zero), one);
             products[k] = _mm256_srli_epi16(_mm256_mullo_epi16(first, second), 7);  // / 128
         }
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(transformed.data() + view * PooledDimensions),
@@ -668,18 +675,23 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
     const int16x8_t zero = vdupq_n_s16(0);
     const int16x8_t one  = vdupq_n_s16(FeatureTransformerScale);
 
+    const int16x8_t threatMask = vdupq_n_s16(std::int16_t(ThreatMask));
     for (std::size_t view = 0; view < ViewDimensions; ++view)
     {
-        const std::int16_t* lane = accumulator.accumulation_[order[view]].data();
+        const std::int16_t* lane   = accumulator.accumulation_[order[view]].data();
+        const std::int16_t* threat = accumulator.threatAccumulation_[order[view]].data();
+        auto load = [&](std::size_t r) {
+            return vaddq_s16(vld1q_s16(lane + r), vandq_s16(vld1q_s16(threat + r), threatMask));
+        };
 
         for (std::size_t i = 0; i < PooledDimensions; i += 16)
         {
             uint16x8_t products[2];
             for (std::size_t k = 0; k < 2; ++k)
             {
-                const int16x8_t first  = vminq_s16(vmaxq_s16(vld1q_s16(lane + i + 8 * k), zero), one);
+                const int16x8_t first  = vminq_s16(vmaxq_s16(load(i + 8 * k), zero), one);
                 const int16x8_t second = vminq_s16(
-                  vmaxq_s16(vld1q_s16(lane + PooledDimensions + i + 8 * k), zero), one);
+                  vmaxq_s16(load(PooledDimensions + i + 8 * k), zero), one);
                 products[k] = vshrq_n_u16(vreinterpretq_u16_s16(vmulq_s16(first, second)), 7);  // / 128
             }
             vst1q_u8(transformed.data() + view * PooledDimensions + i,
@@ -779,8 +791,12 @@ Value Network::evaluate(const Accumulator& accumulator, const Position& pos) con
       std::int64_t(trunkBypass) * (NnueToValueScale * OutputScale)
       / (ActivationScale * DenseWeightScale);
     const auto& psqt = accumulator.psqtAccumulation_;
+    const auto&        threatPsqt = accumulator.threatPsqt_;
     const std::int64_t psqtRaw = psqt[order[0]][bucket] + psqt[order[1]][bucket]
-                               - psqt[order[2]][bucket] - psqt[order[3]][bucket];
+                               - psqt[order[2]][bucket] - psqt[order[3]][bucket]
+                               + ((threatPsqt[order[0]][bucket] + threatPsqt[order[1]][bucket]
+                                   - threatPsqt[order[2]][bucket] - threatPsqt[order[3]][bucket])
+                                  & ThreatMask);
     const std::int64_t psqtValue = psqtRaw / (4 * PsqtWeightScale);
     const Value value = Value((output + bypass) / OutputScale + psqtValue);
 
