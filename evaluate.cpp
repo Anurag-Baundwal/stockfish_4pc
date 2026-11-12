@@ -86,36 +86,36 @@ namespace {
   // MobilityBonus[PieceType-2][attacked] contains bonuses for middle and end game,
   // indexed by piece type and number of attacked squares in the mobility area.
   constexpr Score MobilityBonus[4][32] = {
-    { S( -35, -89), S( -20, -46), S( -10, -40), S(  -6, -11), S(   2,   7), S(  14,  16), S(  23,  11), S(  30,  32), S(  32,  43) },
-    { S( -46, -63), S( -18, -27), S(   6,  -2), S(  23,   7), S(  48,  21), S(  60,  30), S(  54,  34), S(  56,  57), S(  65,  39), S(  62,  85), S(  76,  75), S(  43, 102), S(  73,  54), S(  87,  95) },
-    { S( -67, -92), S( -23, -19), S( -25,  35), S( -13,  55), S(  -4,  64), S(  -2,  98), S(  12,  90), S(  20, 131), S(  43, 115), S(  21, 135), S(  28, 147), S(  20, 151), S(  44, 207), S(  58, 212), S(  80, 211) },
-    { S( -25, -28), S( -18, -18), S(   3,   7), S(   3,  16), S(  10,  30), S(  20,  63), S(  31,  44), S(  24,  64), S(  33,  58), S(  48,  96), S(  30,  67), S(  59, 135), S(  48, 138), S(  72,  96), S(  77, 113), S(  68, 142), S(  97, 152), S(  70,  99), S(  95, 156), S( 120, 186), S( 108, 133), S( 137, 195), S( 117, 236), S( 121, 179), S( 141, 169), S( 115, 173), S( 127, 235), S( 130, 266) },
+    { S( -63, 108), S( -19,  41), S( -16,  61), S( -18,  86), S(   3,  99), S(   4, 107), S(  10, 116), S(  19, 121), S(  21, 157) },
+    { S( -37,  93), S( -14, -63), S(  -4, -57), S(  24,  98), S(  35, 127), S(  48, 181), S(  28, 214), S(  28, 220), S(  38, 229), S(  42, 223), S(  41, 240), S(  48, 222), S(  51, 259), S(  57, 275) },
+    { S(-103,-110), S( -56, -70), S( -39, -45), S( -20,  67), S(  -4,  91), S(   5, 161), S(   6, 181), S(  11, 228), S(  14, 234), S(  17, 284), S(  26, 320), S(  33, 356), S(  39, 349), S(  50, 365), S(  58, 400) },
+    { S( -25, -28), S( -10, -10), S( -37, 104), S( -49,  28), S( -36, -55), S( -17,  42), S(  -6, 196), S(  13, 189), S(  11, 281), S(  19, 293), S(  23, 375), S(  29, 453), S(  35, 453), S(  33, 547), S(  44, 502), S(  48, 558), S(  64, 490), S(  69, 504), S(  73, 469), S(  81, 510), S(  79, 538), S(  88, 554), S(  95, 471), S(  95, 558), S( 100, 577), S( 102, 567), S( 104, 570), S( 105, 679) },
   };
 
   // RookOnFile[semiopen/open] contains bonuses for each rook on a semi-open file
   // (no pawn of our color) or an open file (no pawns at all).
-  constexpr Score RookOnFile[] = { S(41, 4), S(61, 45) };
+  constexpr Score RookOnFile[] = { S(32, 135), S(47, 134) };
 
   // ThreatByMinor/ByRook[attacked PieceType] contains bonuses according to
   // which piece type attacks which one.
   constexpr Score ThreatByMinor[PIECE_TYPE_NB] = {
-    S(0, 0), S(6, 25), S(52, 58), S(70, 32), S(73, 125), S(132, 115), S(0, 0), S(0, 0)
+    S(0, 0), S(-27, -2), S(50, 84), S(96, 268), S(38, 324), S(221, 1025), S(0, 0), S(0, 0)
   };
 
   constexpr Score ThreatByRook[PIECE_TYPE_NB] = {
-    S(0, 0), S(3, 41), S(55, 81), S(44, 68), S(0, 38), S(55, 48), S(0, 0), S(0, 0)
+    S(0, 0), S(17, -38), S(149, 37), S(83, 156), S(56, 10), S(153, 710), S(0, 0), S(0, 0)
   };
 
   constexpr Score PawnThreat[3][2] = {
-    { S(43, 27), S(69, 52) },
-    { S(58, 36), S(86, 52) },
-    { S(108, 64), S(320, 135) }
+    { S(133, 338), S(117, 194) },
+    { S(114, 520), S(80, 463) },
+    { S(191, 250), S(254, 940) }
   };
 
   // Assorted bonuses and penalties
-  constexpr Score Hanging            = S(104, 35);
-  constexpr Score KingInCheckPenalty = S(496, 40);
-  constexpr Score KingProtector      = S( 12,  7);
+  constexpr Score Hanging            = S(72, 78);
+  constexpr Score KingInCheckPenalty = S(500, 456);
+  constexpr Score KingProtector      = S(8, 16);
 
 #undef S
 
