@@ -26,6 +26,10 @@ constexpr int MOVE_HISTORY_SIZE        = 65536;
 constexpr int UINT_16_HISTORY_SIZE     = std::numeric_limits<uint16_t>::max() + 1;
 constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
 constexpr int CORRECTION_HISTORY_LIMIT = 1024;
+constexpr int PAWN_HISTORY_BASE_SIZE   = 4096;  // has to be a power of 2
+
+static_assert((PAWN_HISTORY_BASE_SIZE & (PAWN_HISTORY_BASE_SIZE - 1)) == 0,
+              "PAWN_HISTORY_BASE_SIZE has to be a power of 2");
 
 // StatsEntry is the container of various numerical statistics. We use a class
 // instead of a naked value to directly call history update operator<<() on
@@ -90,6 +94,13 @@ using PieceToHistory = Stats<std::int16_t, 30000, DENSE_PIECE_NB, SQUARE_NB>;
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, DENSE_PIECE_NB, SQUARE_NB>;
 
+// PawnHistory is addressed by the pawn structure and the mover's color, then by
+// the moved piece's type and the move's to square: Stockfish's [piece][to], with
+// the color folded into the hash so that a 4PC entry stays near Stockfish's size.
+// It is shared by the threads, so its entries are atomic.
+using PawnHistory = MultiArray<StatsEntry<std::int16_t, 8192, true>,
+                               PAWN_HISTORY_BASE_SIZE, KING + 1, SQUARE_NB>;
+
 // Correction histories record differences between the static evaluation of
 // positions and their search score. It is used to improve the static evaluation
 // used by some search heuristics.
@@ -143,7 +154,20 @@ struct SharedHistories {
         return correctionHistory[pos.non_pawn_key(c) & (CORRHIST_BASE_SIZE - 1)];
     }
 
+    auto& pawn_entry(const Position& pos, Color c) {
+        return pawnHistory[pawn_index(pos, c)];
+    }
+    const auto& pawn_entry(const Position& pos, Color c) const {
+        return pawnHistory[pawn_index(pos, c)];
+    }
+
     UnifiedCorrectionHistory correctionHistory;
+    PawnHistory              pawnHistory;
+
+   private:
+    static std::size_t pawn_index(const Position& pos, Color c) {
+        return (pos.pawn_key() ^ (Key(c) * 0x9E3779B97F4A7C15ULL)) & (PAWN_HISTORY_BASE_SIZE - 1);
+    }
 };
 
 namespace Detail {
