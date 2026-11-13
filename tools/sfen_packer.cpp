@@ -23,7 +23,8 @@ namespace Stockfish::Tools {
     // Piece  1 + 6 * color + piece type - 1 (Red pawn = 1, Red king = 6, ..., Green king = 24)
     // Side to move (Red = 0, Blue = 1, Yellow = 2, Green = 3)
     //
-    // Castling availability, en passant squares and rule 50 are not stored.
+    // Castling availability, en passant squares and rule 50 are stored separately,
+    // by state_pack().
     //
     struct SfenPacker
     {
@@ -87,5 +88,22 @@ namespace Stockfish::Tools {
         m.promotion = uint32_t(move.promotion_type());
 
         return m;
+    }
+
+    PackedState state_pack(const Position& pos)
+    {
+        PackedState s{};
+
+        for (int i = 0; i < 8; ++i)
+            if (pos.can_castle(CastlingRights(1 << i)))
+                s.castling |= uint8_t(1 << i);
+
+        // compact_square() is -1 for SQ_NONE, stored as 255.
+        for (Color c : { RED, BLUE, YELLOW, GREEN })
+            s.enPassant[c] = uint8_t(Eval::NNUE::Features::compact_square(RED, pos.ep_square(c)));
+
+        s.rule50 = uint16_t(pos.rule50_count());
+
+        return s;
     }
 }

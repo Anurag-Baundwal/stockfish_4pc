@@ -45,7 +45,7 @@ namespace Stockfish::Tools {
         }
     }
 
-    // The bin format is the NNUEDAT2 format of nnue-pytorch-4pc.
+    // The bin format is the NNUEDAT3 format of nnue-pytorch-4pc.
     // The entries are preceded by a header holding their number and a checksum of them.
     struct BinHeader
     {
@@ -57,7 +57,8 @@ namespace Stockfish::Tools {
 
     static_assert(sizeof(BinHeader) == 32);
 
-    constexpr char BinMagic[8] = { 'N', 'N', 'U', 'E', 'D', 'A', 'T', '2' };
+    // NNUEDAT2 entries were 188 bytes, without PackedState.
+    constexpr char BinMagic[8] = { 'N', 'N', 'U', 'E', 'D', 'A', 'T', '3' };
 
     // The feature schema of the trainer. Data with another schema is rejected by it.
     constexpr std::uint64_t BinSchema = 0x4650434654303031ULL;

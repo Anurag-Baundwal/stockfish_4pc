@@ -14,10 +14,34 @@ namespace Stockfish::Tools {
     // The squares in the order of the packed sfen, and the promotion piece type.
     struct PackedMove { std::uint16_t from, to; std::uint32_t promotion; };
 
+    // packed state
+    // What the board does not show: castling rights, en passant squares and rule 50.
+    // With them a position can be set up exactly, for example to rescore it.
+    // The network does not use them. (see sfen_packer.cpp)
+#pragma pack(push, 1)
+    struct PackedState
+    {
+        // The CastlingRights bits, bit 0 RED_OO to bit 7 GREEN_OOO.
+        std::uint8_t castling;
+
+        // The en passant square of each color (Red, Blue, Yellow, Green),
+        // in the order of the squares of the packed sfen. 255 if there is none.
+        std::uint8_t enPassant[4];
+
+        // Plies since the last capture or pawn move.
+        std::uint16_t rule50;
+
+        // Always 0.
+        std::uint8_t padding;
+    };
+#pragma pack(pop)
+
+    static_assert(sizeof(PackedState) == 8);
+
     // Structure in which PackedSfen and evaluation value are integrated
     // If you write different contents for each option, it will be a problem when reusing the teacher game
     // For the time being, write all the following members regardless of the options.
-    // The members are in the order of the entries of the NNUEDAT2 files read by nnue-pytorch-4pc.
+    // The members are in the order of the entries of the NNUEDAT3 files read by nnue-pytorch-4pc.
 #pragma pack(push, 1)
     struct PackedSfenValue
     {
@@ -47,13 +71,16 @@ namespace Stockfish::Tools {
         // Used when finding the match rate with the teacher
         PackedMove move;
 
-        // 161 + 1 + 2 + 4 + 4 + 8 + 8 = 188bytes
+        // Castling rights, en passant squares and rule 50
+        PackedState state;
+
+        // 161 + 1 + 2 + 4 + 4 + 8 + 8 + 8 = 196bytes
     };
 #pragma pack(pop)
 
     // When exchanging the file that wrote the teacher aspect with other people
-    // Because this structure size is not fixed, pack it so that it is 188 bytes in any environment.
-    static_assert(sizeof(PackedSfenValue) == 188);
+    // Because this structure size is not fixed, pack it so that it is 196 bytes in any environment.
+    static_assert(sizeof(PackedSfenValue) == 196);
 
     // Phase array: PSVector stands for packed sfen vector.
     using PSVector = std::vector<PackedSfenValue>;

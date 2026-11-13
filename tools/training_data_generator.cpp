@@ -387,6 +387,7 @@ namespace Stockfish::Tools
 
                     psv.score = search_value;
                     psv.move = move_pack(search_pv[0]);
+                    psv.state = state_pack(pos);
                     psv.gamePly = ply;
 
                     // 4PC: The trainer takes these from the data instead of the position.
