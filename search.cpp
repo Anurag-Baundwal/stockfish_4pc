@@ -704,6 +704,20 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
     
+    // Use the static evaluation difference to improve quiet move ordering, as
+    // Stockfish does. The previous mover is the player before the side to move.
+    // Stockfish adds 60 to the clamped difference. 4PC's eval swings are small
+    // next to the clamp, so +60 would make the update a bonus on average; this
+    // adds 10, which gives Stockfish's mean (about -22).
+    if (!ss->inCheck && ((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
+    {
+        int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -189, 194) + 10;
+
+        Color prevPlayer = us;
+        --prevPlayer;
+        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << evalDiff * 11;
+    }
+
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
     // If the static evaluation is high enough above beta, we assume the node
     // will fail high. We use Stockfish 11's safe margins and restrict it
