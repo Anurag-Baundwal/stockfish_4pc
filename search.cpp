@@ -885,7 +885,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
 
         // Step 8.75. Singular extension search.
-        if (!rootNode && move == ttData.move && !excludedMove && depth >= 10 + ss->ttPv
+        if (!rootNode && move == ttData.move && !excludedMove && depth >= 8 + ss->ttPv
             && is_valid(ttData.value) && !is_decisive(ttData.value) && (ttData.bound & BOUND_LOWER)
             && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos))
         {
