@@ -1514,6 +1514,10 @@ void update_all_stats(const Position& pos,
               // + (ss - 1)->statScore / 32; // commented out for now for since it dominates the main term and reduces elo. will be re-enabled once the engine searches deep enough that the main term dominates. 
     int malus = std::min(793 * depth - 180, 1887) * 2;
 
+    // Important: don't remove the cast to a 64-bit number else the multiplication
+    // can overflow on 32-bit platforms which would change the bench signature
+    bonus += int(bonus * uint64_t(quietsSearched.size() + capturesSearched.size()) / 256);
+
     if (!pos.capture_stage(bestMove))
     {
         update_quiet_histories(pos, ss, workerThread, bestMove, bonus);
