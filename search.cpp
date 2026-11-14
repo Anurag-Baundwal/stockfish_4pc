@@ -701,16 +701,23 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
     }
     
-    // Use the static evaluation difference to improve quiet move ordering:
-    // Stockfish's pawn history update. The previous mover is the color of the
-    // piece on prevSq.
-    if (!ss->inCheck && ((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture
-        && !ss->ttHit && type_of(pos.piece_on(prevSq)) != PAWN
-        && ((ss - 1)->currentMove).type_of() != PROMOTION)
+    // Use the static evaluation difference to improve quiet move ordering, as
+    // Stockfish does. The previous mover is the player before the side to move.
+    // Stockfish adds 60 to the clamped difference. 4PC's eval swings are small
+    // next to the clamp, so +60 would make the update a bonus on average; the
+    // main history adds 10, which gives Stockfish's mean (about -22).
+    if (!ss->inCheck && ((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
     {
-        int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -189, 194) + 60;
-        sharedHistory.pawn_entry(pos, color_of(pos.piece_on(prevSq)))[type_of(pos.piece_on(prevSq))][prevSq]
-          << evalDiff * 13;
+        int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -189, 194);
+
+        Color prevPlayer = us;
+        --prevPlayer;
+        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << (evalDiff + 10) * 11;
+
+        if (!ss->ttHit && type_of(pos.piece_on(prevSq)) != PAWN
+            && ((ss - 1)->currentMove).type_of() != PROMOTION)
+            sharedHistory.pawn_entry(pos, color_of(pos.piece_on(prevSq)))[type_of(pos.piece_on(prevSq))][prevSq]
+              << (evalDiff + 60) * 13;
     }
 
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
