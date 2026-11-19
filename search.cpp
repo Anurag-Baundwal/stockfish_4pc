@@ -1370,7 +1370,7 @@ TimePoint Search::Worker::elapsed_time() const {
 Value Search::Worker::evaluate(const Position& pos) {
     const Value nnueValue = nnueAccumulator.evaluate(pos, nnueNetwork);
     assert(nnueValue != VALUE_NONE);
-    return nnueValue == VALUE_NONE ? VALUE_ZERO : Value(nnueValue * Eval::NetworkScale / 1000);
+    return nnueValue == VALUE_NONE ? VALUE_ZERO : Eval::scale_evaluation(nnueValue, pos);
 }
 
 // Used to detect when we are out of available time and thus stop the search.

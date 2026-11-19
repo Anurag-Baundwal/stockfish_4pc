@@ -257,7 +257,7 @@ void Engine::trace_eval() const {
     verify_network();
 
     const Value nnueValue   = nnueNetwork.evaluate_full(p);
-    const Value searchValue = nnueValue * Eval::NetworkScale / 1000;
+    const Value searchValue = Eval::scale_evaluation(nnueValue, p);
     std::ostringstream trace;
     trace << "\nNNUE evaluation\n"
           << "Network: " << nnueNetwork.metadata().sourceFile << '\n'
