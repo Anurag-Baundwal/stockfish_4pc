@@ -31,7 +31,7 @@ constexpr std::uint32_t PieceSquareDimensions =
   SquareDimensions * RelativeOwnerDimensions * PieceTypeDimensions;
 // Each view has its own piece-square features for each bucket of its own
 // king's square, see Features::king_bucket()
-constexpr std::uint32_t KingBuckets     = 8;
+constexpr std::uint32_t KingBuckets     = 10;
 constexpr std::uint32_t InputDimensions = KingBuckets * PieceSquareDimensions;
 
 constexpr std::uint32_t AccumulatorDimensions = 128;
@@ -63,14 +63,14 @@ constexpr std::uint32_t PsqtWeightScale         = OutputScale;
 constexpr std::size_t MaxDescriptionSize = 64 * 1024;
 
 constexpr std::string_view ArchitectureDescription =
-  "4pc-team-nnue:30720x128+30720x8->8x(256x16->30x32->1);product=/128;"
+  "4pc-team-nnue:38400x128+38400x8->8x(256x16->30x32->1);product=/128;"
   "view-order=0,2,1,3;material=(pieces-1)/8;psqt=team-average/64;"
   "quant=127,127,64,16;bypass=600";
 
 constexpr std::string_view FeatureSchemaDescription =
   "4pc-relative-piece-square:squares=160;order=red-rank-major;"
   "roles=self,cw,partner,ccw;pieces=PNBRQK;orientation=relative-rank-file;"
-  "king-buckets=r0f7,r0f0-6,r0f8-13,r1f0-6,r1f7-13,r2-3f0-6,r2-3f7-13,r4-13";
+  "king-buckets=r0f7,r0f6,r0f0-5,r0f8,r0f9-13,r1f0-6,r1f7-13,r2-3f0-6,r2-3f7-13,r4-13";
 
 constexpr std::uint64_t fnv1a_64(std::string_view bytes) {
     std::uint64_t hash = 14695981039346656037ULL;
@@ -112,10 +112,10 @@ static_assert(InputDimensions <= 65535);
 static_assert(PooledDimensions % 32 == 0);
 static_assert(TransformedDimensions == 256);
 static_assert(L2InputDimensions == 30);
-static_assert(NetworkPayloadSize == 8889888);
+static_assert(NetworkPayloadSize == 11101728);
 static_assert(DenseWeightScale == (1u << WeightScaleBits));
-static_assert(ArchitectureHash == 0xBF976694F1BE54D9ULL);
-static_assert(FeatureSchemaHash == 0x41D69D624D3E3EDAULL);
+static_assert(ArchitectureHash == 0x404586F2FE3A749DULL);
+static_assert(FeatureSchemaHash == 0xFE8BCADFE70BDD24ULL);
 
 }  // namespace Stockfish::Eval::NNUE
 

@@ -60,10 +60,14 @@ constexpr FeatureIndex feature_index(Piece piece, Square square, Color viewpoint
 }
 
 // The king bucket of a view: where its own king stands, relative to its home
-// square on file 7 of its back rank, with the queen's side (files 0-6) apart
-// from the king's side. In test 11's data the king is at home in 53% of
-// positions: 92% with 57 or more pieces, 14% with 25 to 32. A view without a
-// king uses bucket 0.
+// square on file 7 of its back rank. On the back rank, the home square, the
+// queen's square (file 6) and the king's bishop's square (file 8) have their
+// own buckets, and the squares beyond them, where the king castles to, share
+// one bucket on each side. Further up, the queen's side (files 0-6) is apart
+// from the king's side. In test 80's data the king is at home in 52% of
+// positions (92% with 57 or more pieces, 15% with 25 to 32), on the queen's
+// square in 7.4% and on the king's bishop's square in 3.7%, and the smallest
+// bucket holds 3.7%. A view without a king uses bucket 0.
 constexpr int king_bucket(Color viewpoint, Square kingSquare) {
     if (!is_ok(kingSquare))
         return 0;
@@ -72,12 +76,12 @@ constexpr int king_bucket(Color viewpoint, Square kingSquare) {
     const int r = int(relative_rank(viewpoint, kingSquare));
 
     if (r == 0)
-        return f == 7 ? 0 : f < 7 ? 1 : 2;
+        return f == 7 ? 0 : f == 6 ? 1 : f < 6 ? 2 : f == 8 ? 3 : 4;
     if (r == 1)
-        return f < 7 ? 3 : 4;
-    if (r <= 3)
         return f < 7 ? 5 : 6;
-    return 7;
+    if (r <= 3)
+        return f < 7 ? 7 : 8;
+    return 9;
 }
 
 // The features of a king bucket follow those of the buckets before it.
@@ -201,10 +205,18 @@ static_assert(feature_index(Y_KING, SQ_K14, RED) < PieceSquareDimensions);
 // The kings' home squares, and Red's other buckets
 static_assert(king_bucket(RED, SQ_H1) == 0 && king_bucket(BLUE, SQ_A7) == 0
               && king_bucket(YELLOW, SQ_G14) == 0 && king_bucket(GREEN, SQ_N8) == 0);
-static_assert(king_bucket(RED, SQ_D1) == 1 && king_bucket(RED, SQ_K1) == 2
-              && king_bucket(RED, SQ_G2) == 3 && king_bucket(RED, SQ_H2) == 4
-              && king_bucket(RED, SQ_A4) == 5 && king_bucket(RED, SQ_K3) == 6
-              && king_bucket(RED, SQ_H5) == 7);
+static_assert(king_bucket(RED, SQ_G1) == 1 && king_bucket(BLUE, SQ_A8) == 1
+              && king_bucket(YELLOW, SQ_H14) == 1 && king_bucket(GREEN, SQ_N7) == 1);
+// The king's bishop's squares and the squares the kings castle to on that side
+static_assert(king_bucket(RED, SQ_I1) == 3 && king_bucket(BLUE, SQ_A6) == 3
+              && king_bucket(YELLOW, SQ_F14) == 3 && king_bucket(GREEN, SQ_N9) == 3);
+static_assert(king_bucket(RED, SQ_J1) == 4 && king_bucket(BLUE, SQ_A5) == 4
+              && king_bucket(YELLOW, SQ_E14) == 4 && king_bucket(GREEN, SQ_N10) == 4);
+// Red's other buckets
+static_assert(king_bucket(RED, SQ_D1) == 2 && king_bucket(RED, SQ_F1) == 2
+              && king_bucket(RED, SQ_K1) == 4 && king_bucket(RED, SQ_G2) == 5
+              && king_bucket(RED, SQ_H2) == 6 && king_bucket(RED, SQ_A4) == 7
+              && king_bucket(RED, SQ_K3) == 8 && king_bucket(RED, SQ_H5) == 9);
 static_assert(king_bucket(RED, SQ_NONE) == 0);
 static_assert(bucket_offset(KingBuckets - 1) + PieceSquareDimensions == InputDimensions);
 
