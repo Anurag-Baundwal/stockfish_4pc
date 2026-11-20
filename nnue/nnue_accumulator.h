@@ -43,6 +43,8 @@ struct DirtyFeatures {
     bool empty() const noexcept { return count == 0; }
 };
 
+class RefreshCache;
+
 class alignas(CacheLineSize) Accumulator {
    public:
     using Lane  = std::array<std::int16_t, AccumulatorDimensions>;
@@ -52,26 +54,60 @@ class alignas(CacheLineSize) Accumulator {
 
     Accumulator() = default;
 
+    // Each view is computed on its own: a king that changes bucket changes
+    // every feature of its view only.
     void invalidate() noexcept;
-    bool computed() const noexcept { return computed_; }
+    bool computed(Color view) const noexcept { return computed_ & (1 << view); }
     bool valid_for(const Network& network) const noexcept;
+    bool valid_for(const Network& network, Color view) const noexcept;
+    int  king_bucket(Color view) const noexcept { return kingBuckets_[view]; }
 
     void refresh(const Position& pos, const Network& network);
-    // Requires previous.valid_for(network) and a dirty list built by push().
+    void refresh(const Position& pos, const Network& network, Color view, RefreshCache& cache);
+    // Updates the views in the mask. Requires previous.valid_for(network,
+    // view) for each of them and a dirty list built by push() that keeps
+    // their kings in their buckets. Backward, previous is the position after
+    // the dirty list's move and this one the position before it.
     void update_from(const Accumulator& previous,
                      const DirtyFeatures& dirty,
-                     const Network&       network);
+                     const Network&       network,
+                     std::uint8_t         views,
+                     bool                 backward = false);
 
     const Lanes& lanes() const noexcept { return accumulation_; }
     const PsqtLanes& psqt_lanes() const noexcept { return psqtAccumulation_; }
 
    private:
-    Lanes         accumulation_{};
-    PsqtLanes     psqtAccumulation_{};
-    std::uint64_t networkChecksum_ = 0;
-    bool          computed_        = false;
+    // Forgets the computed views if they belong to another network
+    void track(const Network& network) noexcept;
+
+    Lanes                              accumulation_{};
+    PsqtLanes                          psqtAccumulation_{};
+    std::array<std::uint8_t, COLOR_NB> kingBuckets_{};
+    std::uint64_t                      networkChecksum_ = 0;
+    std::uint8_t                       computed_        = 0;
 
     friend class Network;
+};
+
+// Stockfish's accumulator cache ("Finny tables"): for each view and king
+// bucket, the accumulation of the pieces it last held. A refresh adds and
+// removes only the pieces that differ from those, instead of adding them all.
+class RefreshCache {
+   private:
+    struct Entry {
+        Accumulator::Lane               accumulation;
+        Accumulator::PsqtLane           psqtAccumulation;
+        std::array<Bitboard, PIECE_NB> pieces;
+    };
+
+    // Empty boards of the network
+    void clear(const Network& network);
+
+    std::array<std::array<Entry, KingBuckets>, COLOR_NB> entries_{};
+    std::uint64_t                                        networkChecksum_ = 0;
+
+    friend class Accumulator;
 };
 
 // A worker-owned, lazy accumulator stack. Search records a DirtyFeatures list
@@ -105,6 +141,7 @@ class AccumulatorStack {
 
     std::array<Entry, Capacity> entries_{};
     std::size_t                 depth_ = 0;
+    RefreshCache                cache_;
 };
 
 }  // namespace Eval::NNUE

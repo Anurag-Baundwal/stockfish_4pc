@@ -62,6 +62,33 @@ inline vec32_t vec_sub_32(vec32_t a, vec32_t b) { return vsubq_s32(a, b); }
 
 #endif
 
+// Whether the changes move the view's king out of the bucket. A view without
+// a king uses bucket 0, as Features::king_bucket() gives for SQ_NONE.
+bool changes_king_bucket(const DirtyFeatures& dirty, Color view, int bucket) {
+    const Piece king    = make_piece(view, KING);
+    int         current = bucket;
+    for (std::size_t i = 0; i < dirty.count; ++i)
+        if (dirty.changes[i].piece == king)
+            current = dirty.changes[i].delta > 0
+                      ? Features::king_bucket(view, dirty.changes[i].square)
+                      : 0;
+    return current != bucket;
+}
+
+bool moves_piece(const DirtyFeatures& dirty, Piece piece) {
+    for (std::size_t i = 0; i < dirty.count; ++i)
+        if (dirty.changes[i].piece == piece)
+            return true;
+    return false;
+}
+
+bool moves_king(const DirtyFeatures& dirty) {
+    for (std::size_t i = 0; i < dirty.count; ++i)
+        if (type_of(dirty.changes[i].piece) == KING)
+            return true;
+    return false;
+}
+
 }  // namespace
 
 bool DirtyFeatures::push(Piece piece, Square square, int delta) noexcept {
@@ -74,12 +101,25 @@ bool DirtyFeatures::push(Piece piece, Square square, int delta) noexcept {
 }
 
 void Accumulator::invalidate() noexcept {
-    computed_        = false;
+    computed_        = 0;
     networkChecksum_ = 0;
 }
 
 bool Accumulator::valid_for(const Network& network) const noexcept {
-    return computed_ && network.loaded() && networkChecksum_ == network.checksum();
+    return computed_ == (1 << COLOR_NB) - 1 && network.loaded()
+        && networkChecksum_ == network.checksum();
+}
+
+bool Accumulator::valid_for(const Network& network, Color view) const noexcept {
+    return computed(view) && network.loaded() && networkChecksum_ == network.checksum();
+}
+
+void Accumulator::track(const Network& network) noexcept {
+    if (networkChecksum_ != network.checksum())
+    {
+        computed_        = 0;
+        networkChecksum_ = network.checksum();
+    }
 }
 
 void Accumulator::refresh(const Position& pos, const Network& network) {
@@ -91,6 +131,15 @@ void Accumulator::refresh(const Position& pos, const Network& network) {
         std::copy(network.feature_biases().begin(), network.feature_biases().end(), lane.begin());
     for (auto& lane : psqtAccumulation_)
         lane.fill(0);
+
+    std::array<FeatureIndex, COLOR_NB> offsets;
+    for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+    {
+        const Color  view = Color(viewpoint);
+        const Square king = pos.count<KING>(view) ? pos.square<KING>(view) : SQ_NONE;
+        kingBuckets_[view] = std::uint8_t(Features::king_bucket(view, king));
+        offsets[view]      = Features::bucket_offset(kingBuckets_[view]);
+    }
 
     Bitboard occupied = pos.pieces();
     while (occupied)
@@ -105,23 +154,82 @@ void Accumulator::refresh(const Position& pos, const Network& network) {
             if (feature == Features::InvalidFeature)
                 return;
 
-            const std::int16_t* weights = network.feature_weights(feature);
+            const std::int16_t* weights = network.feature_weights(offsets[viewpoint] + feature);
             for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
                 accumulation_[viewpoint][i] += weights[i];
-            const std::int32_t* psqt = network.psqt_weights(feature);
+            const std::int32_t* psqt = network.psqt_weights(offsets[viewpoint] + feature);
             for (std::size_t i = 0; i < PsqtBucketCount; ++i)
                 psqtAccumulation_[viewpoint][i] += psqt[i];
         }
     }
 
     networkChecksum_ = network.checksum();
-    computed_        = true;
+    computed_        = (1 << COLOR_NB) - 1;
+}
+
+void Accumulator::refresh(const Position& pos,
+                          const Network&  network,
+                          Color           view,
+                          RefreshCache&   cache) {
+    computed_ &= ~(1 << view);
+    if (!network.loaded())
+        return;
+    track(network);
+    if (cache.networkChecksum_ != network.checksum())
+        cache.clear(network);
+
+    const Square king   = pos.count<KING>(view) ? pos.square<KING>(view) : SQ_NONE;
+    const int    bucket = Features::king_bucket(view, king);
+    const FeatureIndex offset = Features::bucket_offset(bucket);
+
+    RefreshCache::Entry& entry = cache.entries_[view][bucket];
+    for (int color = RED; color < COLOR_NB; ++color)
+        for (PieceType pt = PAWN; pt <= KING; ++pt)
+        {
+            const Piece    piece = make_piece(Color(color), pt);
+            const Bitboard now   = pos.pieces(Color(color), pt);
+            if (now == entry.pieces[piece])
+                continue;
+
+            Bitboard removed = entry.pieces[piece] & ~now;
+            Bitboard added   = now & ~entry.pieces[piece];
+            entry.pieces[piece] = now;
+
+            while (removed)
+            {
+                const FeatureIndex feature =
+                  offset + Features::fast_feature_index(piece, pop_lsb(removed), view);
+                const std::int16_t* weights = network.feature_weights(feature);
+                const std::int32_t* psqt    = network.psqt_weights(feature);
+                for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
+                    entry.accumulation[i] -= weights[i];
+                for (std::size_t i = 0; i < PsqtBucketCount; ++i)
+                    entry.psqtAccumulation[i] -= psqt[i];
+            }
+            while (added)
+            {
+                const FeatureIndex feature =
+                  offset + Features::fast_feature_index(piece, pop_lsb(added), view);
+                const std::int16_t* weights = network.feature_weights(feature);
+                const std::int32_t* psqt    = network.psqt_weights(feature);
+                for (std::size_t i = 0; i < AccumulatorDimensions; ++i)
+                    entry.accumulation[i] += weights[i];
+                for (std::size_t i = 0; i < PsqtBucketCount; ++i)
+                    entry.psqtAccumulation[i] += psqt[i];
+            }
+        }
+
+    accumulation_[view]     = entry.accumulation;
+    psqtAccumulation_[view] = entry.psqtAccumulation;
+    kingBuckets_[view]      = std::uint8_t(bucket);
+    computed_ |= 1 << view;
 }
 
 void Accumulator::update_from(const Accumulator& previous,
                               const DirtyFeatures& dirty,
-                              const Network&       network) {
-    assert(previous.valid_for(network));
+                              const Network&       network,
+                              std::uint8_t         views,
+                              bool                 backward) {
     assert(dirty.count <= DirtyFeatures::MaxChanges);
 
     // Each viewpoint is loaded once, updated in registers and stored once. The
@@ -129,6 +237,13 @@ void Accumulator::update_from(const Accumulator& previous,
     // was 8% faster than Stockfish's 16 (on AVX2, equal to tiles of 4).
     for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
     {
+        if (!(views & (1 << viewpoint)))
+            continue;
+        assert(previous.valid_for(network, Color(viewpoint)));
+
+        const FeatureIndex offset = Features::bucket_offset(previous.kingBuckets_[viewpoint]);
+        kingBuckets_[viewpoint]   = previous.kingBuckets_[viewpoint];
+
 #if defined(NNUE_SIMD)
         constexpr std::size_t NumRegs     = std::min<std::size_t>(AccumulatorDimensions / Lanes16, 8);
         constexpr std::size_t TileLanes   = NumRegs * Lanes16;
@@ -146,7 +261,7 @@ void Accumulator::update_from(const Accumulator& previous,
         {
             const FeatureChange& change = dirty.changes[i];
             const FeatureIndex   feature =
-              Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
+              offset + Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
             weights[i]     = network.feature_weights(feature);
             psqtWeights[i] = network.psqt_weights(feature);
         }
@@ -159,7 +274,7 @@ void Accumulator::update_from(const Accumulator& previous,
 
             for (std::size_t i = 0; i < dirty.count; ++i)
             {
-                if (dirty.changes[i].delta > 0)
+                if ((dirty.changes[i].delta > 0) != backward)
                     for (std::size_t k = 0; k < NumRegs; ++k)
                         acc[k] = vec_add_16(acc[k], vec_load_16(weights[i] + tile + k * Lanes16));
                 else
@@ -177,7 +292,7 @@ void Accumulator::update_from(const Accumulator& previous,
 
         for (std::size_t i = 0; i < dirty.count; ++i)
         {
-            if (dirty.changes[i].delta > 0)
+            if ((dirty.changes[i].delta > 0) != backward)
                 for (std::size_t k = 0; k < NumPsqtRegs; ++k)
                     psqtAcc[k] = vec_add_32(psqtAcc[k], vec_load_32(psqtWeights[i] + k * Lanes32));
             else
@@ -195,11 +310,11 @@ void Accumulator::update_from(const Accumulator& previous,
         {
             const FeatureChange& change = dirty.changes[i];
             const FeatureIndex   feature =
-              Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
+              offset + Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
             const std::int16_t* weights = network.feature_weights(feature);
             const std::int32_t* psqt    = network.psqt_weights(feature);
 
-            if (change.delta > 0)
+            if ((change.delta > 0) != backward)
             {
                 for (std::size_t j = 0; j < AccumulatorDimensions; ++j)
                     lane[j] += weights[j];
@@ -220,8 +335,29 @@ void Accumulator::update_from(const Accumulator& previous,
 #endif
     }
 
+    // Updating every view needs no check of the other views' network
+    if (views == (1 << COLOR_NB) - 1)
+    {
+        networkChecksum_ = network.checksum();
+        computed_        = views;
+    }
+    else
+    {
+        track(network);
+        computed_ |= views;
+    }
+}
+
+void RefreshCache::clear(const Network& network) {
+    for (auto& view : entries_)
+        for (Entry& entry : view)
+        {
+            std::copy(network.feature_biases().begin(), network.feature_biases().end(),
+                      entry.accumulation.begin());
+            entry.psqtAccumulation.fill(0);
+            entry.pieces.fill(Bitboard{});
+        }
     networkChecksum_ = network.checksum();
-    computed_        = true;
 }
 
 void AccumulatorStack::reset() noexcept {
@@ -279,20 +415,78 @@ Value AccumulatorStack::evaluate(const Position& pos, const Network& network) {
     if (!network.loaded())
         return VALUE_NONE;
 
-    if (!entries_[depth_].accumulator.valid_for(network))
+    Accumulator& current = entries_[depth_].accumulator;
+    if (current.valid_for(network))
+        return network.evaluate(current, pos);
+
+    // Usually the position before is computed and no king changes bucket
+    if (depth_ > 0 && entries_[depth_ - 1].accumulator.valid_for(network)
+        && !moves_king(entries_[depth_].dirty))
     {
-        // Every entry above the latest computed ancestor is uncomputed, so
-        // that ancestor alone decides between an update and a refresh.
+        current.update_from(entries_[depth_ - 1].accumulator, entries_[depth_].dirty, network,
+                            (1 << COLOR_NB) - 1);
+        return network.evaluate(current, pos);
+    }
+
+    // For each view, every entry above the latest one computed for it is
+    // uncomputed, so that entry decides between an update and a refresh,
+    // unless the view's king changes bucket on the way. Then, as in
+    // Stockfish, the current position is refreshed, through the cache.
+    std::array<std::size_t, COLOR_NB> ancestors, lows;
+    std::size_t                       first     = depth_;
+    std::uint8_t                      refreshes = 0;
+    for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+    {
+        const Color view     = Color(viewpoint);
         std::size_t ancestor = depth_;
-        while (ancestor > 0 && !entries_[ancestor].accumulator.computed())
+        while (ancestor > 0 && !entries_[ancestor].accumulator.computed(view))
             --ancestor;
 
-        if (entries_[ancestor].accumulator.valid_for(network))
-            for (std::size_t i = ancestor + 1; i <= depth_; ++i)
-                entries_[i].accumulator.update_from(entries_[i - 1].accumulator,
-                                                    entries_[i].dirty, network);
-        else
-            entries_[depth_].accumulator.refresh(pos, network);
+        bool update = entries_[ancestor].accumulator.valid_for(network, view);
+        for (std::size_t i = ancestor + 1; update && i <= depth_; ++i)
+            update = !changes_king_bucket(entries_[i].dirty, view,
+                                          entries_[ancestor].accumulator.king_bucket(view));
+
+        lows[view] = ancestor;
+        if (!update)
+        {
+            refreshes |= 1 << view;
+            ancestor = depth_;
+        }
+        ancestors[view] = ancestor;
+        first           = std::min(first, ancestor);
+    }
+
+    // The views that update go forward together
+    for (std::size_t i = first + 1; i <= depth_; ++i)
+    {
+        std::uint8_t views = 0;
+        for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+            if (ancestors[viewpoint] < i)
+                views |= 1 << viewpoint;
+        entries_[i].accumulator.update_from(entries_[i - 1].accumulator, entries_[i].dirty,
+                                            network, views);
+    }
+
+    for (int viewpoint = RED; viewpoint < COLOR_NB; ++viewpoint)
+    {
+        if (!(refreshes & (1 << viewpoint)))
+            continue;
+
+        const Color view = Color(viewpoint);
+        entries_[depth_].accumulator.refresh(pos, network, view, cache_);
+
+        // As in Stockfish, the entries back to the king's last move are
+        // computed backwards from here, so that the positions after that
+        // move update from them instead of refreshing again.
+        const Piece king = make_piece(view, KING);
+        std::size_t last = depth_;
+        while (last > lows[view] + 1 && !moves_piece(entries_[last].dirty, king))
+            --last;
+        if (moves_piece(entries_[last].dirty, king))
+            for (std::size_t i = depth_; i > last; --i)
+                entries_[i - 1].accumulator.update_from(entries_[i].accumulator, entries_[i].dirty,
+                                                        network, 1 << view, true);
     }
 
     return network.evaluate(entries_[depth_].accumulator, pos);
