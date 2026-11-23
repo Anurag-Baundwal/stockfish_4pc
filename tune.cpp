@@ -46,12 +46,12 @@ void Tune::make_option(OptionsMap* opts, const string& n, int v, const SetRange&
     opts->add(n, Option(v, r(v).first, r(v).second, on_tune));
     LastOption = &((*opts)[n]);
 
-    // Print formatted parameters
-    std::cout << n << ","                                  //
-              << v << ","                                  //
-              << r(v).first << ","                         //
-              << r(v).second << ","                        //
-              << (r(v).second - r(v).first) / 20.0 << ","  //
+    // Print formatted parameters, ready to be copy-pasted in OpenBench
+    std::cout << n << ", int, "                             //
+              << v << ", "                                  //
+              << r(v).first << ", "                         //
+              << r(v).second << ", "                        //
+              << (r(v).second - r(v).first) / 20.0 << ", "  //
               << "0.0020" << std::endl;
 }
 

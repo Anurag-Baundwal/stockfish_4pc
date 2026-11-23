@@ -41,6 +41,26 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Time management parameters exposed for an SPSA tune, as integers scaled by
+// the divisor next to each use. Divisors and the fallingEval bounds get a
+// narrower range, so that the tune can never move a divisor anywhere close to
+// zero or the lower bound above the upper one.
+Range half_range(int v) { return v > 0 ? Range(v / 2, v * 3 / 2) : Range(v * 3 / 2, v / 2); }
+
+int TmFallBase = 1244, TmFallAvg = 2318, TmFallIter = 950;
+int TmStableK = 476, TmStableCenter = 11565, TmRedBase = 640, TmRedMult = 930;
+int TmPrevRed = 1500;
+int TmInstabBase = 1088, TmInstabMult = 2315;
+int TmEffortThresh = 86000, TmEffortHigh = 740, TmEffortLow = 960;
+int TmIncreaseDepth = 50;
+
+int TmFallMin = 581, TmFallMax = 1655, TmRedDen = 953, TmRedDiv = 2255;
+
+TUNE(TmFallBase, TmFallAvg, TmFallIter, TmStableK, TmStableCenter, TmRedBase, TmRedMult,
+     TmPrevRed, TmInstabBase, TmInstabMult, TmEffortThresh, TmEffortHigh, TmEffortLow,
+     TmIncreaseDepth);
+TUNE(SetRange(half_range), TmFallMin, TmFallMax, TmRedDen, TmRedDiv);
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const Color us     = pos.side_to_move();
     const auto  m      = (ss - 1)->currentMove;
@@ -406,22 +426,22 @@ bool Search::Worker::iterative_deepening() {
         {
             uint64_t nodesEffort = rootMoves[0].effort * 100000 / std::max(uint64_t(1), uint64_t(nodes));
 
-            double fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
-                                  + 0.95 * (mainThread->iterValue[iterIdx] - bestValue))
+            double fallingEval = (TmFallBase / 100.0 + TmFallAvg / 1000.0 * (mainThread->bestPreviousAverageScore - bestValue)
+                                  + TmFallIter / 1000.0 * (mainThread->iterValue[iterIdx] - bestValue))
                                / 100.0;
-            fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+            fallingEval = std::clamp(fallingEval, TmFallMin / 1000.0, TmFallMax / 1000.0);
 
             // If the bestMove is stable over several iterations, reduce time accordingly
-            double k      = 0.476;
-            double center = lastBestMoveDepth + 11.565;
+            double k      = TmStableK / 1000.0;
+            double center = lastBestMoveDepth + TmStableCenter / 1000.0;
 
-            timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
+            timeReduction = TmRedBase / 1000.0 + TmRedMult / 1000.0 / (TmRedDen / 1000.0 + std::exp(-k * (completedDepth - center)));
 
-            double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
+            double reduction = (TmPrevRed / 1000.0 + mainThread->previousTimeReduction) / (TmRedDiv / 1000.0 * timeReduction);
 
-            double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+            double bestMoveInstability = TmInstabBase / 1000.0 + TmInstabMult / 1000.0 * totBestMoveChanges / threads.size();
 
-            double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+            double highBestMoveEffort = nodesEffort > uint64_t(TmEffortThresh) ? TmEffortHigh / 1000.0 : TmEffortLow / 1000.0;
 
             double totalTime = mainThread->tm.optimum() * fallingEval * reduction
                              * bestMoveInstability * highBestMoveEffort;
@@ -436,7 +456,7 @@ bool Search::Worker::iterative_deepening() {
                 if (mainThread->ponder) mainThread->stopOnPonderhit = true;
                 else threads.stop = true;
             } else {
-                threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.50;
+                threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * (TmIncreaseDepth / 100.0);
             }
         }
 

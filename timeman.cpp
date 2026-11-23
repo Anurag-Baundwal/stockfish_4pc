@@ -15,6 +15,26 @@
 
 namespace Stockfish {
 
+namespace {
+
+// Time management parameters exposed for an SPSA tune, as integers scaled by
+// the divisor next to each use. Divisors get a narrower range, so that the
+// tune can never move them anywhere close to zero.
+Range half_range(int v) { return v > 0 ? Range(v / 2, v * 3 / 2) : Range(v * 3 / 2, v / 2); }
+
+int TmCentiMtg = 4000;
+int TmOptConstBase = 29869, TmOptConstLog = 33554;
+int TmMaxConstBase = 33744, TmMaxConstLog = 30608;
+int TmOptScaleBase = 12112, TmOptScalePly = 322713, TmOptScalePow = 46866, TmOptScaleCap = 19404;
+int TmMaxScaleCap  = 6873;
+int TmMaxScalePlyDiv = 12352;
+
+TUNE(TmCentiMtg, TmOptConstBase, TmOptConstLog, TmMaxConstBase, TmMaxConstLog,
+     TmOptScaleBase, TmOptScalePly, TmOptScalePow, TmOptScaleCap, TmMaxScaleCap);
+TUNE(SetRange(half_range), TmMaxScalePlyDiv);
+
+}  // namespace
+
 TimePoint TimeManagement::optimum() const { return optimumTime; }
 TimePoint TimeManagement::maximum() const { return maximumTime; }
 
@@ -79,7 +99,7 @@ void TimeManagement::init(Search::LimitsType& limits,
     const TimePoint scaledTime  = limits.time[us] / scaleFactor;
 
     // Maximum move horizon
-    int centiMTG = limits.movestogo ? std::min(limits.movestogo * 100, 5000) : 4000;
+    int centiMTG = limits.movestogo ? std::min(limits.movestogo * 100, 5000) : TmCentiMtg;
 
     // If less than one second, gradually reduce centiMTG
     if (scaledTime < 1000)
@@ -100,13 +120,13 @@ void TimeManagement::init(Search::LimitsType& limits,
 
         // Calculate time constants based on current time left.
         double logTimeInSec = std::log10(scaledTime / 1000.0);
-        double optConstant  = std::min(0.0029869 + 0.00033554 * logTimeInSec, 0.004905);
-        double maxConstant  = std::max(3.3744 + 3.0608 * logTimeInSec, 3.1441);
+        double optConstant  = std::min(TmOptConstBase / 1e7 + TmOptConstLog / 1e8 * logTimeInSec, 0.004905);
+        double maxConstant  = std::max(TmMaxConstBase / 1e4 + TmMaxConstLog / 1e4 * logTimeInSec, 3.1441);
 
-        optScale = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * optConstant,
-                            0.19404 * limits.time[us] / timeLeft) * originalTimeAdjust;
+        optScale = std::min(TmOptScaleBase / 1e6 + std::pow(ply + TmOptScalePly / 1e5, TmOptScalePow / 1e5) * optConstant,
+                            TmOptScaleCap / 1e5 * limits.time[us] / timeLeft) * originalTimeAdjust;
 
-        maxScale = std::min(6.873, maxConstant + ply / 12.352);
+        maxScale = std::min(TmMaxScaleCap / 1e3, maxConstant + ply / (TmMaxScalePlyDiv / 1e3));
     }
     // x moves in y seconds (+ z increment)
     else
