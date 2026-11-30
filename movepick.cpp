@@ -22,9 +22,7 @@ enum Stages {
     CAPTURE_INIT,
     GOOD_CAPTURE,
     QUIET_INIT,
-    GOOD_QUIET,
-    BAD_CAPTURE,
-    BAD_QUIET,
+    QUIET_AND_BAD_CAPTURE,
 
     // generate evasion moves
     EVASION_TT,
@@ -161,7 +159,10 @@ Move MovePicker::select(Pred filter) {
 // picking the move with the highest score from a list of generated moves.
 Move MovePicker::next_move() {
 
-    constexpr int goodQuietThreshold = -14000;
+    // A bad capture's score is scaled by 3/2 before it is compared with the
+    // history scores of the quiets
+    constexpr auto bad_capture_score = [](int v) { return 3 * v / 2; };
+
 top:
     switch (stage)
     {
@@ -207,34 +208,24 @@ top:
             partial_insertion_sort(cur, endCur, -3560 * depth);
         }
 
-        ++stage;
-        [[fallthrough]];
-
-    case GOOD_QUIET :
-        if (!skipQuiets && select([&]() { return cur->value > goodQuietThreshold; }))
-            return *(cur - 1);
-
-        // Prepare the pointers to loop over the bad captures
-        cur    = moves;
-        endCur = endBadCaptures;
+        curBadCapture = moves;
 
         ++stage;
         [[fallthrough]];
 
-    case BAD_CAPTURE :
-        if (select([]() { return true; }))
-            return *(cur - 1);
+    case QUIET_AND_BAD_CAPTURE :
+        // Quiets and bad captures are tried in one order, by score: a bad
+        // capture comes before the first quiet that scores no more than it.
+        while (cur < endCur && *cur == ttMove)
+            ++cur;
 
-        // Prepare the pointers to loop over quiets again
-        cur    = endCaptures;
-        endCur = endGenerated;
+        if (curBadCapture < endBadCaptures
+            && (skipQuiets || cur == endCur
+                || cur->value <= bad_capture_score(curBadCapture->value)))
+            return *curBadCapture++;
 
-        ++stage;
-        [[fallthrough]];
-
-    case BAD_QUIET :
-        if (!skipQuiets)
-            return select([&]() { return cur->value <= goodQuietThreshold; });
+        if (!skipQuiets && cur < endCur)
+            return *cur++;
 
         return Move::none();
 

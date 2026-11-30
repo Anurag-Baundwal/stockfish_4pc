@@ -53,7 +53,7 @@ class MovePicker {
     const PieceToHistory** continuationHistory;
     
     Move            ttMove;
-    ExtMove *       cur, *endCur, *endBadCaptures, *endCaptures, *endGenerated;
+    ExtMove *       cur, *endCur, *curBadCapture, *endBadCaptures, *endCaptures, *endGenerated;
     int             stage;
     Depth           depth;
     bool            skipQuiets = false;
