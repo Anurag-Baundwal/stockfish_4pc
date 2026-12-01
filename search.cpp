@@ -406,22 +406,22 @@ bool Search::Worker::iterative_deepening() {
         {
             uint64_t nodesEffort = rootMoves[0].effort * 100000 / std::max(uint64_t(1), uint64_t(nodes));
 
-            double fallingEval = (12.44 + 2.318 * (mainThread->bestPreviousAverageScore - bestValue)
-                                  + 0.95 * (mainThread->iterValue[iterIdx] - bestValue))
+            double fallingEval = (12.59 + 2.407 * (mainThread->bestPreviousAverageScore - bestValue)
+                                  + 1.038 * (mainThread->iterValue[iterIdx] - bestValue))
                                / 100.0;
-            fallingEval = std::clamp(fallingEval, 0.581, 1.655);
+            fallingEval = std::clamp(fallingEval, 0.616, 1.736);
 
             // If the bestMove is stable over several iterations, reduce time accordingly
-            double k      = 0.476;
-            double center = lastBestMoveDepth + 11.565;
+            double k      = 0.517;
+            double center = lastBestMoveDepth + 11.816;
 
-            timeReduction = 0.64 + 0.93 / (0.953 + std::exp(-k * (completedDepth - center)));
+            timeReduction = 0.724 + 0.991 / (0.895 + std::exp(-k * (completedDepth - center)));
 
-            double reduction = (1.5 + mainThread->previousTimeReduction) / (2.255 * timeReduction);
+            double reduction = (1.353 + mainThread->previousTimeReduction) / (2.227 * timeReduction);
 
-            double bestMoveInstability = 1.088 + 2.315 * totBestMoveChanges / threads.size();
+            double bestMoveInstability = 1.018 + 2.736 * totBestMoveChanges / threads.size();
 
-            double highBestMoveEffort = nodesEffort > 86000 ? 0.74 : 0.96;
+            double highBestMoveEffort = nodesEffort > 78738 ? 0.784 : 0.908;
 
             double totalTime = mainThread->tm.optimum() * fallingEval * reduction
                              * bestMoveInstability * highBestMoveEffort;
@@ -436,7 +436,7 @@ bool Search::Worker::iterative_deepening() {
                 if (mainThread->ponder) mainThread->stopOnPonderhit = true;
                 else threads.stop = true;
             } else {
-                threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.50;
+                threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.58;
             }
         }
 

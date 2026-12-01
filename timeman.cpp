@@ -79,7 +79,7 @@ void TimeManagement::init(Search::LimitsType& limits,
     const TimePoint scaledTime  = limits.time[us] / scaleFactor;
 
     // Maximum move horizon
-    int centiMTG = limits.movestogo ? std::min(limits.movestogo * 100, 5000) : 4000;
+    int centiMTG = limits.movestogo ? std::min(limits.movestogo * 100, 5000) : 5104;
 
     // If less than one second, gradually reduce centiMTG
     if (scaledTime < 1000)
@@ -100,13 +100,13 @@ void TimeManagement::init(Search::LimitsType& limits,
 
         // Calculate time constants based on current time left.
         double logTimeInSec = std::log10(scaledTime / 1000.0);
-        double optConstant  = std::min(0.0029869 + 0.00033554 * logTimeInSec, 0.004905);
-        double maxConstant  = std::max(3.3744 + 3.0608 * logTimeInSec, 3.1441);
+        double optConstant  = std::min(0.0030788 + 0.00046118 * logTimeInSec, 0.004905);
+        double maxConstant  = std::max(3.1819 + 3.3993 * logTimeInSec, 3.1441);
 
-        optScale = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * optConstant,
-                            0.19404 * limits.time[us] / timeLeft) * originalTimeAdjust;
+        optScale = std::min(0.015792 + std::pow(ply + 2.84893, 0.58963) * optConstant,
+                            0.13558 * limits.time[us] / timeLeft) * originalTimeAdjust;
 
-        maxScale = std::min(6.873, maxConstant + ply / 12.352);
+        maxScale = std::min(7.404, maxConstant + ply / 11.191);
     }
     // x moves in y seconds (+ z increment)
     else
