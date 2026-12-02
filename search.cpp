@@ -845,8 +845,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                 int captHist = captureHistory[movedPiece][move.to_sq()][capturedType];
 
-                // Futility pruning for captures
-                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck())
+                // Futility pruning for captures. Not when the next enemy is in
+                // check (an attack to follow up), nor when our partner is (the
+                // capture of the checking piece may keep their king).
+                if (!givesCheck && lmrDepth < 7 && !enemy1InCheck() && !partnerInCheck())
                 {
                     int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
 
