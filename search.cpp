@@ -885,8 +885,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                                    + 86 * (ss->staticEval > alpha);
                     */
 
-                    // Futility pruning: parent node
-                    if (lmrDepth < 13 && futilityValue <= alpha) {
+                    // Futility pruning: parent node. Not when the next enemy is
+                    // in check: a quiet move may take away their last escape.
+                    if (lmrDepth < 13 && futilityValue <= alpha && !enemy1InCheck()) {
                         
                         // Artificially raise the node's bestValue to the futilityValue
                         if (bestValue <= futilityValue && !is_decisive(bestValue)
