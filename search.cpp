@@ -885,8 +885,9 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                                    + 86 * (ss->staticEval > alpha);
                     */
 
-                    // Futility pruning: parent node
-                    if (lmrDepth < 13 && futilityValue <= alpha) {
+                    // Futility pruning: parent node. Not when our partner is in
+                    // check: a quiet block may be needed to keep their king.
+                    if (lmrDepth < 13 && futilityValue <= alpha && !partnerInCheck()) {
                         
                         // Artificially raise the node's bestValue to the futilityValue
                         if (bestValue <= futilityValue && !is_decisive(bestValue)
