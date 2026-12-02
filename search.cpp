@@ -861,8 +861,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             {
                 int lmpThreshold = (3 + depth * depth) / (2 - improving);
                 
-                // Skip quiet moves if movecount exceeds our threshold
-                if (moveCount > lmpThreshold) {
+                // Skip quiet moves if movecount exceeds our threshold, but not
+                // when the next enemy is in check: a late quiet move may take
+                // away their last escape.
+                if (moveCount > lmpThreshold && !enemy1InCheck()) {
                     mp.skip_quiet_moves(); // Tell MovePicker to stop generating quiets
                     continue;              // Skip this current move as well
                 }
