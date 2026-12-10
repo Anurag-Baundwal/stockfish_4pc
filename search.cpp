@@ -1198,6 +1198,28 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     ss->inCheck = pos.checkers().operator bool();
     moveCount   = 0;
 
+    Color us = pos.side_to_move();
+
+    // Whether our partner's king, and the next enemy's king, are attacked.
+    // Computed on first use, after the cheaper pruning tests.
+    int partnerInCheckValue = -1, enemy1InCheckValue = -1;
+    auto partnerInCheck = [&]() {
+        if (partnerInCheckValue < 0)
+        {
+            Color partner = (us == RED) ? YELLOW : (us == YELLOW) ? RED : (us == BLUE) ? GREEN : BLUE;
+            partnerInCheckValue = pos.count<KING>(partner) == 1 && pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(us));
+        }
+        return bool(partnerInCheckValue);
+    };
+    auto enemy1InCheck = [&]() {
+        if (enemy1InCheckValue < 0)
+        {
+            Color enemy1 = (us == RED) ? BLUE : (us == BLUE) ? YELLOW : (us == YELLOW) ? GREEN : RED;
+            enemy1InCheckValue = pos.count<KING>(enemy1) == 1 && pos.attackers_to_exist(pos.square<KING>(enemy1), pos.pieces(), ~team_of(enemy1));
+        }
+        return bool(enemy1InCheckValue);
+    };
+
     // Used to send selDepth info to GUI
     if (PvNode && selDepth < ss->ply + 1)
         selDepth = ss->ply + 1;
@@ -1290,12 +1312,15 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         // Step 7. Pruning
         if (!is_loss(bestValue)) {
-            // Futility pruning and moveCount pruning (checks are only exempt at shallow QS depths)
+            // Futility pruning and moveCount pruning (checks are only exempt at shallow QS depths,
+            // and neither runs while the next enemy or our partner is in check)
             if ((!givesCheck || ss->ply > rootDepth + 2)
                 && move.to_sq() != prevSq 
                 && !is_loss(futilityBase)
                 && !move.is_promotion()
-                && type_of(pos.piece_on(move.to_sq())) != KING) {
+                && type_of(pos.piece_on(move.to_sq())) != KING
+                && !enemy1InCheck()
+                && !partnerInCheck()) {
                 if (moveCount > 2)
                     continue;
 
@@ -1316,8 +1341,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
             if (!capture)
                 continue;
 
-            // Do not search moves with bad enough SEE values
-            if (!pos.see_ge(move, -81))
+            // Do not search moves with bad enough SEE values, except when the next
+            // enemy or our partner is in check (where SEE's recapture may not happen
+            // or a losing capture may save our partner's king)
+            if (!pos.see_ge(move, -81) && !enemy1InCheck() && !partnerInCheck())
                 continue;
         }
 
