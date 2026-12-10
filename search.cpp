@@ -856,6 +856,23 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     if (futilityValue <= alpha)
                         continue;
                 }
+
+                // SEE based pruning for captures
+                // 4PC: Unlike Stockfish, checks and promotions are never pruned,
+                // pawn-only endgames are kept, and nothing is pruned while the next
+                // enemy or our partner is in check.
+                if (!givesCheck
+                    && !move.is_promotion()
+                    && capturedType != KING
+                    && pos.non_pawn_material(us) > VALUE_ZERO
+                    && (alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece])
+                    && !enemy1InCheck()
+                    && !partnerInCheck())
+                {
+                    int margin = std::max(210 * depth + captHist * 21 / 1024, 0);
+                    if (!pos.see_ge(move, -margin))
+                        continue;
+                }
             }
             else
             {
