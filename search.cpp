@@ -894,6 +894,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                             bestValue = futilityValue;
                         continue;
                     }
+
+                    lmrDepth = std::max(lmrDepth, 0);
+
+                    // Prune quiet moves with negative SEE
+                    // 4PC: Keep non-normal moves, pawn-only endgames, and nodes where
+                    // the next enemy or our partner is in check.
+                    if (move.type_of() == NORMAL
+                        && pos.non_pawn_material(us) > VALUE_ZERO
+                        && !enemy1InCheck()
+                        && !partnerInCheck()
+                        && !pos.see_ge(move, -23 * lmrDepth * lmrDepth))
+                        continue;
                 }
             }
         }
