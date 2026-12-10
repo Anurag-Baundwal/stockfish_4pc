@@ -894,6 +894,25 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                             bestValue = futilityValue;
                         continue;
                     }
+
+                    lmrDepth = std::max(lmrDepth, 0);
+
+                    // Prune quiet moves with negative SEE
+                    // 4PC: Keep non-normal moves, pawn-only endgames, and nodes where
+                    // the next enemy or our partner is in check. Also require enemy1 to
+                    // attack the destination square, since our partner moves before enemy2.
+                    if (move.type_of() == NORMAL
+                        && pos.non_pawn_material(us) > VALUE_ZERO
+                        && !enemy1InCheck()
+                        && !partnerInCheck())
+                    {
+                        Color enemy1 = us;
+                        ++enemy1;
+                        Bitboard occ = pos.pieces() ^ move.from_sq();
+                        if (bool(pos.attackers_to(move.to_sq(), occ) & pos.pieces(enemy1))
+                            && !pos.see_ge(move, -23 * lmrDepth * lmrDepth))
+                            continue;
+                    }
                 }
             }
         }
