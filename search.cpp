@@ -856,6 +856,28 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     if (futilityValue <= alpha)
                         continue;
                 }
+
+                // SEE based pruning for captures
+                // 4PC: Unlike Stockfish, checks and non-normal captures are never pruned,
+                // pawn-only endgames are kept, and nothing is pruned while the next
+                // enemy or our partner is in check. Also require enemy1 to attack
+                // the target square, since our partner moves before enemy2.
+                if (!givesCheck
+                    && move.type_of() == NORMAL
+                    && capturedType != KING
+                    && pos.non_pawn_material(us) > VALUE_ZERO
+                    && (alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece])
+                    && !enemy1InCheck()
+                    && !partnerInCheck())
+                {
+                    Color enemy1 = us;
+                    ++enemy1;
+                    Bitboard occ = pos.pieces() ^ move.from_sq() ^ move.to_sq();
+                    int margin = std::max(166 * depth + captHist * 21 / 1024, 0);
+                    if (bool(pos.attackers_to(move.to_sq(), occ) & pos.pieces(enemy1))
+                        && !pos.see_ge(move, -margin))
+                        continue;
+                }
             }
             else
             {
