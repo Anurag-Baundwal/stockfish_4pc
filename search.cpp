@@ -894,6 +894,19 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                             bestValue = futilityValue;
                         continue;
                     }
+
+                    lmrDepth = std::max(lmrDepth, 0);
+
+                    // Prune quiet moves with negative SEE
+                    // 4PC: Offset by PawnValueMg so shallow lmrDepth <= 2 does not prune
+                    // quiet pawn pushes onto attacked squares, and guard non-normal moves,
+                    // pawn-only endgames, enemy1InCheck, and partnerInCheck.
+                    if (move.type_of() == NORMAL
+                        && pos.non_pawn_material(us) > VALUE_ZERO
+                        && !enemy1InCheck()
+                        && !partnerInCheck()
+                        && !pos.see_ge(move, -(23 * lmrDepth * lmrDepth + PawnValueMg)))
+                        continue;
                 }
             }
         }
