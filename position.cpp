@@ -1075,6 +1075,7 @@ bool Position::see_ge(Move m, int threshold) const {
     Bitboard attackers = attackers_to(to, occupied);
     Color    stm       = color_of(pc);
     int      res       = 1;
+    bool     first     = true;
 
     while (true) {
         attackers &= occupied;
@@ -1084,16 +1085,10 @@ bool Position::see_ge(Move m, int threshold) const {
         PieceType nextPt = PieceType(KING + 1); // Use a value higher than KING to initialize
         Bitboard  nextBb  = 0;
 
-        // 4PC: Evaluate all opponents and find the absolute Least Valuable Attacker (LVA)
-        // for the defending team. Even if Blue is next to move, if Blue only has a Queen 
-        // and Green has a Pawn, Blue will pass, Yellow will pass (because he can't capture
-        // his teammate's piece), and Green will take.
-        for (int i = 1; i <= 3; ++i) {
+        // Only the next player can recapture before our partner gets a turn.
+        // After that first reply, keep choosing the team's cheapest attacker.
+        for (int i = 1; i <= (first ? 1 : 3); i += 2) {
             Color next = Color((stm + i) % 4);
-
-            // Teammates are not allowed to recapture each other's pieces.
-            if (team_of(next) == team_of(stm))
-                continue;
 
             Bitboard nextAttackers = attackers & pieces(next);
             if (!nextAttackers)
@@ -1127,9 +1122,10 @@ bool Position::see_ge(Move m, int threshold) const {
             }
         }
 
-        // If stm (or their team) has no more attackers then give up: stm loses
         if (!found)
             break;
+
+        first = false;
 
         // Flip turn context for the minimax parity. In 4PC, because teammates don't capture 
         // each other's pieces, the capture sequence strictly alternates between Team 1 and Team 2.
