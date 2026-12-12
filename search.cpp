@@ -1276,6 +1276,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Initialize a MovePicker object for the current position
     MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
 
+    // Check our partner's king only on the first capture that fails fixed SEE.
+    int partnerInCheck = -1;
+
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
@@ -1316,9 +1319,19 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
             if (!capture)
                 continue;
 
-            // Do not search moves with bad enough SEE values
+            // A losing capture can buy our partner a turn to escape check.
             if (!pos.see_ge(move, -81))
-                continue;
+            {
+                if (partnerInCheck < 0)
+                {
+                    const Color us      = pos.side_to_move();
+                    const Color partner = Color((us + 2) % 4);
+                    partnerInCheck = pos.count<KING>(partner) == 1
+                                  && pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(us));
+                }
+                if (!partnerInCheck)
+                    continue;
+            }
         }
 
         // Step 8. Make and search the move
