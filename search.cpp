@@ -1276,6 +1276,19 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Initialize a MovePicker object for the current position
     MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
 
+    // Cache the attack test only if a capture reaches this cutoff.
+    int enemy1InCheckValue = -1;
+    auto enemy1InCheck = [&]() {
+        if (enemy1InCheckValue < 0)
+        {
+            Color enemy1 = pos.side_to_move();
+            ++enemy1;
+            enemy1InCheckValue = pos.count<KING>(enemy1) == 1
+                && pos.attackers_to_exist(pos.square<KING>(enemy1), pos.pieces(), ~team_of(enemy1));
+        }
+        return bool(enemy1InCheckValue);
+    };
+
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
@@ -1296,7 +1309,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 && !is_loss(futilityBase)
                 && !move.is_promotion()
                 && type_of(pos.piece_on(move.to_sq())) != KING) {
-                if (moveCount > 2)
+                if (moveCount > 2 && (!capture || !enemy1InCheck()))
                     continue;
 
                 Value futilityValue = futilityBase + PieceValue[pos.piece_on(move.to_sq())];
