@@ -939,6 +939,13 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             if (move.type_of() == EN_PASSANT) capturedType = PAWN;
         }
 
+        // A quiet sacrifice can set up a rescue or press an existing check.
+        // Test SEE on the parent position, before the side to move changes.
+        const bool losingQuiet = !rootNode && depth >= 3 && moveCount > 1
+                              && !capture && !givesCheck && !ss->inCheck
+                              && !pos.see_ge(move, -PawnValueMg)
+                              && !partnerInCheck() && !enemy1InCheck();
+
         // Step 9. Make the move
         do_move(pos, move, st, givesCheck, ss);
 
@@ -986,6 +993,10 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         // Step 10. Late moves reduction / extension (LMR)
         if (depth >= 2 && moveCount > 1 && !givesCheck) {
             Depth d = std::max(1, std::min(newDepth - r / 1024, newDepth + 2)) + PvNode;
+
+            // Reduce one more ply, keeping the usual LMR floor and re-search.
+            if (losingQuiet && d > 1 + PvNode)
+                --d;
 
             ss->reduction = newDepth - d;
             value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
