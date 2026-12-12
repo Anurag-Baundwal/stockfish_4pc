@@ -1276,6 +1276,18 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Initialize a MovePicker object for the current position
     MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
 
+    // Cache the attack test only if a capture reaches this cutoff.
+    int partnerInCheckValue = -1;
+    auto partnerInCheck = [&]() {
+        if (partnerInCheckValue < 0)
+        {
+            const Color partner = Color((pos.side_to_move() + 2) % 4);
+            partnerInCheckValue = pos.count<KING>(partner) == 1
+                && pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(partner));
+        }
+        return bool(partnerInCheckValue);
+    };
+
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
@@ -1306,7 +1318,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                     continue;
                 }
 
-                if (!pos.see_ge(move, alpha - futilityBase)) {
+                if (!pos.see_ge(move, alpha - futilityBase) && (!capture || !partnerInCheck())) {
                     bestValue = std::max(bestValue, std::min(alpha, futilityBase));
                     continue;
                 }
