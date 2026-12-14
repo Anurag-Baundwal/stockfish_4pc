@@ -1522,8 +1522,7 @@ void update_all_stats(const Position& pos,
     Piece                  movedPiece     = pos.moved_piece(bestMove);
     PieceType              capturedPiece;
 
-    // Multiply by 2 to account for 4PC's larger board (160 active squares vs 64)
-    int bonus = std::min(133 * depth - 75, 1504) * 2;
+    int bonus = std::min(133 * depth - 75, 1504);
               // + 353 * (bestMove == ttMove) // commented out for now since it didn't seem to be adding any elo (-1.31 +- 7.51 elo after 8212 games at STC (8+0.08))
               // + (ss - 1)->statScore / 32; // commented out for now for since it dominates the main term and reduces elo. will be re-enabled once the engine searches deep enough that the main term dominates. 
     int malus = std::min(793 * depth - 180, 1887) * 2;
