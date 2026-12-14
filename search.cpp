@@ -294,6 +294,7 @@ bool Search::Worker::iterative_deepening() {
                 /*
                 // [COMMENTED OUT] Stockfish 18 depth adjustment for aspiration window re-searches.
                 //
+                // Historical context from before 4PC had LMR and extensions.
                 // Note for 4PC: Modern Stockfish reaches very high depths (30+) and uses Late 
                 // Move Reductions (LMR). Lowering the depth by 1 or 2 plies on a fail-high 
                 // saves time and is safe there. However, since this 4PC engine searches at 
@@ -304,9 +305,11 @@ bool Search::Worker::iterative_deepening() {
                 Depth adjustedDepth = std::max(1, rootDepth - failedHighCnt - 3 * (searchAgainCounter + 1) / 4);
                 */
 
-                // Use strict rootDepth instead of adjustedDepth
+                // The baseline always retries at full rootDepth.
+                // After two consecutive fail highs, reduce retries by at most one ply.
+                const Depth adjustedDepth = rootDepth - (rootDepth >= 8 && failedHighCnt >= 2);
                 rootDelta = beta - alpha;
-                bestValue = search<Root>(rootPos, ss, alpha, beta, rootDepth, false);
+                bestValue = search<Root>(rootPos, ss, alpha, beta, adjustedDepth, false);
 
                 // Bring the best move to the front
                 std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + rootMoves.size());
