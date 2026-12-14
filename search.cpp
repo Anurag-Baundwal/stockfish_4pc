@@ -1516,7 +1516,7 @@ void update_all_stats(const Position& pos,
                       SearchedList&   quietsSearched,
                       SearchedList&   capturesSearched,
                       Depth           depth,
-                      [[maybe_unused]] Move ttMove) {
+                      Move            ttMove) {
 
     CapturePieceToHistory& captureHistory = workerThread.captureHistory;
     Piece                  movedPiece     = pos.moved_piece(bestMove);
@@ -1526,6 +1526,7 @@ void update_all_stats(const Position& pos,
     int bonus = std::min(133 * depth - 75, 1504) * 2;
               // + 353 * (bestMove == ttMove) // commented out for now since it didn't seem to be adding any elo (-1.31 +- 7.51 elo after 8212 games at STC (8+0.08))
               // + (ss - 1)->statScore / 32; // commented out for now for since it dominates the main term and reduces elo. will be re-enabled once the engine searches deep enough that the main term dominates. 
+    bonus += bestMove == ttMove ? bonus / 4 : -bonus / 4;
     int malus = std::min(793 * depth - 180, 1887) * 2;
 
     if (!pos.capture_stage(bestMove))
