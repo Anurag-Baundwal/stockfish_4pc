@@ -876,7 +876,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                     lmrDepth += history / 3066;
 
-                    Value futilityValue = ss->staticEval + 42 + 106 * lmrDepth;
+                    Value futilityValue = ss->staticEval + std::max(42 + 106 * lmrDepth, -106);
                     
                     // Extra safety margins based on bestMove absence and failing high eval
                     // (Commented out for now since it's unclear whether this adds elo)
