@@ -52,12 +52,20 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
         npcv += shared.nonpawn_correction_entry(Color(c), pos)[us].nonPawn[c];
     }
 
-    const int   cntcv  =
-      m.is_ok() ? (*(ss - 2)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
-                    + (*(ss - 4)->continuationCorrectionHistory)[dense_piece(pos.piece_on(m.to_sq()))][m.to_sq()]
-                  : 8;
+    int cntcv = 9481 * 8;
+    if (m.is_ok())
+    {
+        const Square to = m.to_sq();
+        const int    dp = dense_piece(pos.piece_on(to));
+        cntcv = 8533 * ((*(ss - 2)->continuationCorrectionHistory)[dp][to]
+                        + (*(ss - 4)->continuationCorrectionHistory)[dp][to]);
 
-    return 14221 * pcv + 9451 * micv + 15114 * npcv + 9481 * cntcv;
+        // Pair the two opponents' most recent moves.
+        if ((ss - 3)->currentMove.is_ok())
+            cntcv += 6826 * (*(ss - 3)->continuationCorrectionHistory)[dp][to];
+    }
+
+    return 14221 * pcv + 9451 * micv + 15114 * npcv + cntcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -88,6 +96,8 @@ void update_correction_history(const Position& pos,
         const Piece  pc = pos.piece_on(to);
         const int    dp = dense_piece(pc);
         (*(ss - 2)->continuationCorrectionHistory)[dp][to] << bonus * 134 / 128;
+        if ((ss - 3)->currentMove.is_ok())
+            (*(ss - 3)->continuationCorrectionHistory)[dp][to] << bonus * 37 / 128;
         (*(ss - 4)->continuationCorrectionHistory)[dp][to] << bonus * 74 / 128;
     }
 }
@@ -468,6 +478,7 @@ void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, cons
 
     if (ss != nullptr) {
         prefetch(&(*(ss - 1)->continuationCorrectionHistory)[dense_piece(pc)][move.to_sq()]);
+        prefetch(&(*(ss - 2)->continuationCorrectionHistory)[dense_piece(pc)][move.to_sq()]);
         prefetch(&(*(ss - 3)->continuationCorrectionHistory)[dense_piece(pc)][move.to_sq()]);
     }
 
