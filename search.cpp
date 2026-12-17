@@ -530,7 +530,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
-        return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
+        return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta, !PvNode && ss->ply == rootDepth);
 
     // Limit the depth if extensions made it too large
     depth = std::min(depth, MAX_PLY - 1);
@@ -1164,7 +1164,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 // "should" be using static eval only, but tactical moves may confuse the static eval.
 // To fight this horizon effect, we implement this qsearch of tactical moves.
 template<NodeType nodeType>
-Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
+Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta, bool verifyPartner) {
 
     static_assert(nodeType != Root);
     constexpr bool PvNode = nodeType == PV;
@@ -1254,6 +1254,17 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         // Stand pat. Return immediately if static value is at least beta
         if (bestValue >= beta) {
+            // Our partner may need a quiet defense before their turn. Verify a
+            // small fail high only on entry from main search at the root depth,
+            // so the verification cannot trigger another one on the same line.
+            if (verifyPartner && bestValue < beta + 200)
+            {
+                Color us      = pos.side_to_move();
+                Color partner = Color((us + 2) % 4);
+                if (pos.attackers_to_exist(pos.square<KING>(partner), pos.pieces(), ~team_of(us)))
+                    return search<NonPV>(pos, ss, alpha, beta, 1, true);
+            }
+
             if (!is_decisive(bestValue))
                 bestValue = (bestValue + beta) / 2;
             
