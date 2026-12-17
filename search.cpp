@@ -1312,12 +1312,14 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 }
             }
 
-            // Skip non-captures
+            // Allow all quiet evasions near the horizon.
             if (!capture)
-                continue;
-
+            {
+                if (!ss->inCheck || ss->ply > rootDepth + 2)
+                    continue;
+            }
             // Do not search moves with bad enough SEE values
-            if (!pos.see_ge(move, -81))
+            else if (!pos.see_ge(move, -81))
                 continue;
         }
 
