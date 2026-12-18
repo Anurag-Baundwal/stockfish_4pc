@@ -41,6 +41,11 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Convert pruning margins from the uncompressed search to this evaluation scale.
+constexpr int scale_margin(int margin) {
+    return margin * 38 / 100;
+}
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const Color us     = pos.side_to_move();
     const auto  m      = (ss - 1)->currentMove;
@@ -708,7 +713,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !ss->ttPv
         && !excludedMove
         && depth < 6
-        && eval - Value(217 * (depth - improving)) >= beta
+        && eval - scale_margin(217 * (depth - improving)) >= beta
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
     {
@@ -720,7 +725,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !ss->inCheck
         // && eval >= beta
         // && eval >= ss->staticEval
-        && ss->staticEval >= beta - 32 * depth + 350 - 30 * improving 
+        && ss->staticEval >= beta + scale_margin(350 - 32 * depth - 30 * improving)
         && !excludedMove
         && (ss - 1)->currentMove != Move::null()
         && pos.non_pawn_material(us) > VALUE_ZERO
@@ -836,8 +841,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 {
                     int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
 
-                    Value futilityValue = ss->staticEval + 218 + 223 * lmrDepth
-                                        + capVal + 131 * captHist / 1024;
+                    int margin = 218 + 223 * lmrDepth + capVal + 131 * captHist / 1024;
+                    Value futilityValue = ss->staticEval + scale_margin(margin);
 
                     if (futilityValue <= alpha)
                         continue;
@@ -862,7 +867,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                     lmrDepth += history / 2995;
 
-                    Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
+                    Value futilityValue = ss->staticEval + scale_margin(42 + 120 * lmrDepth);
                     
                     // Extra safety margins based on bestMove absence and failing high eval
                     // (Commented out for now since it's unclear whether this adds elo)
@@ -1252,7 +1257,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         if (bestValue > alpha)
             alpha = bestValue;
 
-        futilityBase = ss->staticEval + 328;
+        futilityBase = ss->staticEval + scale_margin(328);
     }
 
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
@@ -1285,14 +1290,16 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 if (moveCount > 2)
                     continue;
 
-                Value futilityValue = futilityBase + PieceValue[pos.piece_on(move.to_sq())];
+                Value futilityValue = futilityBase + scale_margin(PieceValue[pos.piece_on(move.to_sq())]);
 
                 if (futilityValue <= alpha) {
                     bestValue = std::max(bestValue, futilityValue);
                     continue;
                 }
 
-                if (!pos.see_ge(move, alpha - futilityBase)) {
+                // SEE uses the original piece values, so convert the required gain back.
+                int threshold = (alpha - futilityBase) * 100 / 38;
+                if (!pos.see_ge(move, threshold)) {
                     bestValue = std::max(bestValue, std::min(alpha, futilityBase));
                     continue;
                 }
