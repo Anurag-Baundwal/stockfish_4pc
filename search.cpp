@@ -40,6 +40,11 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Convert pruning margins from the compressed search to this evaluation scale.
+constexpr int scale_margin(int margin) {
+    return margin * 100 / 38;
+}
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const Color us     = pos.side_to_move();
     const auto  m      = (ss - 1)->currentMove;
@@ -707,7 +712,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !ss->ttPv
         && !excludedMove
         && depth < 6
-        && eval - Value(217 * (depth - improving)) >= beta
+        && eval - scale_margin(217 * (depth - improving)) >= beta
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
     {
@@ -719,7 +724,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !ss->inCheck
         // && eval >= beta
         // && eval >= ss->staticEval
-        && ss->staticEval >= beta - 32 * depth + 350 - 30 * improving 
+        && ss->staticEval >= beta + scale_margin(350 - 32 * depth - 30 * improving)
         && !excludedMove
         && (ss - 1)->currentMove != Move::null()
         && pos.non_pawn_material(us) > VALUE_ZERO
