@@ -40,6 +40,11 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Convert pruning margins from the compressed search to this evaluation scale.
+constexpr int scale_margin(int margin) {
+    return margin * 100 / 38;
+}
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const Color us     = pos.side_to_move();
     const auto  m      = (ss - 1)->currentMove;
@@ -835,8 +840,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 {
                     int capVal = (capturedType == KING) ? int(QueenValueMg) + 100 : int(PieceValue[make_piece(RED, capturedType)]);
 
-                    Value futilityValue = ss->staticEval + 218 + 223 * lmrDepth
-                                        + capVal + 131 * captHist / 1024;
+                    int margin = 218 + 223 * lmrDepth + capVal + 131 * captHist / 1024;
+                    Value futilityValue = ss->staticEval + scale_margin(margin);
 
                     if (futilityValue <= alpha)
                         continue;
@@ -861,7 +866,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                     lmrDepth += history / 2995;
 
-                    Value futilityValue = ss->staticEval + 42 + 120 * lmrDepth;
+                    Value futilityValue = ss->staticEval + scale_margin(42 + 120 * lmrDepth);
                     
                     // Extra safety margins based on bestMove absence and failing high eval
                     // (Commented out for now since it's unclear whether this adds elo)
