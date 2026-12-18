@@ -40,6 +40,11 @@ constexpr uint64_t NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+// Convert pruning margins from the compressed search to this evaluation scale.
+constexpr int scale_margin(int margin) {
+    return margin * 100 / 38;
+}
+
 int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
     const Color us     = pos.side_to_move();
     const auto  m      = (ss - 1)->currentMove;
@@ -1251,7 +1256,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         if (bestValue > alpha)
             alpha = bestValue;
 
-        futilityBase = ss->staticEval + 328;
+        futilityBase = ss->staticEval + scale_margin(328);
     }
 
     Square prevSq = ((ss - 1)->currentMove).is_ok() ? ((ss - 1)->currentMove).to_sq() : SQ_NONE;
@@ -1284,14 +1289,16 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 if (moveCount > 2)
                     continue;
 
-                Value futilityValue = futilityBase + PieceValue[pos.piece_on(move.to_sq())];
+                Value futilityValue = futilityBase + scale_margin(PieceValue[pos.piece_on(move.to_sq())]);
 
                 if (futilityValue <= alpha) {
                     bestValue = std::max(bestValue, futilityValue);
                     continue;
                 }
 
-                if (!pos.see_ge(move, alpha - futilityBase)) {
+                // SEE uses the original piece values, so convert the required gain back.
+                int threshold = (alpha - futilityBase) * 38 / 100;
+                if (!pos.see_ge(move, threshold)) {
                     bestValue = std::max(bestValue, std::min(alpha, futilityBase));
                     continue;
                 }
