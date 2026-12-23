@@ -918,8 +918,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             }
             else if (value >= beta && !is_decisive(value))
             {
-                ttMoveHistory << std::max(-494 - 113 * depth, -3501);
-                return value;
+                if (!partnerInCheck())
+                {
+                    ttMoveHistory << std::max(-494 - 113 * depth, -3501);
+                    return value;
+                }
             }
             else if (ttData.value >= beta)
                 extension = -3;
