@@ -680,7 +680,9 @@ void Position::update_slider_blockers(Color c) const {
 //  Move Execution
 // ----------------------------------------------------------------------------
 
-void Position::do_move(Move m, StateInfo& newSt, bool /*givesCheck*/, const TranspositionTable* tt) {    
+// A check on either enemy king does not tell us who attacks the next
+// player's king. Compute checkersBB after the move as usual.
+void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {
     std::memcpy(static_cast<void*>(&newSt), static_cast<const void*>(st), offsetof(StateInfo, previous));
     newSt.previous = st;
     st = &newSt;
