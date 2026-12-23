@@ -229,15 +229,12 @@ inline Bitboard shift(const Bitboard& b) {
 // ----------------------------------------
 struct PextEntry {
     uint64_t mask[4];
-    uint32_t offset;
+    uint16_t* indices;
     uint8_t shift[3]; // Precalculated shift offsets
 };
 
-extern PextEntry kBishopDiagPext[SQUARE_NB];
-extern PextEntry kBishopAntiDiagPext[SQUARE_NB];
-
-extern const Bitboard* g_BishopDiagAttacksRaw;
-extern const Bitboard* g_BishopAntiDiagAttacksRaw;
+extern PextEntry kBishopPext[SQUARE_NB];
+extern Bitboard BishopAttacks[HasPext ? 20900 : 1];
 
 enum RayDirection { D_NE, D_NW, D_SE, D_SW, D_N, D_E, D_S, D_W };
 extern Bitboard RayAttacks[SQUARE_NB][8];
@@ -399,10 +396,8 @@ inline uint64_t ranks_to_diagonal(uint64_t ranks, int c, int i) {
 
 inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
     if constexpr (HasPext) {
-        const PextEntry& d = kBishopDiagPext[sq];
-        const PextEntry& a = kBishopAntiDiagPext[sq];
-        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d)] |
-               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a)];
+        const PextEntry& entry = kBishopPext[sq];
+        return BishopAttacks[entry.indices[pext_256(blockers, entry)]];
     } else {
         const BishopLineMasks& m = BishopMasks[sq];
         const int c1 = file_of(sq) - rank_of(sq);
