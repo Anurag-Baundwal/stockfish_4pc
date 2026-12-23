@@ -4,7 +4,6 @@
 */
 
 #include "bitboard.h"
-#include <cstring>
 #include <iostream>
 #include <random>
 
@@ -32,11 +31,13 @@ static const uint64_t F15_Pat = 0x8000800080008000ULL;
 Bitboard File0BB  = Bitboard(F0_Pat, F0_Pat, F0_Pat, F0_Pat);
 Bitboard File15BB = Bitboard(F15_Pat, F15_Pat, F15_Pat, F15_Pat);
 
-PextEntry kBishopDiagPext[SQUARE_NB];
-PextEntry kBishopAntiDiagPext[SQUARE_NB];
-
-const Bitboard* g_BishopDiagAttacksRaw = nullptr;
-const Bitboard* g_BishopAntiDiagAttacksRaw = nullptr;
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+BishopGather BishopGathers[SQUARE_NB];
+constexpr bool HasBishopGather = true;
+#else
+PextEntry kBishopPext[SQUARE_NB];
+constexpr bool HasBishopGather = false;
+#endif
 
 Bitboard RayAttacks[SQUARE_NB][8];
 RookLineMasks RookMasks[SQUARE_NB];
@@ -44,11 +45,6 @@ BishopLineMasks BishopMasks[SQUARE_NB];
 // --------------------------------------------
 
 namespace {
-
-    // These tables store the attack bitboards.
-    // They are split (Half-pieces) to keep size manageable.
-    std::vector<Bitboard> kBishopDiagAttacksTable;
-    std::vector<Bitboard> kBishopAntiDiagAttacksTable;
 
     // Helper: 256-bit PDEP simulation using AVX2 64-bit PDEP
     // Used to generate the attack tables (maps index -> blockers)
@@ -104,15 +100,24 @@ namespace {
         return mask;
     }
 
-    // PEXT Table Generation
-    void GeneratePextTablesForSquare(int sq, RayDirection d1, RayDirection d2, PextEntry& pext_entry, std::vector<Bitboard>& global_attack_table, uint32_t& current_offset) {
-        if (!(LegalSquaresBB & square_bb(Square(sq)))) {
-            std::memset(&pext_entry, 0, sizeof(PextEntry));
-            return;
+    // Both diagonals share one index (at most 15 relevant blockers).
+    void init_bishop_table(int sq, Bitboard* table, uint32_t& offset) {
+        Bitboard mask = get_attack_mask(sq, D_NE, D_SW) | get_attack_mask(sq, D_NW, D_SE);
+
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+        Bitboard remaining = mask;
+        uint8_t bytes[16] = {}, bits[16] = {};
+        unsigned n = 0;
+        while (remaining) {
+            const int bit = pop_lsb(remaining);
+            bytes[n] = bit / 8;
+            bits[n++] = 1u << (bit % 8);
         }
-        
-        Bitboard mask = get_attack_mask(sq, d1, d2);
-        
+        assert(n <= 15);
+        BishopGathers[sq] = {vld1q_u8(bytes), vld1q_u8(bits), table + offset};
+        const uint64_t num_configs = 1ULL << n;
+#else
+        PextEntry& pext_entry = kBishopPext[sq];
         pext_entry.mask[0] = mask.limbs[0];
         pext_entry.mask[1] = mask.limbs[1];
         pext_entry.mask[2] = mask.limbs[2];
@@ -129,15 +134,15 @@ namespace {
         int bits = c0 + c1 + c2 + __builtin_popcountll(mask.limbs[3]);
         uint64_t num_configs = 1ULL << bits;
         
-        pext_entry.offset = current_offset;
-        uint32_t initial_size = global_attack_table.size();
-        global_attack_table.resize(initial_size + num_configs);
-
+        pext_entry.attacks = table + offset;
+#endif
         for (uint64_t i = 0; i < num_configs; ++i) {
             Bitboard blockers = pdep_256(i, mask);
-            global_attack_table[initial_size + i] = calculate_attacks_for_rays(sq, blockers, d1, d2);
+            Bitboard attacks = calculate_attacks_for_rays(sq, blockers, D_NE, D_SW)
+                             | calculate_attacks_for_rays(sq, blockers, D_NW, D_SE);
+            table[offset + i] = attacks;
         }
-        current_offset += (uint32_t)num_configs;
+        offset += uint32_t(num_configs);
     }
 } // anon namespace
 
@@ -284,24 +289,16 @@ void Bitboards::init() {
         PawnAttacks[GREEN][s]  = pawn_attacks_bb<GREEN>(square_bb(Square(s))) & LegalSquaresBB;
     }
 
-    // 5. Init PEXT Tables (Only if enabled)
-    if constexpr (HasPext) {
-        uint32_t current_offset;
-        
-        auto gen_pext = [&](PextEntry entries[], std::vector<Bitboard>& table, RayDirection d1, RayDirection d2) {
-            current_offset = 0;
-            table.clear();
-            table.reserve(150000);
-            for(int s=0; s<SQUARE_NB; ++s) {
-                GeneratePextTablesForSquare(s, d1, d2, entries[s], table, current_offset);
-            }
-        };
+    // 5. Both PEXT and NEON gather bits in increasing square order.
+    if constexpr (HasPext || HasBishopGather) {
+        // Sum of 2^popcount(mask) over all 160 legal squares.
+        static Bitboard table[1036288];
+        uint32_t offset = 0;
+        for (int s = 0; s < SQUARE_NB; ++s)
+            if (LegalSquaresBB.test(s))
+                init_bishop_table(s, table, offset);
 
-        gen_pext(kBishopDiagPext, kBishopDiagAttacksTable, D_NE, D_SW);
-        g_BishopDiagAttacksRaw = kBishopDiagAttacksTable.data();
-
-        gen_pext(kBishopAntiDiagPext, kBishopAntiDiagAttacksTable, D_NW, D_SE);
-        g_BishopAntiDiagAttacksRaw = kBishopAntiDiagAttacksTable.data();
+        assert(offset == std::size(table));
     }
 
     // 6. Init BetweenBB / LineBB

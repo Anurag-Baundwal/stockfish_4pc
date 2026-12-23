@@ -13,6 +13,10 @@
 #include <vector>
 #include <string>
 
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+#include <arm_neon.h>
+#endif
+
 #include "types.h"
 #include "FastUint256.h"
 
@@ -229,15 +233,11 @@ inline Bitboard shift(const Bitboard& b) {
 // ----------------------------------------
 struct PextEntry {
     uint64_t mask[4];
-    uint32_t offset;
+    Bitboard* attacks;
     uint8_t shift[3]; // Precalculated shift offsets
 };
 
-extern PextEntry kBishopDiagPext[SQUARE_NB];
-extern PextEntry kBishopAntiDiagPext[SQUARE_NB];
-
-extern const Bitboard* g_BishopDiagAttacksRaw;
-extern const Bitboard* g_BishopAntiDiagAttacksRaw;
+extern PextEntry kBishopPext[SQUARE_NB];
 
 enum RayDirection { D_NE, D_NW, D_SE, D_SW, D_N, D_E, D_S, D_W };
 extern Bitboard RayAttacks[SQUARE_NB][8];
@@ -397,12 +397,30 @@ inline uint64_t ranks_to_diagonal(uint64_t ranks, int c, int i) {
     return rotr((ranks >> 4 * i & 0xF) * Spread & DiagPattern<Step>, -(c + (Step - 16) * 4 * i));
 }
 
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+struct BishopGather {
+    uint8x16_t bytes, bits;
+    const Bitboard* attacks;
+};
+
+extern BishopGather BishopGathers[SQUARE_NB];
+#endif
+
 inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+    const BishopGather& g = BishopGathers[sq];
+    // Gather one byte per relevant square and test its bit. The two
+    // halves of the vector encode the low and high bytes of the index.
+    const uint8x16x2_t board = vld1q_u8_x2(reinterpret_cast<const uint8_t*>(blockers.limbs.data()));
+    const uint8x16_t occupied = vtstq_u8(vqtbl2q_u8(board, g.bytes), g.bits);
+    constexpr uint8x16_t weights = {1,2,4,8,16,32,64,128,1,2,4,8,16,32,64,128};
+    const uint8x16_t packed = vandq_u8(occupied, weights);
+    const unsigned index = vaddv_u8(vget_low_u8(packed)) | (vaddv_u8(vget_high_u8(packed)) << 8);
+    return g.attacks[index];
+#else
     if constexpr (HasPext) {
-        const PextEntry& d = kBishopDiagPext[sq];
-        const PextEntry& a = kBishopAntiDiagPext[sq];
-        return g_BishopDiagAttacksRaw[d.offset + pext_256(blockers, d)] |
-               g_BishopAntiDiagAttacksRaw[a.offset + pext_256(blockers, a)];
+        const PextEntry& entry = kBishopPext[sq];
+        return entry.attacks[pext_256(blockers, entry)];
     } else {
         const BishopLineMasks& m = BishopMasks[sq];
         const int c1 = file_of(sq) - rank_of(sq);
@@ -414,6 +432,7 @@ inline Bitboard get_bishop_attacks(Square sq, const Bitboard& blockers) {
             limb[i] = ranks_to_diagonal<17>(diag, c1, i) | ranks_to_diagonal<15>(anti, c2, i);
         return Bitboard(limb[0], limb[1], limb[2], limb[3]);
     }
+#endif
 }
 
 template<PieceType Pt>
