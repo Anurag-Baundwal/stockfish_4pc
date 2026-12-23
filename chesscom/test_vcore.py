@@ -15,12 +15,23 @@ def poll(fen=START, clock=119959, mine=True):
                 info="it's your turn" if mine else "it's not your turn")
 
 
+def game(gid=121, names=('TeamEnigma1', 'Other', 'Partner', 'Someone'),
+         base=2, bonus=5, delay=False, fen=START):
+    return dict(gameNr=gid, gameType='teams', fen=fen,
+                players=[dict(username=n, playerId=i+1) for i, n in enumerate(names)],
+                q=dict(timeControlInitial=base, increment=bonus, isDelay=delay))
+
+
 class Replay(unittest.TestCase):
+    def attach(self, record, age=0):
+        meta = self.bot._watch.matching([record])
+        self.bot._watch.snapshot = (server.time.monotonic()-age, meta)
+        return meta
+
     def setUp(self):
         for obj, key in [(server, '_read_api_token'),
                          (server.api, 'Api'),
-                         (server.uci_wrapper, 'UciWrapper'),
-                         (server.Server, '_start_hint_server')]:
+                         (server.uci_wrapper, 'UciWrapper')]:
             p = patch.object(obj, key)
             p.start()
             self.addCleanup(p.stop)
@@ -48,22 +59,18 @@ class Replay(unittest.TestCase):
         with patch.object(server.args, 'hints', True), patch.object(server.args, 'ponder', True), \
                 patch.object(server, '_get_physical_cores', return_value=4):
             self.send(poll(mine=False))
-            meta = server.vcore.metadata(dict(game='121', account='TeamEnigma1', time='2 | 5',
-                players=dict(r='TeamEnigma1', b='OtherBot', y='Partner', g='Other'),
-                clocks={'r': 120000}))
-            self.bot._browser = (server.time.monotonic(), meta)
+            self.attach(game(names=('TeamEnigma1', 'OtherBot', 'Partner', 'Other')))
             self.send(poll())
             self.assertTrue(self.bot._has_engine_opponent)
             self.assertEqual(self.engine._num_threads, 3)
             self.assertFalse(self.bot._give_hint('OtherBot', '121')['ok'])
             self.send({'info': 'no game found'})
             self.send(poll(mine=False))
-            meta['players']['b'] = 'Bob'
-            self.bot._browser = (server.time.monotonic(), meta)
+            self.attach(game(122, names=('TeamEnigma1', 'Bob', 'Partner', 'Other')))
             self.send(poll())
             self.assertFalse(self.bot._has_engine_opponent)
-            self.assertTrue(self.bot._give_hint('Bob', '121')['ok'])
-            self.assertFalse(self.bot._give_hint('Bob', '122')['ok'])
+            self.assertTrue(self.bot._give_hint('Bob', '122')['ok'])
+            self.assertFalse(self.bot._give_hint('Bob', '121')['ok'])
 
     def test_arrows_and_fixed_nodes(self):
         with patch.object(server.args, 'arrows', True), patch.object(server.args, 'fixed_nodes', 500), \
@@ -77,10 +84,7 @@ class Replay(unittest.TestCase):
         with patch.object(server.args, 'odds', True):
             self.send(poll(mine=False))
             self.assertFalse(self.bot._odds_mode_active)
-            meta = server.vcore.metadata(dict(game='121', account='TeamEnigma1', time='2 | 5',
-                players=dict(r='TeamEnigma1', b='Other', y='Partner', g='Someone'),
-                clocks={'r': 120000}))
-            self.bot._browser = (server.time.monotonic(), meta)
+            self.attach(game())
             self.send(poll())
             self.assertTrue(self.bot._odds_mode_active)
 
@@ -159,22 +163,112 @@ class Replay(unittest.TestCase):
         self.api.play.assert_called_once_with('h2h3')
         self.api.get_state.assert_not_called()
 
+    def test_exact_clock_controls(self):
+        for gid, base, bonus in [(145137308, 2, 5), (145178157, 0.1, 5), (145203655, 2, 10)]:
+            self.attach(game(gid, base=base, bonus=bonus, fen=LINE[4]))
+            self.api.get_state.return_value = poll(LINE[4])
+            self.send(poll(LINE[4]))
+            self.assertEqual(self.bot._pgn4_info.base_time_ms, round(base*60000))
+            self.assertEqual(self.bot._pgn4_info.incr_time_ms, bonus*1000)
+            self.assertEqual(self.engine.get_best_move.call_args.kwargs['inc_ms'], bonus*850)
+            self.send({'info': 'no game found'})
+
+    def test_missing_cookies_does_not_start_network(self):
+        with patch.object(server.variants_watch.Path, 'is_file', return_value=False), \
+                patch.object(server.threading, 'Thread') as thread:
+            self.bot._watch.start()
+            thread.assert_not_called()
+
+    def test_no_websocket_authorization(self):
+        self.attach(game())
+        self.send(poll(mine=False))
+        self.api.play.assert_not_called()
+        self.assertIsNone(self.bot._roster)
+
+    def test_delay_is_not_increment(self):
+        self.attach(game(delay=True))
+        self.send(poll())
+        self.assertEqual(self.bot._pgn4_info.incr_time_ms, 0)
+        self.assertEqual(self.bot._pgn4_info.delay_time_ms, 5000)
+
+    def test_wrong_game(self):
+        self.attach(game(fen=LINE[3]))
+        self.send(poll())
+        self.assertIsNone(self.bot._roster)
+        self.send({'info': 'no game found'})
+        self.attach(game())
+        self.api.get_state.return_value = dict(poll(), gameId=999)
+        self.send(dict(poll(), gameId=999))
+        self.assertIsNone(self.bot._roster)
+
+    def test_unlisted_or_ambiguous(self):
+        match = self.bot._watch.matching
+        self.assertIsNone(match([game(121), game(122)]))
+        self.assertIsNone(match([game(names=('TeamEnigma12','Bob','Partner','Other'))]))
+        self.assertIsNone(match([{}, None, dict(game(), gameOver=True)]))
+        self.assertIsNone(match([dict(game(), q={'timeControlInitial': 2})]))
+        self.assertIsNone(match([dict(game(), gameType='singles')]))
+
+    def test_chat_identity_and_deduplication(self):
+        watch = self.bot._watch
+        watch.hints = True
+        meta = self.attach(game())
+        self.send(poll())
+        event = dict(gameNr=121, playerId=2, username='Other', time=123, message='!hint')
+        watch.chat(dict(event, gameNr=122), meta)
+        watch.chat(dict(event, playerId=3), meta)
+        watch.chat(event, meta)
+        watch.chat(event, meta)
+        self.assertEqual(self.bot._hint_events.get_nowait(), ('Other', '121'))
+        self.assertTrue(self.bot._hint_events.empty())
+
+    def test_estimate_and_exact_override(self):
+        # Red and Yellow clocks are independent. The same-seat gains are
+        # 4860 ms and 4790 ms. The preflight readings differ from turn start.
+        for raw, first, last in [(LINE[0], 120000, 110000), (LINE[2], 120000, 118000),
+                                  (LINE[4], 114860, 110000), (LINE[2], 122790, 119000)]:
+            self.api.get_state.return_value = poll(raw, last)
+            self.send(poll(raw, first))
+        self.assertEqual(self.bot._pgn4_info.incr_time_ms, 5000)
+        self.assertEqual(self.engine.get_best_move.call_args.kwargs['inc_ms'], 4250)
+        self.attach(game(155, ('TeamEnigma1', 'Other')*2, bonus=10, fen=LINE[4]))
+        self.api.get_state.return_value = poll(LINE[4])
+        self.send(poll(LINE[4]))
+        self.assertEqual(self.engine.get_best_move.call_args.kwargs['inc_ms'], 8500)
+        self.send({'info': 'no game found'})
+        self.api.get_state.return_value = poll()
+        self.send(poll())
+        self.assertIsNone(self.bot._estimate.ms)
+        self.assertEqual(self.bot._pgn4_info.incr_time_ms, 0)
+
+    def test_no_bonus_or_spurious_gain(self):
+        est = server.vcore.IncrementEstimate()
+        for value in [50100, 39800, 39900]:
+            est.played('r', 40000)
+            est.observe('r', value)
+        self.assertEqual(est.ms, 0)
+        est.observe('r', 50000)
+        self.assertEqual(len(est.samples), 3)
+
+    def test_unconfirmed_submission_is_not_a_sample(self):
+        self.api.play.return_value = {'error': 'rejected'}
+        self.send(poll())
+        self.assertFalse(self.bot._estimate.before)
+
+
     def test_metadata(self):
         self.send(poll(mine=False))
-        meta = server.vcore.metadata(dict(game='155', account='TeamEnigma1', time='2 | 5',
-            players=dict(r='TeamEnigma1', b='Other', y='TeamEnigma1', g='Other'),
-            clocks={'r': 120000}))
-        self.bot._browser = (server.time.monotonic()-5, meta)
+        meta = self.attach(game(155, ('TeamEnigma1', 'Other')*2), age=30)
         self.send(poll(mine=False))
         self.assertFalse(self.bot._pgn4_info.players)
-        self.bot._browser = (server.time.monotonic(), meta)
+        self.bot._watch.snapshot = (server.time.monotonic(), meta)
         self.send(poll())
         info = self.bot._pgn4_info
         self.assertEqual(info.game_number, '155')
         self.assertEqual(info.my_colors, ['r', 'y'])
         self.assertEqual(info.incr_time_ms, 5000)
         self.engine.new_game.assert_called_once()
-        self.bot._browser = (server.time.monotonic(), dict(meta, game='156'))
+        self.bot._watch.snapshot = (server.time.monotonic(), dict(meta, game='156'))
         self.send(poll(LINE[1], mine=False))
         self.assertEqual(self.bot._pgn4_info.game_number, '155')
 

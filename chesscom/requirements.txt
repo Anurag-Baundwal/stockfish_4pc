@@ -10,3 +10,5 @@ selenium
 webdriver-manager
 pywin32
 pytesseract
+requests
+websockets>=15,<18

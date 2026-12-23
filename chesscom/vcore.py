@@ -139,28 +139,40 @@ def decode(raw):
     return Position(header+'-'+en_passant(ep, pieces)+ranks, turn[1], pieces, int(full))
 
 
+class IncrementEstimate:
+    """Estimate a Fischer bonus only from consecutive observations of the same seat.
 
-def metadata(data):
-    """Validate supplemental fields. Browser data cannot authorize a turn."""
-    game = str(data['game'])
-    account = data['account'].lower()
-    players = data['players']
-    if not re.fullmatch(r'\d{1,16}', game) or not re.fullmatch(r'teamenigma\d*', account):
-        raise ValueError('bad game or account')
-    if set(players) != set(COLORS) or not all(
-            isinstance(n, str) and re.fullmatch(r'[\w-]{1,64}', n) for n in players.values()):
-        raise ValueError('incomplete roster')
-    names = [players[c].lower() for c in COLORS]
-    if len(set(names)) != 4 and not (names[:2] == names[2:] and names[0] != names[1]):
-        raise ValueError('invalid seats')
-    colors = [c for c in COLORS if players[c].lower() == account]
-    if not colors:
-        raise ValueError('bot absent')
-    clocks = {c: t for c, t in data['clocks'].items()
-              if c in COLORS and isinstance(t, int) and 0 <= t <= 86400000}
-    meta = dict(game=game, players=players, colors=colors, clocks=clocks)
-    tc = data.get('time', '')
-    m = re.fullmatch(r'(\d+(?:\.\d+)?) (?:\| (\d+)|min)', tc)
-    if m and 0 < float(m[1]) <= 1440 and int(m[2] or 0) <= 600:
-        meta.update(time=tc, base=int(float(m[1])*60000), inc=int(m[2] or 0)*1000)
-    return meta
+    After a confirmed move, the next reading for that color includes its bonus
+    minus submission and polling lag. Never compare partners' independent clocks.
+    Delay, a clock adjustment and a short increment can look alike. Wait for
+    consistent gains, prefer a conservative estimate, and let Watch override it.
+    """
+    def __init__(self):
+        self.before = {}
+        self.samples = []
+        self.ms = None
+
+    def played(self, color, clock):
+        if type(clock) is int and clock > 0:
+            self.before[color] = clock
+
+    def observe(self, color, clock):
+        before = self.before.pop(color, None)
+        if before is None or type(clock) is not int or clock <= 0:
+            return
+        gain = clock - before
+        if not -3000 <= gain <= 60000:
+            return
+        self.samples = self.samples[-4:] + [max(0, gain)]
+        if len(self.samples) < 2:
+            return
+        ordered = sorted(self.samples)
+        # Require two close observations. Discard lone spikes and round up to
+        # a whole second only if the measured gain is within 400 ms of it.
+        pairs = [(a, b) for a, b in zip(ordered, ordered[1:]) if b-a <= 500]
+        if not pairs:
+            return
+        center = ordered[(len(ordered)-1)//2]
+        a, b = min(pairs, key=lambda pair: abs(sum(pair)/2-center))
+        gain = (a+b)//2
+        self.ms = ((gain+400)//1000)*1000

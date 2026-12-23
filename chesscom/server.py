@@ -1,9 +1,8 @@
-# v27.8
-# New in v27.8:
+# v27.9
+# - Watch reads the current game, seats, clock settings and new !hint messages directly
+#   from the Variants WebSocket. Only /bot determines when to move and submits moves.
 # - --hints true: human opponents get engine hints when they type !hint in chat (--hints_per_game, default 3),
-#   and a greeting at the start of each game that tells them so. The bot API stream has no chat, so the
-#   enigma-host userscript in the bot's browser forwards each !hint to a small local HTTP endpoint
-#   (--hint_port, default 8790). A hint is the first move of the ponder search on the opponent's position,
+#   and a greeting at the start of each game that tells them so. A hint is the first move of the ponder search,
 #   sent as soon as it is their turn (a !hint asked earlier waits for it). Off against engine opponents.
 #
 # Previous in v27.7:
@@ -53,6 +52,8 @@
 
 import api
 import vcore
+import variants_watch
+import queue
 from arrows import pv_arrows, marks, mark_toggles, needs_clear
 import argparse
 import json
@@ -175,9 +176,10 @@ parser.add_argument(
 parser.add_argument(
     '-hints_per_game', '--hints_per_game', type=int, required=False,
     default=3, help="Hints each opponent may ask for in one game.")
-parser.add_argument(
-    '-hint_port', '--hint_port', type=int, required=False,
-    default=8790, help="Local port the browser userscript sends !hint requests to.")
+parser.add_argument('--watch-account', default='TeamEnigma1',
+    help='Exact Chess.com bot username for live game discovery.')
+parser.add_argument('--watch-cookies', help='Trusted scraper cookie file (also CHESSCOM_COOKIES).')
+parser.add_argument('--no-watch', action='store_true', help='Use only /bot clocks without spectator metadata.')
 args = parser.parse_args()
 
 # If perspective is flipped or four arrows are asked for, treat arrows as enabled
@@ -514,7 +516,7 @@ class Server:
     self._played_moves_history = {}
     self._played_raw_moves_history = {}
 
-    # --- HINTS (--hints): the browser userscript forwards an opponent's "!hint" here ---
+    # --- HINTS (--hints): new chat events from the verified spectator game ---
     self._hints_used = {}  # game number -> {opponent name (lower case): hints given}
     self._greeted = set()  # game numbers greeted (a flaky connection can report a game as new twice)
     self._hint_pending = {}  # (game number, opponent name lower case) -> {'colors', 'ply'}: hints not sent yet
@@ -522,9 +524,10 @@ class Server:
     self._last_fen = None  # the latest position and its ply, for hints
     self._last_ply = None
     self._serial = 0
-    self._vpos = self._browser = self._bad_fen = None
-    # The same loopback listener supplies seats even when !hint is off.
-    self._start_hint_server()
+    self._vpos = self._bad_fen = None
+    self._watch = variants_watch.Watch(args.watch_account, args.watch_cookies, args.hints and args.ponder)
+    self._hint_events = queue.SimpleQueue()
+    self._watch.on_hint = lambda player, game: self._hint_events.put((player, game))
 
   def _apply_engine_resources(self, threads: int, hash_mb: int, max_depth: int):
     """Dynamically updates the engine's Threads, Hash options, and search Max Depth."""
@@ -708,70 +711,11 @@ class Server:
         self.drawn_marks = wanted
 
   # ---------- hints ----------
-  # The bot API stream has no chat, so the enigma-host userscript (in the bot's browser) sees an opponent
-  # type "!hint" and calls GET http://127.0.0.1:<hint_port>/hint?player=NAME&game=GAMENR. The hint is the
-  # first move of the ponder search, which runs on the opponent's real position during their turn.
-  def _start_hint_server(self):
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from urllib.parse import urlparse, parse_qs
-    server = self
-
-    class HintHandler(BaseHTTPRequestHandler):
-      def _send(self, code, body):
-        data = json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(data)))
-        self.send_header('Access-Control-Allow-Origin', 'https://www.chess.com')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Private-Network', 'true')
-        self.end_headers()
-        self.wfile.write(data)
-
-      def do_OPTIONS(self):
-        self._send(204, {})
-
-      def do_POST(self):
-        if self.path != '/game' or self.headers.get('Origin') != 'https://www.chess.com':
-          return self._send(403, {'ok': False})
-        try:
-          size = int(self.headers.get('Content-Length', 0))
-          if not 0 < size <= 4096:
-            raise ValueError()
-          meta = vcore.metadata(json.loads(self.rfile.read(size)))
-          server._browser = (time.monotonic(), meta)
-          self._send(200, {'ok': True})
-        except (ValueError, KeyError, TypeError, AttributeError):
-          self._send(400, {'ok': False})
-
-      def do_GET(self):
-        url = urlparse(self.path)
-        if url.path != '/hint':
-          return self._send(404, {'ok': False, 'why': 'unknown path'})
-        q = parse_qs(url.query)
-        try:
-          self._send(200, server._give_hint(q.get('player', [''])[0], q.get('game', [''])[0]))
-        except Exception as e:
-          print(f"[HINT] Error: {e}")
-          self._send(500, {'ok': False, 'why': str(e)})
-
-      def log_message(self, *a):
-        pass
-
-    try:
-      httpd = ThreadingHTTPServer(('127.0.0.1', args.hint_port), HintHandler)
-    except OSError as e:
-      print(f"[HINT] Could not listen on port {args.hint_port} ({e}). Hints and browser metadata are off.")
-      args.hints = False
-      return
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    print(f'[V3] Listening for optional game metadata on localhost:{args.hint_port}')
-    if not args.hints:
-      return
-    threading.Thread(target=self._hint_loop, daemon=True).start()
-    print(f"[HINT] Hints on: {args.hints_per_game} per game, requests on http://127.0.0.1:{args.hint_port}/hint")
-    if not args.ponder:
-      print("[HINT] Warning: hints come from the ponder search; without --ponder true there are none.")
+  # Drain only new chat events. A reconnect's chat history is never replayed.
+  def _read_hints(self):
+    while not self._hint_events.empty():
+      player, game = self._hint_events.get_nowait()
+      self._give_hint(player, game)
 
   def _hint_chat(self, msg: str):
     """Sends a hint reply through the poll loop's API session: a second session got "bot player not
@@ -788,8 +732,7 @@ class Server:
 
   def _give_hint(self, player: str, game: str) -> dict:
     """Takes an opponent's !hint. The hint goes to chat as soon as it is their turn and the ponder search
-    has a move (_serve_hints); a second !hint before that gets "please wait". Returns what happened, for
-    the userscript's log."""
+    has a move (_serve_hints). A second !hint before that gets "please wait"."""
     info = self._pgn4_info
     if not args.hints:
       return {'ok': False, 'why': 'hints are off'}
@@ -824,6 +767,7 @@ class Server:
     while True:
       time.sleep(0.2)
       try:
+        self._read_hints()
         self._serve_hints()
       except Exception as e:
         print(f"[HINT] Error: {e}")
@@ -1070,7 +1014,7 @@ class Server:
           if prev_eval['score_kind'] == 'cp':
               val = best_val / 100.0
               if val > 0:
-                  # Use standard '+' (or Unicode 'Ã¯Â¼â€¹' / 'Ã¯Â¹Â¢' if chess.com strips ASCII '+')
+                  # Use standard '+' (or Unicode 'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¼ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¹' / 'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¹ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢' if chess.com strips ASCII '+')
                   eval_str = f"+{val:.2f}"
               else:
                   eval_str = f"{val:.2f}"
@@ -1096,7 +1040,9 @@ class Server:
     self._ponder_on = False
     self._last_fen = self._last_ply = self._pgn4_info = None
     self._vpos = self._pending = self._game_number = None
-    self._browser = None
+    self._watch.active = False
+    if self._bound_id:
+      self._watch.retired = self._bound_id
     with self._hint_lock:
       self._hint_pending.clear()
     if args.arrows:
@@ -1112,11 +1058,13 @@ class Server:
       self._api_id = data.get('gameNr') or data.get('gameId')
       self._bound_id = None
       self._roster = None
-      self._started = time.monotonic()
+      self._watch.active = True
+      self._positions = {}
+      self._estimate = vcore.IncrementEstimate()
       self._ply = 4*(pos.round-1) + vcore.COLORS.index(pos.color)
       # No increment or delay can be inferred from a single clock reading.
       self._base = max(1000, int(data.get('clock') or 1000))
-      print('[V3] API turn detection active. Waiting for verified seats and time control.')
+      print('[V3] API turn detection active.')
     if not previous or pos.fen != previous.fen or pos.round != previous.round:
       self._pending = None
       self._attempts = 0
@@ -1134,6 +1082,9 @@ class Server:
           print('[V3] History gap. Resuming from the current position.')
       self._vpos = pos
     self._raw = data['fen']
+    self._positions[self._raw] = time.monotonic()
+    if len(self._positions) > 8:
+      del self._positions[next(iter(self._positions))]
     if mine:
       self._seen_colors.add(pos.color)
       self._base = max(self._base, int(data.get('clock') or 0))
@@ -1142,37 +1093,45 @@ class Server:
       self._roster = self._bound_id = None
     self._accept_metadata(data)
     meta = self._roster or {}
+    if mine and not meta:
+      prior = self._estimate.ms
+      self._estimate.observe(pos.color, data.get('clock'))
+      if self._estimate.ms != prior:
+        print(f'[TIME] Estimated increment: {self._estimate.ms} ms from same-seat clock readings.')
+    if previous is None and not meta:
+      print('[TIME] Increment unknown. Reserving no bonus until Watch or repeated clock readings confirm it.')
     colors = meta.get('colors', sorted(self._seen_colors))
     team = 'no_team'
     if colors:
       team = 'red_yellow' if colors[0] in 'ry' else 'blue_green'
     game = self._bound_id or str(self._api_id or f'local-{self._serial}')
-    return Pgn4Info(meta.get('base', self._base), meta.get('inc', 0), meta.get('delay', 0),
+    return Pgn4Info(meta.get('base', self._base), meta.get('inc', self._estimate.ms or 0), meta.get('delay', 0),
                     self._last_move, team, self._ply, game, colors, len(colors) == 2,
-                    meta.get('time', 'API clock only'), meta.get('players', {}))
+                    meta.get('time', 'API clock only, estimating increment'), meta.get('players', {}))
 
   def _accept_metadata(self, data):
-    sample = self._browser
-    if not sample:
+    # Only bind a unique account match. Watch can lag a move behind /bot,
+    # so allow recently observed positions in this game, never old games.
+    sample = self._watch.snapshot
+    if not sample or self._roster:
       return
     received, meta = sample
-    if received < self._started or time.monotonic()-received > 3:
+    now = time.monotonic()
+    if now-received > 15 or meta['game'] == self._watch.retired:
       return
-    game = str(self._api_id or self._bound_id or '')
-    if game and game != meta['game']:
-      return
-    # Without an API game ID, require a live clock and seat match. Never
-    # infer our turn from the browser, even when it supplies the roster.
-    if not game:
-      if not self._seen_colors or not data.get('clock') or data['info'].lower() != "it's your turn":
+    if self._api_id:
+      if str(self._api_id) != meta['game']:
         return
-      clock = meta['clocks'].get(self._vpos.color)
-      if clock is None or abs(clock-float(data['clock'])) > 2500:
-        return
-    if self._roster and self._roster['players'] != meta['players']:
+    elif now-self._positions.get(meta['fen'], float('-inf')) > 12:
       return
-    if self._seen_colors and self._seen_colors.issubset(meta['colors']):
-      self._bound_id, self._roster = meta['game'], meta
+    if not self._seen_colors.issubset(meta['colors']):
+      return
+    if (meta['fen'] == data['fen'] and
+        (self._vpos.color in meta['colors']) != (data.get('info', '').lower() == "it's your turn")):
+      return
+    self._bound_id, self._roster = meta['game'], meta
+    print(f"[Watch] Game {self._bound_id}, seats {','.join(meta['colors'])}, "
+          f"base {meta['base']} ms, increment {meta['inc']} ms, delay {meta['delay']} ms.")
 
   def _submit_vcore(self, data, move):
     # The search is synchronous. A game may have ended while it ran.
@@ -1184,8 +1143,7 @@ class Server:
       if latest:
         self._handle_stream_json(latest, observe_only=True)
       return False
-    # A fresh response can arrive during the search. Bind metadata against
-    # this turn so hints can work on the very next opponent's turn.
+    # Watch may have caught up during the search. Check again before the turn changes.
     self._accept_metadata(latest)
     self._attempts += 1
     self._pending = 'waiting'
@@ -1201,6 +1159,8 @@ class Server:
       print('[V3] Move rejected:', move, status[:100])
       self._pending = time.monotonic()+0.5
       return False
+    if status.strip().lower() in ('played', 'move played') and not self._roster:
+      self._estimate.played(self._vpos.color, latest.get('clock'))
     print('[V3] Submitted', move, status[:100])
     return True
 
@@ -1332,7 +1292,8 @@ class Server:
             # self._api.chat(greeting)
 
         # Tell human opponents about !hint, at the start of a game (not when the server joins one midway)
-        if (args.hints and args.ponder and (not modern or opp_list) and not self._has_engine_opponent and pgn4_info.played_n_moves <= 2
+        if (args.hints and args.ponder and modern and opp_list and not self._has_engine_opponent
+            and pgn4_info.played_n_moves <= 2
             and pgn4_info.game_number not in self._greeted):
             self._greeted.add(pgn4_info.game_number)
             self._api.chat(f"Hi, good luck! Type !hint in chat for a hint ({args.hints_per_game} per game).")
@@ -1556,6 +1517,7 @@ class Server:
                       multiplier = 0.45 if time_ratio < 0.10 else (0.65 if time_ratio < 0.20 else 0.90)
                           
                   scaled_clock_ms = clock_ms * multiplier
+                  # Keep the existing clock scaling policy for both clock and increment.
                   scaled_incr_ms = incr_ms * multiplier
                   
                   print(f"Passing to Engine (Scaled {multiplier}) -> Clock: {scaled_clock_ms/1000:.2f}s | Inc: {scaled_incr_ms/1000:.2f}s")
@@ -1905,6 +1867,12 @@ class Server:
 
   def run(self):
     print(f"Connecting to {_SERVER_URL} via polling...")
+    if args.prod and not args.no_watch:
+      self._watch.start()
+      if args.hints and args.ponder:
+        threading.Thread(target=self._hint_loop, daemon=True).start()
+    else:
+      print('[Watch] Disabled. Using clock-based increment estimation.')
     log_file = os.path.join(SCRIPT_DIR, "server_dump.txt")
     last_logged_str = None
 
