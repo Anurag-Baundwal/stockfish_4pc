@@ -455,11 +455,6 @@ bool Search::Worker::iterative_deepening() {
 }
 
 void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss) {
-    do_move(pos, move, st, pos.gives_check(move), ss);
-}
-
-void Search::Worker::do_move(Position& pos, const Move move, StateInfo& st, const bool givesCheck, Stack* const ss) {
-    (void)givesCheck; // Prevent unused parameter warning until fully integrated
 
     // Start loading what the child node reads first, as Stockfish does: its
     // TT entry and continuation correction histories before the move, and
@@ -946,7 +941,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         }
 
         // Step 9. Make the move
-        do_move(pos, move, st, givesCheck, ss);
+        do_move(pos, move, st, ss);
 
         // Add extension to new depth
         newDepth += extension;
@@ -1191,7 +1186,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     Key   posKey;
     Move  move, bestMove;
     Value bestValue, value, futilityBase;
-    bool  pvHit, givesCheck, capture;
+    bool  pvHit, capture;
     int   moveCount;
 
     // Step 1. Initialize node
@@ -1289,19 +1284,18 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         if (!pos.legal(move))
             continue;
 
-        givesCheck = pos.gives_check(move);
-        capture    = pos.capture_stage(move);
+        capture = pos.capture_stage(move);
 
         moveCount++;
 
         // Step 7. Pruning
         if (!is_loss(bestValue)) {
             // Futility pruning and moveCount pruning (checks are only exempt at shallow QS depths)
-            if ((!givesCheck || ss->ply > rootDepth + 2)
-                && move.to_sq() != prevSq 
+            if (move.to_sq() != prevSq
                 && !is_loss(futilityBase)
                 && !move.is_promotion()
-                && type_of(pos.piece_on(move.to_sq())) != KING) {
+                && type_of(pos.piece_on(move.to_sq())) != KING
+                && (ss->ply > rootDepth + 2 || !pos.gives_check(move))) {
                 if (moveCount > 2)
                     continue;
 
@@ -1328,7 +1322,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         }
 
         // Step 8. Make and search the move
-        do_move(pos, move, st, givesCheck, ss);
+        do_move(pos, move, st, ss);
 
         value = -qsearch<nodeType>(pos, ss + 1, -beta, -alpha);
         
