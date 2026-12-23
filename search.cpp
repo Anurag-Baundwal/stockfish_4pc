@@ -921,10 +921,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 ttMoveHistory << std::max(-494 - 113 * depth, -3501);
                 return value;
             }
-            else if (ttData.value >= beta)
-                extension = -3;
-            else if (cutNode)
-                extension = -2;
         }
 
         // Capture state variables before making the move so we can score properly afterwards
