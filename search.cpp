@@ -916,15 +916,14 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
                 depth++;
             }
-            else if (value >= beta && !is_decisive(value))
+            // Keep former multi-cut candidates at normal depth.
+            else if (value < beta || is_decisive(value))
             {
-                ttMoveHistory << std::max(-494 - 113 * depth, -3501);
-                return value;
+                if (ttData.value >= beta)
+                    extension = -3;
+                else if (cutNode)
+                    extension = -2;
             }
-            else if (ttData.value >= beta)
-                extension = -3;
-            else if (cutNode)
-                extension = -2;
         }
 
         // Capture state variables before making the move so we can score properly afterwards
