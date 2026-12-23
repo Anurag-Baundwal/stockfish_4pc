@@ -134,7 +134,6 @@ class Position {
 
     // Doing and undoing moves
     void do_move(Move m, StateInfo& newSt, const TranspositionTable* tt = nullptr);
-    void do_move(Move m, StateInfo& newSt, bool givesCheck, const TranspositionTable* tt = nullptr);
     void undo_move(Move m);
     void do_null_move(StateInfo& newSt);
     void undo_null_move();
@@ -394,10 +393,6 @@ inline void Position::move_piece(Square from, Square to) {
     
     board[from] = NO_PIECE;
     board[to] = pc;
-}
-
-inline void Position::do_move(Move m, StateInfo& newSt, const TranspositionTable* tt) {
-    do_move(m, newSt, gives_check(m), tt);
 }
 
 // Most moves are normal moves by pieces that block no line to an enemy king,
