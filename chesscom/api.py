@@ -35,6 +35,9 @@ class Api:
     self.session.mount('http://', HTTPAdapter(max_retries=retries))
     self.session.mount('https://', HTTPAdapter(max_retries=retries))
     
+    # play= mutates the game despite using GET. Preserve the same session
+    # and cookies but never let urllib3 silently replay a move.
+    self.session.mount(urljoin(self.url, ENDPOINTS['play'].format(self.token, '')), HTTPAdapter(max_retries=0))
     self.set_user_agent(bot_name)
 
   def set_user_agent(self, user: str):

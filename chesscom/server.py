@@ -52,6 +52,7 @@
 """Server for playing on chess.com."""
 
 import api
+import vcore
 from arrows import pv_arrows, marks, mark_toggles, needs_clear
 import argparse
 import json
@@ -520,8 +521,10 @@ class Server:
     self._hint_lock = threading.Lock()
     self._last_fen = None  # the latest position and its ply, for hints
     self._last_ply = None
-    if args.hints:
-      self._start_hint_server()
+    self._serial = 0
+    self._vpos = self._browser = self._bad_fen = None
+    # The same loopback listener supplies seats even when !hint is off.
+    self._start_hint_server()
 
   def _apply_engine_resources(self, threads: int, hash_mb: int, max_depth: int):
     """Dynamically updates the engine's Threads, Hash options, and search Max Depth."""
@@ -719,13 +722,27 @@ class Server:
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
-        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Origin', 'https://www.chess.com')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Private-Network', 'true')
         self.end_headers()
         self.wfile.write(data)
 
       def do_OPTIONS(self):
         self._send(204, {})
+
+      def do_POST(self):
+        if self.path != '/game' or self.headers.get('Origin') != 'https://www.chess.com':
+          return self._send(403, {'ok': False})
+        try:
+          size = int(self.headers.get('Content-Length', 0))
+          if not 0 < size <= 4096:
+            raise ValueError()
+          meta = vcore.metadata(json.loads(self.rfile.read(size)))
+          server._browser = (time.monotonic(), meta)
+          self._send(200, {'ok': True})
+        except (ValueError, KeyError, TypeError, AttributeError):
+          self._send(400, {'ok': False})
 
       def do_GET(self):
         url = urlparse(self.path)
@@ -744,10 +761,13 @@ class Server:
     try:
       httpd = ThreadingHTTPServer(('127.0.0.1', args.hint_port), HintHandler)
     except OSError as e:
-      print(f"[HINT] Could not listen on port {args.hint_port} ({e}). Hints are off.")
+      print(f"[HINT] Could not listen on port {args.hint_port} ({e}). Hints and browser metadata are off.")
       args.hints = False
       return
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    print(f'[V3] Listening for optional game metadata on localhost:{args.hint_port}')
+    if not args.hints:
+      return
     threading.Thread(target=self._hint_loop, daemon=True).start()
     print(f"[HINT] Hints on: {args.hints_per_game} per game, requests on http://127.0.0.1:{args.hint_port}/hint")
     if not args.ponder:
@@ -1050,7 +1070,7 @@ class Server:
           if prev_eval['score_kind'] == 'cp':
               val = best_val / 100.0
               if val > 0:
-                  # Use standard '+' (or Unicode '＋' / '﹢' if chess.com strips ASCII '+')
+                  # Use standard '+' (or Unicode 'Ã¯Â¼â€¹' / 'Ã¯Â¹Â¢' if chess.com strips ASCII '+')
                   eval_str = f"+{val:.2f}"
               else:
                   eval_str = f"{val:.2f}"
@@ -1069,100 +1089,263 @@ class Server:
           print(f"[FEEDBACK] {msg}")
           self._api.chat(msg)
 
-  def _handle_stream_json(self, json_response):
-    if 'pgn4' in json_response:
-      pgn4_info = Pgn4Info.FromString(json_response['pgn4'])
-      if pgn4_info is not None:
-        self._pgn4_info = pgn4_info
-        if (pgn4_info.game_number is not None
-            and self._game_number != pgn4_info.game_number):
-          self._gameoverchat = False
-          
-          # Reset latency polling history so startup/calibration spikes don't inflate move overhead
-          self.recent_latencies.clear()
-          
-          print(f"\n[INFO] New game detected (Game {pgn4_info.game_number}).")
-          print(f"[INFO] Time Control: {pgn4_info.time_control_str}")
-          
-          self._uci.new_game()
-          
-          opponents = set()
-          for c, name in pgn4_info.players.items():
-            if c not in pgn4_info.my_colors and name:
-              opponents.add(name)
-              
-          opp_list = list(opponents)
-          if len(opp_list) == 1:
-            print(f"[INFO] Opponent: {opp_list[0]}")
-          elif len(opp_list) > 1:
-            print(f"[INFO] Opponents: {', '.join(opp_list)}")
-          
-          if self._game_number is not None:
-            print("[INFO] Forcing arrow recalibration...")
-            
-          self.board_config = None
-          self.drawn_marks = None
-          self._queued_arrows = None
-          # Ponder from the first opponent turn (1.r when we are Blue/Green), not only after our own move
-          self._ponder_on = args.ponder
-          self._ponder_ply = None
-          self._kings_to_verify = None
-          self._game_number = pgn4_info.game_number
-          
-          self._evals.clear()
-          self._feedback_given.clear()
-          self._played_moves_history.clear()
-          self._played_raw_moves_history.clear()
-          self._last_fen = self._last_ply = None
+  def _end_vcore(self):
+    if self._vpos is None:
+      return
+    self._uci.maybe_stop_ponder_thread()
+    self._ponder_on = False
+    self._last_fen = self._last_ply = self._pgn4_info = None
+    self._vpos = self._pending = self._game_number = None
+    self._browser = None
+    with self._hint_lock:
+      self._hint_pending.clear()
+    if args.arrows:
+      self.clear_arrows()
 
-          # Detect if opponents are engines
-          engine_keywords = [
-              "team", "nexus", "titan", "terminator", "zenith", "phoenix", "maswabe", "lelouch", "blackknight",
-              "bot", "engine", "stockfish", "leela", "sf", "computer", "cpu"
-          ]
-          self._has_engine_opponent = any(any(kw in opp.lower() for kw in engine_keywords) for opp in opp_list)
+  def _vcore_info(self, data, pos, mine):
+    previous = self._vpos
+    if previous is None:
+      self._serial += 1
+      self._origin, self._moves = pos.fen, []
+      self._pending = None
+      self._seen_colors = set()
+      self._api_id = data.get('gameNr') or data.get('gameId')
+      self._bound_id = None
+      self._roster = None
+      self._started = time.monotonic()
+      self._ply = 4*(pos.round-1) + vcore.COLORS.index(pos.color)
+      # No increment or delay can be inferred from a single clock reading.
+      self._base = max(1000, int(data.get('clock') or 1000))
+      print('[V3] API turn detection active. Waiting for verified seats and time control.')
+    if not previous or pos.fen != previous.fen or pos.round != previous.round:
+      self._pending = None
+      self._attempts = 0
+      self._last_move = pos.move_from(previous)
+      if previous:
+        delta = (vcore.COLORS.index(pos.color)-vcore.COLORS.index(previous.color)) % 4 or 4
+        self._ply += delta
+        if pos.round > previous.round + 1:
+          self._last_move = None
+          self._ply = 4*(pos.round-1) + vcore.COLORS.index(pos.color)
+        if self._last_move:
+          self._moves.append(self._last_move)
+        else:
+          self._origin, self._moves = pos.fen, []
+          print('[V3] History gap. Resuming from the current position.')
+      self._vpos = pos
+    self._raw = data['fen']
+    if mine:
+      self._seen_colors.add(pos.color)
+      self._base = max(self._base, int(data.get('clock') or 0))
+    if self._roster and not self._seen_colors.issubset(self._roster['colors']):
+      print('[V3] Discarding conflicting seat data.')
+      self._roster = self._bound_id = None
+    self._accept_metadata(data)
+    meta = self._roster or {}
+    colors = meta.get('colors', sorted(self._seen_colors))
+    team = 'no_team'
+    if colors:
+      team = 'red_yellow' if colors[0] in 'ry' else 'blue_green'
+    game = self._bound_id or str(self._api_id or f'local-{self._serial}')
+    return Pgn4Info(meta.get('base', self._base), meta.get('inc', 0), meta.get('delay', 0),
+                    self._last_move, team, self._ply, game, colors, len(colors) == 2,
+                    meta.get('time', 'API clock only'), meta.get('players', {}))
 
-          # Adjust Engine Resources (Threads, Hash, & Max Depth)
-          if self._has_engine_opponent:
-              physical_cores = _get_physical_cores()
-              target_threads = max(1, physical_cores - 1)
-              target_hash = 2048
-              target_depth = 245
-              print(f"[RESOURCES] Engine opponent detected! Adjusting engine resources -> Threads: {target_threads} ({physical_cores}-1 cores) | Hash: {target_hash} MB | Depth: {target_depth}")
-              self._apply_engine_resources(target_threads, target_hash, target_depth)
-          else:
-              print(f"[RESOURCES] Human opponent(s). Using configured resources -> Threads: {args.num_threads} | Hash: {args.hash_mb} MB | Depth: {args.max_depth}")
-              self._apply_engine_resources(args.num_threads, args.hash_mb, args.max_depth)
+  def _accept_metadata(self, data):
+    sample = self._browser
+    if not sample:
+      return
+    received, meta = sample
+    if received < self._started or time.monotonic()-received > 3:
+      return
+    game = str(self._api_id or self._bound_id or '')
+    if game and game != meta['game']:
+      return
+    # Without an API game ID, require a live clock and seat match. Never
+    # infer our turn from the browser, even when it supplies the roster.
+    if not game:
+      if not self._seen_colors or not data.get('clock') or data['info'].lower() != "it's your turn":
+        return
+      clock = meta['clocks'].get(self._vpos.color)
+      if clock is None or abs(clock-float(data['clock'])) > 2500:
+        return
+    if self._roster and self._roster['players'] != meta['players']:
+      return
+    if self._seen_colors and self._seen_colors.issubset(meta['colors']):
+      self._bound_id, self._roster = meta['game'], meta
 
-          # Odds Mode Logic
-          self._odds_mode_active = False
-          self._odds_achieved = False
-          if args.odds and not self._has_engine_opponent:
-              self._odds_mode_active = True
-              print("[INFO] Human opponents detected. Odds mode activated.")
-              
-              x = abs(self._target_cp)
-              # greeting = f"Hello! Odds mode is enabled for this game. The engine will aim to sac pieces till the evaluation is about {x} cp ({x/100:.2f}) in favor of the opponent. Good luck!"
-              greeting = f"Odds mode is enabled for this game. Good luck!"
-              # self._api.chat(greeting)
+  def _submit_vcore(self, data, move):
+    # The search is synchronous. A game may have ended while it ran.
+    latest = self._api.get_state()
+    if (not latest or latest.get('fen') != data['fen'] or latest.get('gameOver')
+        or latest.get('info', '').strip().lower() != "it's your turn"
+        or any(latest.get(k) != data.get(k) for k in ('gameNr', 'gameId'))):
+      print('[V3] Discarding stale search result.')
+      if latest:
+        self._handle_stream_json(latest, observe_only=True)
+      return False
+    # A fresh response can arrive during the search. Bind metadata against
+    # this turn so hints can work on the very next opponent's turn.
+    self._accept_metadata(latest)
+    self._attempts += 1
+    self._pending = 'waiting'
+    try:
+      reply = self._api.play(move)
+    except (api.requests.RequestException, ValueError) as error:
+      print('[V3] Submission uncertain:', type(error).__name__)
+      self._pending = time.monotonic()+1.5
+      return False
+    status = str(reply.get('info', '')) if isinstance(reply, dict) else ''
+    if isinstance(reply, dict) and (reply.get('error') or re.search(
+        r'illegal|invalid|not your turn|rejected|failed|no game|not allowed', status, re.I)):
+      print('[V3] Move rejected:', move, status[:100])
+      self._pending = time.monotonic()+0.5
+      return False
+    print('[V3] Submitted', move, status[:100])
+    return True
 
-          # Tell human opponents about !hint, at the start of a game (not when the server joins one midway)
-          if (args.hints and args.ponder and not self._has_engine_opponent and pgn4_info.played_n_moves <= 2
-              and pgn4_info.game_number not in self._greeted):
-              self._greeted.add(pgn4_info.game_number)
-              self._api.chat(f"Hi, good luck! Type !hint in chat for a hint ({args.hints_per_game} per game).")
-
-        if args.asymmetric_eval:
-          self._uci.set_team(pgn4_info.team)
-
-    info = json_response.get('info')
-    if info:
-      info = info.lower()
-      if 'game starting' in info or 'no game found' in info:
+  def _handle_stream_json(self, json_response, observe_only=False):
+    info = str(json_response.get('info', '')).strip().lower()
+    if ('no game found' in info or 'game starting' in info or
+        info in ('game over', 'game ended') or json_response.get('gameOver')):
+      if self._vpos and (info in ('game over', 'game ended') or json_response.get('gameOver')):
+        self._handle_gameover()
+      self._end_vcore()
+      return False
+    received_at = time.monotonic()
+    modern = json_response.get('format') == 'vcore'
+    pgn4_info = None
+    if modern:
+      game_id = json_response.get('gameNr') or json_response.get('gameId')
+      if self._vpos and game_id:
+        known = self._api_id or self._bound_id
+        if known and str(game_id) != str(known):
+          self._end_vcore()
+        else:
+          self._api_id = game_id
+      if info not in ("it's your turn", "it's not your turn"):
+        if info != getattr(self, '_unknown_status', None):
+          print('[V3] Unrecognized turn status:', info[:80])
+          self._unknown_status = info
         return False
+      mine = info == "it's your turn"
+      raw = json_response.get('fen')
+      if not isinstance(raw, str):
+        return False
+      try:
+        pos = self._vpos if self._vpos and self._raw == raw else vcore.decode(raw)
+      except ValueError as error:
+        if raw != self._bad_fen:
+          print('[V3] Skipping unresolved position:', error)
+          self._bad_fen = raw
+        self._last_fen = self._last_ply = None
+        if self._ponder_on:
+          self._uci.maybe_stop_ponder_thread()
+          self._ponder_ply = None
+        return False
+      if (self._vpos and self._vpos.fen == pos.fen and self._vpos.round == pos.round
+          and self._pending is not None):
+        if (not mine or self._pending == 'waiting' or self._attempts >= 2
+            or time.monotonic() < self._pending):
+          return False
+      pgn4_info = self._vcore_info(json_response, pos, mine)
+    elif 'pgn4' in json_response:
+      self._end_vcore()
+      pgn4_info = Pgn4Info.FromString(json_response['pgn4'])
+    if pgn4_info is not None:
+      previous_info = self._pgn4_info
+      self._pgn4_info = pgn4_info
+      new_game = (previous_info is None or (not modern and
+                  pgn4_info.game_number is not None and self._game_number != pgn4_info.game_number))
+      if new_game:
+        self._gameoverchat = False
 
+        # Reset latency polling history so startup/calibration spikes don't inflate move overhead
+        self.recent_latencies.clear()
+
+        print(f"\n[INFO] New game detected (Game {pgn4_info.game_number}).")
+        print(f"[INFO] Time Control: {pgn4_info.time_control_str}")
+
+        self._uci.new_game()
+
+        if self._game_number is not None:
+          print("[INFO] Forcing arrow recalibration...")
+
+        self.board_config = None
+        self.drawn_marks = None
+        self._queued_arrows = None
+        # Ponder from the first opponent turn (1.r when we are Blue/Green), not only after our own move
+        self._ponder_on = args.ponder
+        self._ponder_ply = None
+        self._kings_to_verify = None
+
+        self._evals.clear()
+        self._feedback_given.clear()
+        self._played_moves_history.clear()
+        self._played_raw_moves_history.clear()
+        self._last_fen = self._last_ply = None
+
+      if new_game or previous_info.players != pgn4_info.players:
+        self._game_number = pgn4_info.game_number
+        if not new_game:
+          print(f'[V3] Updated seats for {self._game_number}. Time control: {pgn4_info.time_control_str}')
+        opponents = set()
+        for c, name in pgn4_info.players.items():
+          if c not in pgn4_info.my_colors and name:
+            opponents.add(name)
+
+        opp_list = list(opponents)
+        if len(opp_list) == 1:
+          print(f"[INFO] Opponent: {opp_list[0]}")
+        elif len(opp_list) > 1:
+          print(f"[INFO] Opponents: {', '.join(opp_list)}")
+
+        # Detect if opponents are engines
+        engine_keywords = [
+            "team", "nexus", "titan", "terminator", "zenith", "phoenix", "maswabe", "lelouch", "blackknight",
+            "bot", "engine", "stockfish", "leela", "sf", "computer", "cpu"
+        ]
+        self._has_engine_opponent = any(any(kw in opp.lower() for kw in engine_keywords) for opp in opp_list)
+
+        # Adjust Engine Resources (Threads, Hash, & Max Depth)
+        if self._has_engine_opponent:
+            physical_cores = _get_physical_cores()
+            target_threads = max(1, physical_cores - 1)
+            target_hash = 2048
+            target_depth = 245
+            print(f"[RESOURCES] Engine opponent detected! Adjusting engine resources -> Threads: {target_threads} ({physical_cores}-1 cores) | Hash: {target_hash} MB | Depth: {target_depth}")
+            self._apply_engine_resources(target_threads, target_hash, target_depth)
+        else:
+            print(f"[RESOURCES] Using configured resources -> Threads: {args.num_threads} | Hash: {args.hash_mb} MB | Depth: {args.max_depth}")
+            self._apply_engine_resources(args.num_threads, args.hash_mb, args.max_depth)
+
+        # Odds Mode Logic
+        self._odds_mode_active = False
+        self._odds_achieved = False
+        if args.odds and not self._has_engine_opponent and (not modern or opp_list):
+            self._odds_mode_active = True
+            print("[INFO] Human opponents detected. Odds mode activated.")
+
+            x = abs(self._target_cp)
+            # greeting = f"Hello! Odds mode is enabled for this game. The engine will aim to sac pieces till the evaluation is about {x} cp ({x/100:.2f}) in favor of the opponent. Good luck!"
+            greeting = f"Odds mode is enabled for this game. Good luck!"
+            # self._api.chat(greeting)
+
+        # Tell human opponents about !hint, at the start of a game (not when the server joins one midway)
+        if (args.hints and args.ponder and (not modern or opp_list) and not self._has_engine_opponent and pgn4_info.played_n_moves <= 2
+            and pgn4_info.game_number not in self._greeted):
+            self._greeted.add(pgn4_info.game_number)
+            self._api.chat(f"Hi, good luck! Type !hint in chat for a hint ({args.hints_per_game} per game).")
+
+      if args.asymmetric_eval and pgn4_info.team != 'no_team':
+        self._uci.set_team(pgn4_info.team)
+
+    if observe_only:
+      return False
     fen = None
-    if 'fen4' in json_response:
+    if modern:
+      fen = pos.fen
+    elif 'fen4' in json_response:
       fen = json_response['fen4']
     elif 'move' in json_response and 'fen' in json_response['move']:
       fen = json_response['move']['fen']
@@ -1187,6 +1370,8 @@ class Server:
         elif fen == '4PCb': fen = uci_wrapper.START_FEN_BY
         elif fen == '4PCn': fen = uci_wrapper.START_FEN_BYG
 
+        if self._pgn4_info is None:
+            return False
         is_my_turn = False
         active_color = fen.split('-')[0].lower()
         
@@ -1194,6 +1379,8 @@ class Server:
              if active_color in self._pgn4_info.my_colors:
                  is_my_turn = True
                  
+        if modern:
+            is_my_turn = mine
         current_ply = self._pgn4_info.played_n_moves
         self._last_fen, self._last_ply = fen, current_ply
         if current_ply > 0 and self._pgn4_info.last_move:
@@ -1230,6 +1417,8 @@ class Server:
 
         move = None
         is_playing_seriously = True # default for tablebase/instant moves; overwritten below when we actually search
+        if modern:
+          self._uci.maybe_stop_ponder_thread()
         if args.enable_tablebase:
           raw_move = tablebase.FEN_TO_BEST_MOVE.get(fen)
           if raw_move is not None:
@@ -1238,7 +1427,10 @@ class Server:
             print(f"[TABLEBASE] Found move: {move}")
           
         if move is None:
-          self._uci.set_position(fen)
+          if modern and self._moves:
+              self._uci.set_position(self._origin, self._moves)
+          else:
+              self._uci.set_position(fen)
 
           assert self._pgn4_info is not None
           base_time_ms = self._pgn4_info.base_time_ms
@@ -1256,6 +1448,10 @@ class Server:
                   json_response['pgn4'], active_color, base_time_ms, start_col, delay_ms
               )
 
+          if modern:
+              # Loading the engine, hash allocation and calibration consume clock time.
+              elapsed = (time.monotonic()-received_at)*1000
+              clock_ms = max(1, (clock_ms if clock_ms is not None else 1000)-elapsed)
           if clock_ms is None:
               clock_ms = float(base_time_ms)
               print("[TIME] (Clock missing, using base time). ", end='')
@@ -1291,9 +1487,14 @@ class Server:
                   # 2v2 teams: all 4 separate players must move quickly on round 1
                   apply_anti_abort = True
           
+          if modern and clock_ms < 2000:
+              # Bound fixed-node and odds searches too when flagging is imminent.
+              apply_anti_abort = True
           if apply_anti_abort:
               abort_safe_movetime_ms = max(250, min(15000, int(base_time_ms * 0.05)))
               
+              if modern:
+                  abort_safe_movetime_ms = min(abort_safe_movetime_ms, max(1, int(clock_ms*0.1)))
               if args.fixed_movetime > 0:
                   abort_safe_movetime_ms = min(abort_safe_movetime_ms, args.fixed_movetime)
                   
@@ -1326,7 +1527,7 @@ class Server:
               if args.fixed_movetime > 0 and not self._has_engine_opponent:
                   print(f"Passing to Engine -> Fixed Movetime: {args.fixed_movetime}ms (Human Opponent)")
                   res = self._uci.get_best_move(
-                      movetime_ms=args.fixed_movetime,
+                      movetime_ms=min(args.fixed_movetime, max(1, int(clock_ms-500))) if modern else args.fixed_movetime,
                       gameover_callback=self._handle_gameover,
                       pv_callback=self._pv_callback,
                       arrow_callback=self.display_arrows,
@@ -1336,6 +1537,7 @@ class Server:
                   print(f"Passing to Engine -> Fixed Nodes: {args.fixed_nodes} (Human Opponent)")
                   res = self._uci.get_best_move(
                       nodes=args.fixed_nodes,
+                      movetime_ms=max(1, int(clock_ms-500)) if modern else None,
                       gameover_callback=self._handle_gameover,
                       pv_callback=self._pv_callback,
                       arrow_callback=self.display_arrows,
@@ -1682,7 +1884,11 @@ class Server:
         
         # Fix for promotion moves:
         api_move = _format_move_for_api(move)
-        self._api.play(api_move)
+        if modern:
+            if not api_move or not self._submit_vcore(json_response, api_move):
+                return False
+        else:
+            self._api.play(api_move)
 
         # The arrows stay: they change only when a later PV does
 
@@ -1729,7 +1935,8 @@ class Server:
                 pass
             self._handle_stream_json(response)
       except Exception as e:
-        print(f"Error in poll loop: {e}")
+        # Request errors can include the full authenticated URL.
+        print("Error in poll loop:", type(e).__name__, '' if isinstance(e, api.requests.RequestException) else str(e))
       time.sleep(0.025)
 
 if __name__ == '__main__':
