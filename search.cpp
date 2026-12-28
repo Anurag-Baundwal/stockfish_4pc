@@ -910,9 +910,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 int corrValAdj   = std::abs(correctionValue) / 200591;
                 int doubleMargin = -2 + 259 * PvNode - 123 * !ttCapture - corrValAdj
                                  - 1270 * ttMoveHistory / 113479 - (ss->ply > rootDepth) * 37;
+                int tripleMargin = 70 + 267 * PvNode - 198 * !ttCapture + 79 * ss->ttPv - corrValAdj
+                                 - (ss->ply > rootDepth) * 42;
 
                 extension =
-                  1 + (value < singularBeta - doubleMargin);
+                  1 + (value < singularBeta - doubleMargin) + (value < singularBeta - tripleMargin);
 
                 depth++;
             }
