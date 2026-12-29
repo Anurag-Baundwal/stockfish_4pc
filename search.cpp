@@ -717,6 +717,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !ss->ttPv
         && !excludedMove
         && depth < 6
+        && (!ttData.move || ttCapture)
         && eval - Value(243 * (depth - improving)) >= beta
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
