@@ -717,7 +717,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !ss->ttPv
         && !excludedMove
         && depth < 6
-        && eval - Value(243 * (depth - improving)) >= beta
+        && eval - (243 * (depth - improving) + std::abs(correctionValue) / 198435) >= beta
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
     {
