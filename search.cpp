@@ -721,7 +721,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
     {
-        return eval;
+        return (661 * beta + 363 * eval) / 1024;
     }
 
     // Step 7. Null move search with verification search
