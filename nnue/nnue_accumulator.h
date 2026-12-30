@@ -137,6 +137,8 @@ class AccumulatorStack {
     struct Entry {
         Accumulator   accumulator;
         DirtyFeatures dirty;
+        Key           key = 0;
+        bool          hasKey = false;
     };
 
     std::array<Entry, Capacity> entries_{};

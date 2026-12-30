@@ -683,10 +683,8 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
             if (depth >= 7 && ttData.move && pos.pseudo_legal(ttData.move) && pos.legal(ttData.move)
                 && !is_decisive(ttData.value))
             {
-                pos.do_move(ttData.move, st);
-                Key nextPosKey = pos.key();
+                Key nextPosKey = pos.key_after(ttData.move, st);
                 auto [ttHitNext, ttDataNext, ttWriterNext] = tt.probe(nextPosKey);
-                pos.undo_move(ttData.move);
 
                 if (!is_valid(ttDataNext.value))
                     return ttData.value;

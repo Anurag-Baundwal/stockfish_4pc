@@ -12,6 +12,7 @@
 #include "nnue_network.h"
 #include "nnue_simd.h"
 #include "../bitboard.h"
+#include "../misc.h"
 #include "../position.h"
 
 namespace Stockfish::Eval::NNUE {
@@ -255,15 +256,28 @@ void Accumulator::update_from(const Accumulator& previous,
         std::int16_t*       out     = accumulation_[viewpoint].data();
         std::int32_t*       psqtOut = psqtAccumulation_[viewpoint].data();
 
-        const std::int16_t* weights[DirtyFeatures::MaxChanges];
-        const std::int32_t* psqtWeights[DirtyFeatures::MaxChanges];
+        // Put removed rows before added rows, so that each tile can apply
+        // them without checking the sign of every feature again.
+        struct Row {
+            const std::int16_t* weights;
+            const std::int32_t* psqt;
+        };
+        Row rows[2 * DirtyFeatures::MaxChanges];
+        Row* const middle = rows + DirtyFeatures::MaxChanges;
+        Row* removed = middle;
+        Row* added   = middle;
         for (std::size_t i = 0; i < dirty.count; ++i)
         {
             const FeatureChange& change = dirty.changes[i];
             const FeatureIndex   feature =
               offset + Features::fast_feature_index(change.piece, change.square, Color(viewpoint));
-            weights[i]     = network.feature_weights(feature);
-            psqtWeights[i] = network.psqt_weights(feature);
+            Row* row = (change.delta > 0) != backward ? added++ : --removed;
+            *row = {network.feature_weights(feature), network.psqt_weights(feature)};
+
+            // Each 4PC row occupies four cache lines. Bring them in while
+            // collecting the remaining rows for this view.
+            for (std::size_t j = 0; j < AccumulatorDimensions; j += CacheLineSize / sizeof(std::int16_t))
+                prefetch(row->weights + j);
         }
 
         for (std::size_t tile = 0; tile < AccumulatorDimensions; tile += TileLanes)
@@ -272,15 +286,12 @@ void Accumulator::update_from(const Accumulator& previous,
             for (std::size_t k = 0; k < NumRegs; ++k)
                 acc[k] = vec_load_16(in + tile + k * Lanes16);
 
-            for (std::size_t i = 0; i < dirty.count; ++i)
-            {
-                if ((dirty.changes[i].delta > 0) != backward)
-                    for (std::size_t k = 0; k < NumRegs; ++k)
-                        acc[k] = vec_add_16(acc[k], vec_load_16(weights[i] + tile + k * Lanes16));
-                else
-                    for (std::size_t k = 0; k < NumRegs; ++k)
-                        acc[k] = vec_sub_16(acc[k], vec_load_16(weights[i] + tile + k * Lanes16));
-            }
+            for (const Row* row = removed; row < middle; ++row)
+                for (std::size_t k = 0; k < NumRegs; ++k)
+                    acc[k] = vec_sub_16(acc[k], vec_load_16(row->weights + tile + k * Lanes16));
+            for (const Row* row = middle; row < added; ++row)
+                for (std::size_t k = 0; k < NumRegs; ++k)
+                    acc[k] = vec_add_16(acc[k], vec_load_16(row->weights + tile + k * Lanes16));
 
             for (std::size_t k = 0; k < NumRegs; ++k)
                 vec_store_16(out + tile + k * Lanes16, acc[k]);
@@ -290,15 +301,12 @@ void Accumulator::update_from(const Accumulator& previous,
         for (std::size_t k = 0; k < NumPsqtRegs; ++k)
             psqtAcc[k] = vec_load_32(psqtIn + k * Lanes32);
 
-        for (std::size_t i = 0; i < dirty.count; ++i)
-        {
-            if ((dirty.changes[i].delta > 0) != backward)
-                for (std::size_t k = 0; k < NumPsqtRegs; ++k)
-                    psqtAcc[k] = vec_add_32(psqtAcc[k], vec_load_32(psqtWeights[i] + k * Lanes32));
-            else
-                for (std::size_t k = 0; k < NumPsqtRegs; ++k)
-                    psqtAcc[k] = vec_sub_32(psqtAcc[k], vec_load_32(psqtWeights[i] + k * Lanes32));
-        }
+        for (const Row* row = removed; row < middle; ++row)
+            for (std::size_t k = 0; k < NumPsqtRegs; ++k)
+                psqtAcc[k] = vec_sub_32(psqtAcc[k], vec_load_32(row->psqt + k * Lanes32));
+        for (const Row* row = middle; row < added; ++row)
+            for (std::size_t k = 0; k < NumPsqtRegs; ++k)
+                psqtAcc[k] = vec_add_32(psqtAcc[k], vec_load_32(row->psqt + k * Lanes32));
 
         for (std::size_t k = 0; k < NumPsqtRegs; ++k)
             vec_store_32(psqtOut + k * Lanes32, psqtAcc[k]);
@@ -379,6 +387,7 @@ bool AccumulatorStack::push(const DirtyFeatures& dirty) noexcept {
         return false;
 
     ++depth_;
+    entries_[depth_].hasKey = false;
     entries_[depth_].accumulator.invalidate();
     entries_[depth_].dirty = dirty;
     return true;
@@ -399,10 +408,21 @@ bool AccumulatorStack::push(const StateInfo& state) noexcept {
             return false;
     }
 
-    return push(dirty);
+    if (depth_ + 1 >= Capacity)
+        return false;
+
+    // When a move is searched again with more depth or an open window,
+    // it is often still the last one that was tried at this ply.
+    Entry& entry = entries_[++depth_];
+    if (!entry.hasKey || entry.key != state.key)
+        entry.accumulator.invalidate();
+    entry.key    = state.key;
+    entry.hasKey = true;
+    entry.dirty  = dirty;
+    return true;
 }
 
-// Entries above the top are invalidated again when they are pushed.
+// Entries above the top can be reused only for the same position.
 bool AccumulatorStack::pop() noexcept {
     if (depth_ == 0)
         return false;

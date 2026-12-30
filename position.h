@@ -144,6 +144,20 @@ class Position {
     // Accessing hash keys
     Key key() const;
     Key prefetch_key(Move m) const;
+    Key key_after(Move m, StateInfo& next) {
+        // 4PC can have several en passant targets. A capture can remove
+        // another player's target even when the move is a normal capture.
+        if (m.type_of() == NORMAL
+            && !(st->castlingRights & (castlingRightsMask[m.from_sq()] | castlingRightsMask[m.to_sq()]))
+            && st->epSquares[RED] == SQ_NONE && st->epSquares[BLUE] == SQ_NONE
+            && st->epSquares[YELLOW] == SQ_NONE && st->epSquares[GREEN] == SQ_NONE)
+            return prefetch_key(m);
+
+        do_move(m, next);
+        const Key k = key();
+        undo_move(m);
+        return k;
+    }
     Key material_key() const;
     Key pawn_key() const;
     Key minor_piece_key() const;
