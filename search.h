@@ -236,9 +236,7 @@ class Worker {
     CorrectionHistory<Continuation> continuationCorrectionHistory;
     
     SharedHistories& sharedHistory;
-    /*
     LowPlyHistory    lowPlyHistory;
-    */
     TTMoveHistory    ttMoveHistory;
 
    private:

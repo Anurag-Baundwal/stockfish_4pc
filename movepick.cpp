@@ -61,14 +61,18 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 // MovePicker constructor for the main search and for the quiescence search
 MovePicker::MovePicker(const Position& p, Move ttm, Depth d,
                        const ButterflyHistory* mh,
+                       const LowPlyHistory* lph,
                        const CapturePieceToHistory* cph,
-                       const PieceToHistory** ch) :
+                       const PieceToHistory** ch,
+                       int pl) :
     pos(p),
     mainHistory(mh),
+    lowPlyHistory(lph),
     captureHistory(cph),
     continuationHistory(ch),
     ttMove(ttm),
-    depth(d) {
+    depth(d),
+    ply(pl) {
 
     if (pos.checkers())
         stage = EVASION_TT + !(ttm && pos.pseudo_legal(ttm));
@@ -124,6 +128,9 @@ void MovePicker::score() {
             // Bonus for safe checks
             if (pos.gives_check(m) && pos.see_ge(m, -75))
                 m.value += 16384;
+
+            if (ply < LOW_PLY_HISTORY_SIZE)
+                m.value += 16 * (*lowPlyHistory)[ply][m.raw() & 0xFFFF] / (2 + ply);
         }
         else  // Type == EVASIONS
         {
