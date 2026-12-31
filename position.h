@@ -30,7 +30,7 @@ struct DirtyPiece {
 
 // StateInfo struct stores information needed to restore a Position object to
 // its previous state when we retract a move.
-struct StateInfo {
+struct alignas(64) StateInfo {
     // --- Copied when making a move ---
     Key key;
     Key pawnKey;
@@ -53,13 +53,14 @@ struct StateInfo {
     std::array<DirtyPiece, 4> dirtyPieces;
     int                       dirtyPieceCount;
     
-    // Checkers attacking the *current* side to move
-    Bitboard checkersBB;
-
+    // Keep the per-move fields together before the aligned bitboards.
     int repetition;
-    
+    Piece capturedPiece;
     bool blockersCalculated[COLOR_NB];
     bool checkSquaresCalculated;
+
+    // Checkers attacking the *current* side to move
+    Bitboard checkersBB;
 
     // Pin info for the current side to move
     Bitboard blockersForKing[COLOR_NB];
@@ -67,9 +68,9 @@ struct StateInfo {
     
     Bitboard checkSquares[PIECE_TYPE_NB];
     Bitboard checkBlockers;  // Pieces blocking a slider from either enemy king, set with checkSquares
-    
-    Piece capturedPiece;
 };
+
+static_assert(sizeof(StateInfo) == 12 * 64);
 
 // A list to keep track of the position states along the setup moves (from the
 // start position to the position just before the search starts). Needed by

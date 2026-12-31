@@ -1112,11 +1112,18 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         bonusScale = std::max(bonusScale, 0);
         const int scaledBonus = std::min(130 * depth - 87, 1568) * bonusScale * 2;
 
-        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 203 / 16384);
+        // Without a bonus only the two entries with a constant of their own change.
+        if (!scaledBonus) {
+            for (int i : {2, 3})
+                if ((ss - i)->currentMove.is_ok())
+                    (*(ss - i)->continuationHistory)[dense_piece(pos.piece_on(prevSq))][prevSq] << 72;
+        } else {
+            update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, scaledBonus * 203 / 16384);
 
-        Color prevPlayer = pos.side_to_move();
-        --prevPlayer; // Get the player who made the previous move
-        mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * 204 / 32768;
+            Color prevPlayer = pos.side_to_move();
+            --prevPlayer; // Get the player who made the previous move
+            mainHistory[prevPlayer][((ss - 1)->currentMove).raw() & 0xFFFF] << scaledBonus * 204 / 32768;
+        }
     } else if (priorCapture && prevSq != SQ_NONE) {
         // Bonus for prior capture countermove that caused the fail low
         PieceType capturedType = type_of(pos.captured_piece());
