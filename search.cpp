@@ -715,7 +715,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
         && !ss->ttPv
         && !excludedMove
         && depth < 6
-        && eval - Value(243 * (depth - improving)) >= beta
+        && eval - (243 * (depth - improving) + std::abs(correctionValue) / 198435) >= beta
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
     {
@@ -1074,6 +1074,12 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     ss->cutoffCnt += (extension < 2) || PvNode;
                     break; // Beta cutoff
                 }
+
+                // Reduce other moves if we have found at least one score improvement
+                if (depth > 3 && depth < 12 && !is_decisive(value))
+                    depth -= 3;
+
+                assert(depth > 0);
             }
         }
 
