@@ -708,14 +708,16 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
 
     // Step 6.5. Futility pruning: child node (Reverse Futility Pruning)
     // If the static evaluation is high enough above beta, we assume the node
-    // will fail high. We use Stockfish 11's safe margins and restrict it
-    // to shallow depths. Crucially, we avoid pruning ttPv nodes.
+    // will fail high. Apply reverse futility pruning through depth 18.
+    // Crucially, we avoid pruning ttPv nodes.
     if (!PvNode
         && !ss->inCheck
         && !ss->ttPv
         && !excludedMove
-        && depth < 6
-        && eval - (243 * (depth - improving) + std::abs(correctionValue) / 198435) >= beta
+        && depth < 19
+        && eval >= beta
+        && eval - (243 * (depth - improving) - 335 * opponentWorsening * 243 / 1024
+                   + std::abs(correctionValue) / 198435) >= beta
         && eval < VALUE_KNOWN_WIN
         && !partnerInCheck())
     {
@@ -870,13 +872,11 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     lmrDepth += history / 3066;
 
                     Value futilityValue = ss->staticEval + 42 + 106 * lmrDepth;
+                    futilityValue += 151 * (bestMove == Move::none());
                     
-                    // Extra safety margins based on bestMove absence and failing high eval
+                    // Additional safety margin when static evaluation exceeds alpha
                     // (Commented out for now since it's unclear whether this adds elo)
-                    /*
-                    futilityValue += 151 * (bestMove == Move::none())
-                                   + 86 * (ss->staticEval > alpha);
-                    */
+                    // futilityValue += 86 * (ss->staticEval > alpha);
 
                     // Futility pruning: parent node
                     if (lmrDepth < 13 && futilityValue <= alpha) {
@@ -1069,7 +1069,6 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                 bestMove = move;
                 if (PvNode && !rootNode) update_pv(ss->pv, move, (ss + 1)->pv);
                 
-                alpha = value;
                 if (value >= beta) {
                     ss->cutoffCnt += (extension < 2) || PvNode;
                     break; // Beta cutoff
@@ -1080,6 +1079,7 @@ Value Search::Worker::search(Position& pos, Stack* ss, Value alpha, Value beta, 
                     depth -= 3;
 
                 assert(depth > 0);
+                alpha = value;  // Update alpha! Always alpha < beta
             }
         }
 
