@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "evaluate.h"
+#include "history.h"
 #include "perft.h"
 #include "uci.h"
 
@@ -85,6 +86,11 @@ Engine::Engine(const std::string& binaryPath) :
     options.add("Clear Hash", Option([this](const Option&) {
         search_clear();
         return std::string("Transposition table cleared");
+    }));
+
+    options.add("WideHistory", Option(false, [](const Option& o) {
+        WideHistory = bool(int(o));
+        return std::nullopt;
     }));
 
     options.add("Ponder", Option(false));
@@ -257,14 +263,14 @@ void Engine::trace_eval() const {
     verify_network();
 
     const Value nnueValue   = nnueNetwork.evaluate_full(p);
-    const Value searchValue = nnueValue * Eval::NetworkScale / 1000;
+    const Value searchValue = Eval::search_value(nnueValue);
     std::ostringstream trace;
     trace << "\nNNUE evaluation\n"
           << "Network: " << nnueNetwork.metadata().sourceFile << '\n'
           << "Payload: 0x" << std::hex << nnueNetwork.checksum() << std::dec << '\n'
           << "Raw Value: " << nnueValue << '\n'
           << "Search Value: " << searchValue << '\n'
-          << "UCI centipawns: " << searchValue * 100 / Eval::NormalizeToPawnValue << '\n';
+          << "UCI centipawns: " << searchValue * 100 / Eval::pawn_value() << '\n';
     sync_cout << trace.str() << sync_endl;
 }
 

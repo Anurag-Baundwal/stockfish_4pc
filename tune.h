@@ -25,16 +25,22 @@ using RangeFun = Range(int);
 // Default Range function, to calculate Option's min-max values
 inline Range default_range(int v) { return v > 0 ? Range(0, 2 * v) : Range(2 * v, 0); }
 
+// Divisors and other positive scales that should stay away from zero.
+inline Range half_range(int v) { return {v / 2, 3 * v / 2}; }
+
 struct SetRange {
-    explicit SetRange(RangeFun f) :
-        fun(f) {}
-    SetRange(int min, int max) :
+    explicit SetRange(RangeFun f, double fraction = 0.05) :
+        fun(f),
+        cFraction(fraction) {}
+    SetRange(int min, int max, double fraction = 0.05) :
         fun(nullptr),
-        range(min, max) {}
+        range(min, max),
+        cFraction(fraction) {}
     Range operator()(int v) const { return fun ? fun(v) : range; }
 
     RangeFun* fun;
     Range     range;
+    double    cFraction;  // Final SPSA perturbation as a fraction of the range
 };
 
 #define SetDefaultRange SetRange(default_range)

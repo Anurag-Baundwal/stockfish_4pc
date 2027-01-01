@@ -22,6 +22,19 @@
 
 namespace Stockfish {
 
+// Use the same setting for both sides of the tune. Large history rewards can
+// exceed the signed 32-bit range before the final division.
+inline bool WideHistory = false;
+
+inline std::int64_t history_product(std::int64_t product) {
+    if (WideHistory)
+        return product;
+
+    // Reproduce the original two's-complement result without signed overflow.
+    const auto low = std::uint32_t(product);
+    return low <= 0x7fffffffU ? std::int64_t(low) : std::int64_t(low) - (std::int64_t(1) << 32);
+}
+
 constexpr int MOVE_HISTORY_SIZE        = 65536;
 constexpr int UINT_16_HISTORY_SIZE     = std::numeric_limits<uint16_t>::max() + 1;
 constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;

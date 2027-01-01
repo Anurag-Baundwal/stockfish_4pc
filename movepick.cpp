@@ -10,11 +10,25 @@
 #include <utility>
 
 #include "position.h"
+#include "tune.h"
 #include "types.h"
 
 namespace Stockfish {
 
 namespace {
+
+// PickMainWeight uses units of 1/1024 and PickCaptureWeight units of 1/1000.
+int PickMainWeight = 2048;
+int PickCaptureWeight = 7000;
+int PickCheckSee = 75, PickCheckBonus = 16384;
+int PickGoodQuiet = -14000, PickSortDepth = 3560;
+int PickSeeDiv = 18;
+
+TUNE(PickMainWeight);
+TUNE(SetRange(half_range), PickCaptureWeight);
+TUNE(PickCheckSee, PickCheckBonus);
+TUNE(PickGoodQuiet, PickSortDepth);
+TUNE(SetRange(half_range), PickSeeDiv);
 
 enum Stages {
     // generate main search moves
@@ -102,15 +116,15 @@ void MovePicker::score() {
             Value capValue = (type_of(capturedPiece) == KING) ? Value(100000) : PieceValue[capturedPiece];
 
             m.value = (*captureHistory)[pc][to][type_of(capturedPiece)]
-                    + 7 * int(capValue);
+                    + PickCaptureWeight * int(capValue) / 1000;
 
             if (m.is_promotion())
-                m.value += 7 * PieceValue[make_piece(us, m.promotion_type())];
+                m.value += PickCaptureWeight * PieceValue[make_piece(us, m.promotion_type())] / 1000;
         }
         else if constexpr (Type == QUIETS)
         {
             // histories
-            m.value = 2 * (*mainHistory)[us][m.raw() & 0xFFFF]; 
+            m.value = PickMainWeight * (*mainHistory)[us][m.raw() & 0xFFFF] / 1024;
             m.value += (*continuationHistory[0])[dp][to];
             m.value += (*continuationHistory[1])[dp][to];
             m.value += (*continuationHistory[2])[dp][to];
@@ -122,8 +136,8 @@ void MovePicker::score() {
                 m.value += PieceValue[make_piece(us, m.promotion_type())];
 
             // Bonus for safe checks
-            if (pos.gives_check(m) && pos.see_ge(m, -75))
-                m.value += 16384;
+            if (pos.gives_check(m) && pos.see_ge(m, -PickCheckSee))
+                m.value += PickCheckBonus;
         }
         else  // Type == EVASIONS
         {
@@ -161,7 +175,6 @@ Move MovePicker::select(Pred filter) {
 // picking the move with the highest score from a list of generated moves.
 Move MovePicker::next_move() {
 
-    constexpr int goodQuietThreshold = -14000;
 top:
     switch (stage)
     {
@@ -187,7 +200,7 @@ top:
         if (select([&]() {
                 // Filter out bad captures using Static Exchange Evaluation (SEE). 
                 // We keep bad captures for the BAD_CAPTURE stage.
-                if (pos.see_ge(*cur, -cur->value / 18))
+                if (pos.see_ge(*cur, -cur->value / PickSeeDiv))
                     return true;
 
                 std::swap(*endBadCaptures++, *cur);
@@ -204,14 +217,14 @@ top:
             endCur = endGenerated = generate<QUIETS>(pos, cur);
             score<QUIETS>();
 
-            partial_insertion_sort(cur, endCur, -3560 * depth);
+            partial_insertion_sort(cur, endCur, -PickSortDepth * depth);
         }
 
         ++stage;
         [[fallthrough]];
 
     case GOOD_QUIET :
-        if (!skipQuiets && select([&]() { return cur->value > goodQuietThreshold; }))
+        if (!skipQuiets && select([&]() { return cur->value > PickGoodQuiet; }))
             return *(cur - 1);
 
         // Prepare the pointers to loop over the bad captures
@@ -234,7 +247,7 @@ top:
 
     case BAD_QUIET :
         if (!skipQuiets)
-            return select([&]() { return cur->value <= goodQuietThreshold; });
+            return select([&]() { return cur->value <= PickGoodQuiet; });
 
         return Move::none();
 

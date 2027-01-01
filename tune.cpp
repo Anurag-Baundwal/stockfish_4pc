@@ -46,13 +46,12 @@ void Tune::make_option(OptionsMap* opts, const string& n, int v, const SetRange&
     opts->add(n, Option(v, r(v).first, r(v).second, on_tune));
     LastOption = &((*opts)[n]);
 
-    // Print formatted parameters
-    std::cout << n << ","                                  //
-              << v << ","                                  //
-              << r(v).first << ","                         //
-              << r(v).second << ","                        //
-              << (r(v).second - r(v).first) / 20.0 << ","  //
-              << "0.0020" << std::endl;
+    // OpenBench SPSA input. Its integer perturbation has a floor of half a unit.
+    const auto [lo, hi] = r(v);
+    const double cEnd = std::max(0.5, (hi - lo) * r.cFraction);
+    const auto precision = std::cout.precision(12);
+    std::cout << n << ",int," << v << "," << lo << "," << hi << "," << cEnd << ",0.002\n";
+    std::cout.precision(precision);
 }
 
 string Tune::next(string& names, bool pop) {

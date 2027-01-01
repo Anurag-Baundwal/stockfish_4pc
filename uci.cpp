@@ -130,8 +130,8 @@ std::string UCIEngine::format_score(Value v) {
     }
     else
     {
-        // Convert internal value to centipawns (1 pawn = NormalizeToPawnValue)
-        ss << "cp " << (v * 100 / Eval::NormalizeToPawnValue);
+        // Convert internal value to centipawns at the selected network scale.
+        ss << "cp " << (v * 100 / Eval::pawn_value());
     }
     return ss.str();
 }
