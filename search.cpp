@@ -1276,6 +1276,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Initialize a MovePicker object for the current position
     MovePicker mp(pos, ttData.move, DEPTH_QS, &mainHistory, &captureHistory, contHist);
 
+    // Test the next player's king only when a capture fails the fixed SEE cutoff.
+    int enemy1InCheck = -1;
+
     // Step 6. Loop through all pseudo-legal moves until no moves remain or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none()) {
         assert(move.is_ok());
@@ -1315,9 +1318,19 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
             if (!capture)
                 continue;
 
-            // Do not search moves with bad enough SEE values
+            // An existing check may force an evasion instead of the SEE recapture.
             if (!pos.see_ge(move, -81))
-                continue;
+            {
+                if (enemy1InCheck < 0)
+                {
+                    Color enemy1 = pos.side_to_move();
+                    ++enemy1;
+                    enemy1InCheck = pos.count<KING>(enemy1) == 1
+                                 && pos.attackers_to_exist(pos.square<KING>(enemy1), pos.pieces(), ~team_of(enemy1));
+                }
+                if (!enemy1InCheck)
+                    continue;
+            }
         }
 
         // Step 8. Make and search the move
